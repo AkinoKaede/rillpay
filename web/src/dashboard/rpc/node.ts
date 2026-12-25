@@ -1,5 +1,6 @@
 import type { NetworkStatus } from "../network-status";
 
+export type Role = "monitor" | "live" | "fallback";
 export type Node = {
   id: number;
   chain: number;
@@ -7,11 +8,14 @@ export type Node = {
   provider: string;
   source: string;
   purpose: string;
+  role: Role;
   enabled: boolean;
   pinned: boolean;
   weight: number;
   requested: boolean;
   keyed: boolean;
+  /** The address contains a key, and `url` shows a digest in its place. */
+  hidden_key: boolean;
   health: string;
   latency: number | null;
   height: number | null;
@@ -26,21 +30,33 @@ export type Inventory = {
   nodes: Node[];
   networks: {
     chain: number;
+    accepting: boolean;
+    display_name: string | null;
+    poll_interval_ms: number | null;
+    default_poll_interval_ms: number;
     monitoring: boolean;
     mode: "confirmations" | "safe" | "finalized";
     depth: number;
     default_confirmations: number;
     discovered_at: string | null;
+    /** Whether endpoints added here may take part in payments. */
+    live_roles: boolean;
+    imported: { kind: "imported" | "reserve" | "websocket"; host: string }[];
   }[];
-  local: NetworkStatus[];
+  blocked_hosts: string[];
+  local: (NetworkStatus & { settled: number | null })[];
 };
 export type Network = Inventory["networks"][number];
 export type Payload = Record<string, unknown>;
+/** Sends an endpoint operation for the open network. */
+export type Act = (op: string, payload?: Payload) => Promise<boolean>;
 
 export function health(n: Node, monitoring = false) {
   if (!n.enabled) return "disabled";
   if (n.requested) return "testing";
-  if (n.health === "unknown") return monitoring ? "testing" : "untested";
+  // Endpoints used for payments are checked even without monitoring.
+  if (n.health === "unknown")
+    return monitoring || n.role !== "monitor" ? "testing" : "untested";
   return n.health;
 }
 export const protocol = (n: Node) =>
@@ -54,3 +70,9 @@ export const modeLabels = {
   safe: "Safe Block",
   finalized: "Finalized Block",
 };
+export const roleLabels: Record<Role, string> = {
+  live: "Payments",
+  fallback: "Fallback",
+  monitor: "Monitoring Only",
+};
+export const roles = Object.keys(roleLabels) as Role[];

@@ -2,7 +2,6 @@ import {
   ArrowLeftRight,
   Building2,
   ChevronDown,
-  Coins,
   CreditCard,
   Landmark,
   LayoutDashboard,
@@ -13,7 +12,6 @@ import {
   Settings,
   ShieldCheck,
   Wallet,
-  Webhook,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -23,7 +21,7 @@ import { t } from "@/i18n";
 import type { Dashboard, User } from "@/lib/types";
 
 type Item = [page: string, icon: LucideIcon];
-const groups: { title: string; owner?: boolean; items: Item[] }[] = [
+const groups: { title: string; items: Item[] }[] = [
   {
     title: "Collection",
     items: [
@@ -37,19 +35,12 @@ const groups: { title: string; owner?: boolean; items: Item[] }[] = [
     title: "Treasury",
     items: [
       ["Sweeps", Landmark],
-      ["Assets", Coins],
+      ["Networks", Network],
       ["Exchange Rates", ArrowLeftRight],
     ],
   },
-  {
-    title: "Administration",
-    owner: true,
-    items: [
-      ["Webhook Deliveries", Webhook],
-      ["RPC", Network],
-    ],
-  },
 ];
+const ownerOnly = ["Networks"];
 
 type Props = {
   drawer: boolean;
@@ -125,14 +116,14 @@ export function Sidebar({
       <nav>
         <div className="nav-pages">
           {link(["Dashboard", LayoutDashboard])}
-          {groups
-            .filter((group) => owner || !group.owner)
-            .map(({ title, items }) => (
-              <div key={title} role="group" aria-label={t(title)}>
-                <small aria-hidden="true">{t(title)}</small>
-                {items.map(link)}
-              </div>
-            ))}
+          {groups.map(({ title, items }) => (
+            <div key={title} role="group" aria-label={t(title)}>
+              <small aria-hidden="true">{t(title)}</small>
+              {items
+                .filter(([page]) => owner || !ownerOnly.includes(page))
+                .map(link)}
+            </div>
+          ))}
         </div>
         {/* Outside the scrolling list, so a short window cannot hide it. */}
         <div className="nav-pinned">{link(["Settings", Settings])}</div>

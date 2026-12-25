@@ -1,0 +1,30 @@
+{
+  "{count} addresses": {
+    "one": "{count} address",
+    "other": "{count} addresses"
+  },
+  "{count} payments": {
+    "one": "{count} payment",
+    "other": "{count} payments"
+  },
+  "{count} networks": {
+    "one": "{count} network",
+    "other": "{count} networks"
+  },
+  "{count} endpoints": {
+    "one": "{count} endpoint",
+    "other": "{count} endpoints"
+  },
+  "{count} payments to review": {
+    "one": "{count} payment to review",
+    "other": "{count} payments to review"
+  },
+  "{count} endpoints added": {
+    "one": "{count} endpoint added",
+    "other": "{count} endpoints added"
+  },
+  "Testing {count} endpoints": {
+    "one": "Testing {count} endpoint",
+    "other": "Testing {count} endpoints"
+  }
+}

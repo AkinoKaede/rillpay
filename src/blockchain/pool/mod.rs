@@ -4,8 +4,8 @@ mod transport;
 use crate::{
     App, field, networks,
     storage::entity::{
-        audit, confirmation_policies as policies, cursor_state, rpc_metrics as metrics,
-        rpc_networks as chains, rpc_nodes as nodes,
+        audit, confirmation_policies as policies, cursor_state, rpc_blocked_hosts,
+        rpc_metrics as metrics, rpc_networks as chains, rpc_nodes as nodes,
     },
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -75,6 +75,33 @@ pub(crate) fn open(key: &LessSafeKey, url: &str, mut data: Vec<u8>) -> Result<St
     Ok(String::from_utf8(bytes.to_vec())?)
 }
 
+/// The full address is sealed under its own label, so it cannot be read back
+/// as the credential of the same endpoint.
+fn address_label(url: &str) -> String {
+    format!("address:{url}")
+}
+fn address(app: &App, node: &nodes::Model) -> Result<url::Url> {
+    match node.secret_url.clone() {
+        Some(data) => {
+            let raw = open(&app.rpc_key, &address_label(&node.url), data)?;
+            transport::parse(&raw)
+        }
+        None => transport::normalize(&node.url),
+    }
+}
+fn credential(app: &App, node: &nodes::Model) -> Result<Option<String>> {
+    node.credential
+        .clone()
+        .map(|data| open(&app.rpc_key, &node.url, data))
+        .transpose()
+}
+/// Address and client of an endpoint that takes part in payment reads.
+pub(super) fn live_client(app: &App, node: &nodes::Model) -> Result<(reqwest::Client, url::Url)> {
+    let url = address(app, node)?;
+    ensure!(url.scheme() == "https", "RPC_HTTPS_REQUIRED");
+    Ok((transport::live(credential(app, node)?.as_deref())?, url))
+}
+
 fn candidate(id: i32, url: &str, source: &str) -> Result<nodes::ActiveModel> {
     let endpoint = transport::normalize(url)?;
     Ok(nodes::ActiveModel {
@@ -89,6 +116,7 @@ fn candidate(id: i32, url: &str, source: &str) -> Result<nodes::ActiveModel> {
         requested: Set(false),
         revision: Set(0),
         purpose: Set("read".into()),
+        role: Set("monitor".into()),
         health: Set("unknown".into()),
         failures: Set(0),
         capabilities: Set(json!([])),
@@ -218,7 +246,9 @@ pub async fn status(app: &App) -> Result<Vec<Value>> {
         .await?
         .into_iter()
         .collect::<BTreeMap<_, _>>();
+    let mut settled = BTreeMap::new();
     for cursor in cursor_state::Entity::find().all(&app.db).await? {
+        settled.insert(cursor.chain, cursor.height);
         heights
             .entry(cursor.chain)
             .and_modify(|height| *height = std::cmp::max(*height, cursor.height))
@@ -249,7 +279,7 @@ pub async fn status(app: &App) -> Result<Vec<Value>> {
             .is_some_and(|at| at < Utc::now() - chrono::Duration::seconds(20));
         result.push(json!({
             "chain":net.id,"updated":sample["updated"],"head":sample["height"],"height":height,
-            "stale":stale,
+            "stale":stale,"settled":settled.get(&net.id),
             "success":counts.success,"failure":counts.failure,
             "latency":counts.ms.checked_div(counts.success+counts.failure)
         }));
@@ -260,6 +290,18 @@ fn chain(app: &App, d: &Value) -> Result<i32> {
     let id = serde_json::from_value(d["chain"].clone()).context("INVALID_CHAIN")?;
     ensure!(app.networks.contains(id), "INVALID_CHAIN");
     Ok(id)
+}
+/// Endpoints from the deployment. Only the host is shown, because the rest of
+/// an operator URL can be a key.
+fn imported(net: &networks::Chain) -> Vec<Value> {
+    let reserves = net.reserves.read().unwrap_or_else(PoisonError::into_inner);
+    let http = net.http.iter().map(|node| ("imported", &node.url));
+    let spare = reserves.iter().map(|node| ("reserve", &node.url));
+    let ws = net.ws.iter().map(|url| ("websocket", url));
+    http.chain(spare)
+        .chain(ws)
+        .map(|(kind, url)| json!({"kind":kind,"host":url.host_str()}))
+        .collect()
 }
 async fn inventory(app: &App) -> Result<Value> {
     let mut nodes = vec![];
@@ -283,8 +325,16 @@ async fn inventory(app: &App) -> Result<Value> {
         }
         let mut value = json!(entry);
         value["keyed"] = json!(entry.credential.is_some());
+        value["hidden_key"] = json!(entry.secret_url.is_some());
         nodes.push(value);
     }
+    let networks = network_list(app).await?;
+    let blocked = blocked_hosts(&app.db).await?;
+    Ok(
+        json!({"nodes":nodes,"networks":networks,"blocked_hosts":blocked,"local":status(app).await?}),
+    )
+}
+async fn network_list(app: &App) -> Result<Vec<Value>> {
     let mut networks = Vec::new();
     for (policy, chain) in policies::Entity::find()
         .find_also_related(chains::Entity)
@@ -298,6 +348,7 @@ async fn inventory(app: &App) -> Result<Value> {
             continue;
         };
         let chain = chain.context("INVALID_CHAIN")?;
+        let net = app.networks.get(chain.chain)?;
         networks.push(json!({
             "chain": chain.chain,
             "monitoring": chain.monitoring,
@@ -305,12 +356,205 @@ async fn inventory(app: &App) -> Result<Value> {
             "mode": policy.mode,
             "depth": policy.depth,
             "default_confirmations": network.default_confirmations,
+            "accepting": chain.accepting,
+            "display_name": chain.display_name,
+            "poll_interval_ms": chain.poll_interval_ms,
+            "default_poll_interval_ms":
+                super::scanner::default_interval(app.networks.live).as_millis() as u64,
+            "live_roles": supports_roles(app, net),
+            "imported": imported(net),
         }));
     }
-    Ok(json!({"nodes":nodes,"networks":networks,"local":status(app).await?}))
+    Ok(networks)
 }
 
-async fn save(app: &App, tx: &sea_orm::DatabaseTransaction, id: i32, d: &Value) -> Result<u64> {
+/// Networks with a private provider use its answers without a second opinion,
+/// so an endpoint from the dashboard can only be monitored there.
+fn supports_roles(app: &App, net: &networks::Chain) -> bool {
+    net.public_rpc && app.deployment.is_some()
+}
+
+async fn blocked_hosts(db: &impl ConnectionTrait) -> Result<Vec<String>> {
+    Ok(rpc_blocked_hosts::Entity::find()
+        .order_by_asc(rpc_blocked_hosts::Column::Host)
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|row| row.host)
+        .collect())
+}
+
+fn host_patterns(value: &Value) -> Result<std::collections::BTreeSet<String>> {
+    let entries = value.as_array().context("INVALID_INPUT")?;
+    ensure!(entries.len() <= 200, "INVALID_INPUT");
+    entries
+        .iter()
+        .map(|entry| {
+            let host = entry
+                .as_str()
+                .context("INVALID_INPUT")?
+                .trim()
+                .to_ascii_lowercase();
+            ensure!(
+                (3..=253).contains(&host.len())
+                    && host
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b)),
+                "INVALID_HOST_PATTERN"
+            );
+            Ok(host)
+        })
+        .collect()
+}
+
+async fn set_blocked_hosts(db: &impl ConnectionTrait, d: &Value) -> Result<u64> {
+    let hosts = host_patterns(&d["hosts"])?;
+    rpc_blocked_hosts::Entity::delete_many().exec(db).await?;
+    let count = hosts.len() as u64;
+    if count > 0 {
+        let rows = hosts
+            .into_iter()
+            .map(|host| rpc_blocked_hosts::ActiveModel { host: Set(host) });
+        rpc_blocked_hosts::Entity::insert_many(rows)
+            .on_conflict(OnConflict::new().do_nothing().to_owned())
+            .exec_without_returning(db)
+            .await?;
+    }
+    Ok(count)
+}
+
+/// Check every enabled endpoint of every served network soon.
+async fn test_all(app: &App, db: &impl ConnectionTrait) -> Result<u64> {
+    Ok(nodes::Entity::update_many()
+        .filter(N::Chain.is_in(app.networks.iter().map(|net| net.id)))
+        .filter(N::Removed.eq(false))
+        .filter(N::Enabled.eq(true))
+        .col_expr(N::Requested, Expr::val(true))
+        .col_expr(N::Revision, Expr::col(N::Revision).add(1))
+        .col_expr(N::RetryAt, Expr::val(Option::<chrono::DateTime<Utc>>::None))
+        .exec(db)
+        .await?
+        .rows_affected)
+}
+
+fn text<'a>(d: &'a Value, name: &str) -> Option<&'a str> {
+    d[name].as_str().filter(|value| !value.is_empty())
+}
+fn key_changed(d: &Value) -> bool {
+    text(d, "key").is_some() || d["clear_key"] == true
+}
+
+/// The stored credential an endpoint was tested with. A concurrent change of
+/// it makes the test void.
+struct Admitted(Option<Vec<u8>>);
+
+/// Test an endpoint before it may take part in payments. This talks to the
+/// network, so it runs before the transaction that stores the result.
+async fn admission(app: &App, id: i32, d: &Value) -> Result<Option<Admitted>> {
+    let role = text(d, "role");
+    ensure!(
+        role.is_none_or(|role| matches!(role, "monitor" | "live" | "fallback")),
+        "INVALID_INPUT"
+    );
+    let stored = match d["id"].as_i64() {
+        Some(node) => {
+            nodes::Entity::find_by_id(i32::try_from(node).context("NOT_FOUND")?)
+                .filter(N::Chain.eq(id))
+                .filter(N::Removed.eq(false))
+                .one(&app.db)
+                .await?
+        }
+        None => None,
+    };
+    let current = stored.as_ref().map_or("monitor", |node| node.role.as_str());
+    if role.unwrap_or(current) == "monitor" || (current != "monitor" && !key_changed(d)) {
+        return Ok(None);
+    }
+    let url = match &stored {
+        Some(node) => address(app, node)?,
+        None => {
+            let mut lines = field(d, "urls")?.lines().map(str::trim);
+            let raw = lines
+                .find(|line| !line.is_empty())
+                .context("INVALID_RPC_URL")?;
+            ensure!(lines.all(str::is_empty), "SINGLE_ENDPOINT_REQUIRED");
+            transport::parse(raw)?
+        }
+    };
+    let sealed = stored.as_ref().and_then(|node| node.credential.clone());
+    let key = match (text(d, "key"), &stored) {
+        (Some(key), _) => Some(key.to_owned()),
+        (None, Some(node)) if d["clear_key"] != true => credential(app, node)?,
+        _ => None,
+    };
+    admit(app, id, url, key).await?;
+    Ok(Some(Admitted(sealed)))
+}
+
+/// An endpoint that was switched off may have changed since its last test.
+async fn readmit(app: &App, id: i32, d: &Value) -> Result<()> {
+    let ids: Vec<i32> = serde_json::from_value(d["ids"].clone()).context("INVALID_INPUT")?;
+    let rows = nodes::Entity::find()
+        .filter(N::Chain.eq(id))
+        .filter(N::Id.is_in(ids))
+        .filter(N::Removed.eq(false))
+        .filter(N::Enabled.eq(false))
+        .filter(N::Role.ne("monitor"))
+        .all(&app.db)
+        .await?;
+    let tests = rows.iter().map(|node| async move {
+        admit(app, id, address(app, node)?, credential(app, node)?).await
+    });
+    futures_util::future::try_join_all(tests).await?;
+    Ok(())
+}
+
+async fn admit(app: &App, id: i32, url: url::Url, key: Option<String>) -> Result<()> {
+    let net = app.networks.get(id)?;
+    ensure!(supports_roles(app, net), "RPC_ROLE_UNSUPPORTED");
+    ensure!(url.scheme() == "https", "RPC_HTTPS_REQUIRED");
+    let group = networks::provider_group(&url)?;
+    ensure!(
+        net.http
+            .iter()
+            .all(|node| networks::provider_group(&node.url).is_ok_and(|used| used != group)),
+        "RPC_PROVIDER_IN_USE"
+    );
+    let client = transport::live(key.as_deref())
+        .ok()
+        .context("INVALID_INPUT")?;
+    let node = networks::Endpoint::managed(
+        url.clone(),
+        networks::Managed {
+            client: client.clone(),
+            weight: 1,
+            pinned: false,
+            fallback: false,
+            fingerprint: 0,
+        },
+    );
+    let checks = async {
+        super::rpc::follows_chain(app, net, node).await?;
+        // The cause can quote the address, so only the code is returned.
+        crate::contracts::reserves::admit(app, id, url, client)
+            .await
+            .ok()
+            .context("RPC_ADMISSION_FAILED")
+    };
+    tokio::time::timeout(Duration::from_secs(25), checks)
+        .await
+        .ok()
+        .context("RPC_UNREACHABLE")??;
+    Ok(())
+}
+
+async fn save(
+    app: &App,
+    tx: &sea_orm::DatabaseTransaction,
+    id: i32,
+    d: &Value,
+    admitted: Option<Admitted>,
+) -> Result<u64> {
     let lines = field(d, "urls")?
         .lines()
         .map(str::trim)
@@ -325,13 +569,49 @@ async fn save(app: &App, tx: &sea_orm::DatabaseTransaction, id: i32, d: &Value) 
         "INVALID_INPUT"
     );
     ensure!(
-        lines.len() == 1 || (d["key"].as_str().is_none_or(str::is_empty) && d.get("id").is_none()),
+        lines.len() == 1
+            || (d["key"].as_str().is_none_or(str::is_empty) && Value::is_null(&d["id"])),
         "SINGLE_ENDPOINT_REQUIRED"
     );
+    let role = text(d, "role");
+    let blocked = if Value::is_null(&d["id"]) {
+        blocked_hosts(tx).await?
+    } else {
+        Vec::new()
+    };
+    let edited = match d["id"].as_i64() {
+        Some(node) => {
+            nodes::Entity::find_by_id(i32::try_from(node).context("NOT_FOUND")?)
+                .filter(N::Chain.eq(id))
+                .one(tx)
+                .await?
+        }
+        None => None,
+    };
+    let single = lines.len() == 1;
     let mut added = 0;
     for raw in lines {
-        let mut node = candidate(id, raw, "manual")?;
+        // An edit sends the address back as it was shown.
+        let unchanged = edited
+            .as_ref()
+            .is_some_and(|node| node.url == raw.trim_end_matches('/'));
+        let (full, shown) = if unchanged {
+            let url = transport::normalize(raw)?;
+            (url.clone(), url)
+        } else {
+            transport::conceal(raw)?
+        };
+        let host = full.host_str().unwrap_or_default();
+        if blocked.iter().any(|part| host.contains(part)) {
+            ensure!(!single, "RPC_HOST_BLOCKED");
+            continue;
+        }
+        let mut node = candidate(id, shown.as_str(), "manual")?;
         let address = node.url.clone().unwrap();
+        let sealed_url = (full != shown)
+            .then(|| seal(&app.rpc_key, &address_label(&address), full.as_str()))
+            .transpose()?;
+        node.secret_url = Set(sealed_url.clone());
         if let Some(p) = d["provider"].as_str().filter(|s| !s.is_empty()) {
             ensure!(p.len() <= 120, "INVALID_INPUT");
             node.provider = Set(p.into());
@@ -356,9 +636,19 @@ async fn save(app: &App, tx: &sea_orm::DatabaseTransaction, id: i32, d: &Value) 
                 continue;
             }
             ensure!(
-                d.get("id").is_none() || (!old.removed && d["id"] == old.id),
+                Value::is_null(&d["id"]) || (!old.removed && d["id"] == old.id),
                 "CONFLICT"
             );
+            let current = if old.removed { "monitor" } else { &old.role };
+            let role = role.unwrap_or(current);
+            if role != "monitor" && (current == "monitor" || key_changed(d)) {
+                let tested = admitted.as_ref().context("CONFLICT")?;
+                ensure!(tested.0 == old.credential, "CONFLICT");
+            }
+            node.role = Set(role.into());
+            if sealed_url.is_none() {
+                node.secret_url = Set(old.secret_url);
+            }
             node.id = Set(old.id);
             node.revision = Set(old.revision + 1);
             node.enabled = Set(old.enabled || old.removed);
@@ -376,6 +666,10 @@ async fn save(app: &App, tx: &sea_orm::DatabaseTransaction, id: i32, d: &Value) 
             added += 1;
         } else {
             ensure!(Value::is_null(&d["id"]), "INVALID_RPC_URL");
+            if let Some(role) = role.filter(|role| *role != "monitor") {
+                ensure!(admitted.is_some(), "CONFLICT");
+                node.role = Set(role.into());
+            }
             added += insert(tx, vec![node]).await?;
         }
     }
@@ -383,10 +677,56 @@ async fn save(app: &App, tx: &sea_orm::DatabaseTransaction, id: i32, d: &Value) 
     Ok(added)
 }
 pub async fn admin(app: &App, actor: &str, op: &str, d: &Value) -> Result<Value> {
-    if op == "rpc-nodes" {
-        return inventory(app).await;
+    match op {
+        "rpc-nodes" => return inventory(app).await,
+        "rpc-networks" => return Ok(Value::Array(network_list(app).await?)),
+        "rpc-test-all" | "rpc-blocklist" => {
+            let tx = app.db.begin().await?;
+            let (count, detail) = if op == "rpc-blocklist" {
+                let count = set_blocked_hosts(&tx, d).await?;
+                (count, json!({"hosts":d["hosts"]}))
+            } else {
+                let count = test_all(app, &tx).await?;
+                (count, json!({"count":count}))
+            };
+            audit::Entity::insert(audit::ActiveModel {
+                actor: Set(actor.into()),
+                action: Set(op.into()),
+                detail: Set(detail),
+                ..Default::default()
+            })
+            .exec(&tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(json!({"count":count}));
+        }
+        _ => {}
     }
     let id = chain(app, d)?;
+    let mut role_change = None;
+    if op == "rpc-role" {
+        let node = i32::try_from(d["id"].as_i64().context("INVALID_INPUT")?)
+            .ok()
+            .context("NOT_FOUND")?;
+        let node = nodes::Entity::find_by_id(node)
+            .filter(N::Chain.eq(id))
+            .filter(N::Removed.eq(false))
+            .one(&app.db)
+            .await?
+            .context("NOT_FOUND")?;
+        role_change = Some(json!({"id":node.id,"urls":node.url,"weight":node.weight,
+            "pinned":node.pinned,"provider":node.provider,"purpose":node.purpose,
+            "role":field(d,"role")?}));
+    }
+    let d = role_change.as_ref().unwrap_or(d);
+    let admitted = match op {
+        "rpc-save" | "rpc-import" | "rpc-role" => admission(app, id, d).await?,
+        "rpc-toggle" if d["enabled"] == true => {
+            readmit(app, id, d).await?;
+            None
+        }
+        _ => None,
+    };
     if op == "rpc-lookup" {
         return transport::lookup(app, id, field(d, "hash")?).await;
     }
@@ -405,6 +745,7 @@ pub async fn admin(app: &App, actor: &str, op: &str, d: &Value) -> Result<Value>
     let tx = app.db.begin().await?;
     let count = match op {
         "rpc-confirmations" => super::confirmations::configure(&tx, id, d).await?,
+        "rpc-network" => super::settings::configure(&tx, id, d).await?,
         "rpc-monitor" => {
             chains::Entity::update(chains::ActiveModel {
                 chain: Set(id),
@@ -430,7 +771,7 @@ pub async fn admin(app: &App, actor: &str, op: &str, d: &Value) -> Result<Value>
             .await?;
             1
         }
-        "rpc-save" | "rpc-import" => save(app, &tx, id, d).await?,
+        "rpc-save" | "rpc-import" | "rpc-role" => save(app, &tx, id, d, admitted).await?,
         "rpc-test" | "rpc-toggle" | "rpc-remove" => {
             let ids: Vec<i32> =
                 serde_json::from_value(d["ids"].clone()).context("INVALID_INPUT")?;
@@ -450,6 +791,8 @@ pub async fn admin(app: &App, actor: &str, op: &str, d: &Value) -> Result<Value>
                 ),
                 _ => update
                     .col_expr(N::Removed, Expr::val(true))
+                    .col_expr(N::Role, Expr::val("monitor"))
+                    .col_expr(N::SecretUrl, Expr::val(Option::<Vec<u8>>::None))
                     .col_expr(N::Credential, Expr::val(Option::<Vec<u8>>::None)),
             };
             update.exec(&tx).await?.rows_affected
@@ -460,10 +803,11 @@ pub async fn admin(app: &App, actor: &str, op: &str, d: &Value) -> Result<Value>
     audit::Entity::insert(audit::ActiveModel {
         actor: Set(actor.into()),
         action: Set(op.into()),
-        detail: Set(if op == "rpc-confirmations" {
-            json!({"chain":id,"mode":d["mode"],"depth":d["depth"]})
-        } else {
-            json!({"chain":id,"ids":d["ids"],"id":d["id"],"count":count})
+        detail: Set(match op {
+            "rpc-confirmations" => json!({"chain":id,"mode":d["mode"],"depth":d["depth"]}),
+            "rpc-network" => json!({"chain":id,"accepting":d["accepting"],
+                "display_name":d["display_name"],"poll_interval_ms":d["poll_interval_ms"]}),
+            _ => json!({"chain":id,"ids":d["ids"],"id":d["id"],"role":d["role"],"count":count}),
         }),
         ..Default::default()
     })
@@ -486,5 +830,39 @@ pub async fn worker(app: App) {
         }
         round += 1;
         tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocked_hosts_are_normalized_and_bounded() {
+        let hosts = host_patterns(&json!([" Relay. ", "relay.", "flashbots"])).unwrap();
+        assert_eq!(
+            hosts.into_iter().collect::<Vec<_>>(),
+            ["flashbots", "relay."]
+        );
+        for invalid in [
+            json!(null),
+            json!(["a"]),
+            json!(["https://x.example"]),
+            json!([1]),
+        ] {
+            assert!(host_patterns(&invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn a_sealed_address_cannot_be_opened_as_a_credential() {
+        let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &[7; 32]).unwrap());
+        let shown = "https://node.example/key-00000000";
+        let sealed = seal(&key, &address_label(shown), "https://node.example/secret").unwrap();
+        assert!(open(&key, shown, sealed.clone()).is_err());
+        assert_eq!(
+            open(&key, &address_label(shown), sealed).unwrap(),
+            "https://node.example/secret"
+        );
     }
 }

@@ -1,7 +1,7 @@
 use super::{create_schema, entity::rpc_nodes, migration::Migrator};
 use crate::blockchain::pool;
 use anyhow::{Result, ensure};
-use sea_orm::{ConnectionTrait, Database, EntityTrait, PaginatorTrait, QueryOrder};
+use sea_orm::{ConnectionTrait, Database, EntityTrait, PaginatorTrait, QueryOrder, QuerySelect};
 use sea_orm_migration::MigratorTrait;
 
 #[tokio::test]
@@ -32,7 +32,11 @@ async fn upgrade_unversioned_nodes_and_reseed_concurrently() -> Result<()> {
     db.execute_unprepared("UPDATE rpc_nodes SET credential = 'fixture' WHERE chain = 8453")
         .await?;
     assert!(create_schema(&db).await.is_err());
-    assert_eq!(rpc_nodes::Entity::find().count(&db).await?, 4);
+    // Only the first migration has run, so later columns cannot be selected yet.
+    let old = rpc_nodes::Entity::find()
+        .select_only()
+        .column(rpc_nodes::Column::Id);
+    assert_eq!(old.count(&db).await?, 4);
     db.execute_unprepared("UPDATE rpc_nodes SET credential = NULL WHERE source = 'seed'")
         .await?;
     tokio::try_join!(create_schema(&db), create_schema(&db))?;
@@ -44,6 +48,11 @@ async fn upgrade_unversioned_nodes_and_reseed_concurrently() -> Result<()> {
     assert!(rows[0].removed);
     assert_eq!(rows[1].weight, 8);
     assert!(rows[1].credential.is_some());
+    // An upgrade never lets an existing endpoint take part in payments.
+    assert!(
+        rows.iter()
+            .all(|row| row.role == "monitor" && row.secret_url.is_none())
+    );
     pool::seed(&db).await?;
     let count = rpc_nodes::Entity::find().count(&db).await?;
     tokio::try_join!(pool::seed(&db), pool::seed(&db))?;

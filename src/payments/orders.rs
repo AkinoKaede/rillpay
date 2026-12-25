@@ -1,6 +1,6 @@
 use crate::storage::bytes::Address;
 use crate::storage::entity::{applications, assets, orders};
-use crate::{field, hosted, id, key, rates};
+use crate::{blockchain::settings, field, hosted, id, key, rates};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
 use rates::{code, decimal};
@@ -57,12 +57,14 @@ async fn payment_options(db: &impl ConnectionTrait, request: &Value) -> Result<O
         .limit(512)
         .all(db)
         .await?;
+    let accepting = settings::accepting(db).await?;
     let mut ids = std::collections::BTreeSet::new();
     for option in choices {
         let chain = option["chain_id"].as_i64().context("INVALID_CHAIN")?;
         let token = code(field(option, "token")?)?;
         let mut matches = enabled.iter().filter(|a| {
             hosted::connected(a)
+                && accepting.contains(&a.chain)
                 && i64::from(a.chain) == chain
                 && a.symbol == token
                 && option["contract"]
@@ -130,7 +132,13 @@ pub async fn require_token(
         accepted = accepted.filter(assets::Column::Id.is_in(ids));
     }
     let accepted = accepted.limit(128).all(db).await?;
-    ensure!(accepted.iter().any(hosted::connected), "ASSET_DISABLED");
+    let accepting = settings::accepting(db).await?;
+    ensure!(
+        accepted
+            .iter()
+            .any(|a| hosted::connected(a) && accepting.contains(&a.chain)),
+        "ASSET_DISABLED"
+    );
     Ok(())
 }
 

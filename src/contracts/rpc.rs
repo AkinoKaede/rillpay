@@ -25,11 +25,15 @@ pub struct Rpc {
 impl Rpc {
     async fn connect(id: i32, raw: &str) -> Result<Self> {
         let url = networks::endpoint(raw)?;
-        ensure!(matches!(url.scheme(), "http" | "https"), "Need an HTTP RPC");
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(12))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
+        Self::open(id, url, client).await
+    }
+
+    async fn open(id: i32, url: Url, client: reqwest::Client) -> Result<Self> {
+        ensure!(matches!(url.scheme(), "http" | "https"), "Need an HTTP RPC");
         let rpc = Self {
             id,
             urls: vec![url],
@@ -52,7 +56,17 @@ impl Rpc {
     }
 
     pub(super) async fn probe(id: i32, s: String) -> Result<(Self, i64)> {
-        let rpc = Self::connect(id, &s).await?;
+        Self::connect(id, &s).await?.probed().await
+    }
+
+    /// Like `probe`, for an endpoint that needs its own client.
+    pub(super) async fn probe_with(id: i32, url: Url, client: reqwest::Client) -> Result<Self> {
+        Ok(Self::open(id, url, client).await?.probed().await?.0)
+    }
+
+    async fn probed(self) -> Result<(Self, i64)> {
+        let id = self.id;
+        let rpc = self;
         let height = rpc.height().await?;
         let tag = format!("0x{height:x}");
         let logs = rpc

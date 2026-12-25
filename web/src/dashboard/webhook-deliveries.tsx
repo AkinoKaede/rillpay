@@ -1,12 +1,17 @@
-import { ListSearch } from "./list-search";
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { toast } from "sonner";
-import { Table } from "@/components/table";
-import { Button } from "@/components/ui/button";
 import { Address, Copy } from "@/components/address";
 import { LoadingRows } from "@/components/loading";
-import { date, t } from "@/i18n";
+import { Modal } from "@/components/modal";
+import { Button } from "@/components/ui/button";
+import { date, labeled, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { explain, report } from "@/lib/errors";
 import { listStatus } from "./list-status";
@@ -18,9 +23,7 @@ type Delivery = {
   id: string;
   kind: string;
   order: string | null;
-  reference: string | null;
   tx: string | null;
-  credit_id: string | null;
   amount: string | null;
   token: string | null;
   state: "pending" | "running" | "retry" | "succeeded" | "dead";
@@ -34,25 +37,33 @@ type Delivery = {
       }[]
     | null;
 };
+/** `search` is the ID of an order or deposit account, or a transaction. */
+export type Scope = { search?: string; status?: string };
 
 const page = "Webhook Deliveries";
+const badge = { succeeded: "paid", dead: "review" } as Record<string, string>;
+
+/**
+ * The webhooks of one order, deposit account or transaction, or of the whole application.
+ * Every transfer sends its own, so a deposit account can have many.
+ */
 export function WebhookDeliveries({
   applicationId,
   canWrite,
-  search,
-  status,
-  cursor,
-  navigate,
+  scope,
   openOrder,
+  close,
 }: {
   applicationId: string;
   canWrite: boolean;
-  search: string;
-  status?: string;
-  cursor: string;
-  navigate: (filter: { id?: string; status?: string }, cursor?: string) => void;
+  scope: Scope;
   openOrder: (id: string) => void;
+  close: () => void;
 }) {
+  const { search = "" } = scope;
+  const [status, setStatus] = useState(scope.status);
+  const [cursor, setCursor] = useState("");
+  const client = useQueryClient();
   const query = useQuery({
     queryKey: ["webhooks", applicationId, search, status, cursor],
     queryFn: () =>
@@ -70,31 +81,42 @@ export function WebhookDeliveries({
         ? 2000
         : 15000,
   });
-  const retry = useMutation({
+  const resend = useMutation({
     mutationFn: (id: string) =>
       api("retry-webhook", { application_id: applicationId, id }),
     onSuccess: () => {
       toast.success(t("Queued"));
     },
-    onSettled: () => query.refetch(),
+    // The dashboard counts the undelivered ones.
+    onSettled: () =>
+      Promise.all([
+        query.refetch(),
+        client.invalidateQueries({ queryKey: ["overview", applicationId] }),
+      ]),
     onError: report,
   });
   const rows = query.data?.deliveries ?? [];
   return (
-    <>
-      <ListSearch
-        search={search}
-        hint="Order, Account, Transaction or Event ID"
-        navigate={(id) => navigate({ id, status })}
-      >
+    <Modal wide title={page} close={close}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {search ? (
+          <span className="flex min-w-0 items-center">
+            <Address value={search} />
+          </span>
+        ) : (
+          <small>{t("All Orders and Deposits")}</small>
+        )}
         <StatusFilter
           page={page}
           status={status}
-          onChange={(value) => navigate({ id: search, status: value })}
+          onChange={(value) => {
+            setStatus(value);
+            setCursor("");
+          }}
         />
-      </ListSearch>
+      </div>
       {query.error && (
-        <div className="notice mb-4" role="alert">
+        <div className="notice" role="alert">
           {explain(query.error)}
           <Button variant="outline" size="sm" onClick={() => query.refetch()}>
             {t("Retry")}
@@ -102,114 +124,91 @@ export function WebhookDeliveries({
         </div>
       )}
       {query.isPending && <LoadingRows />}
-      {query.data && (
-        <Table
-          label="Webhook Deliveries"
-          headers={["Order", "Event", "Status", ""]}
-          stacked
-          empty={!rows.length}
-          emptyText={
+      {query.data && !rows.length && (
+        <p className="py-6 text-center">
+          {t(
             cursor
               ? "End of List"
-              : search || status
+              : status
                 ? "No Matches"
-                : "No Deliveries Yet"
-          }
-        >
+                : "No Deliveries Yet",
+          )}
+        </p>
+      )}
+      {!!rows.length && (
+        <ul className="deliveries" aria-label={t(page)}>
           {rows.map((item) => (
-            <tr key={item.id}>
-              <td>
-                {item.order ? (
-                  <OrderLink id={item.order} open={openOrder} />
-                ) : (
-                  <code>{item.id}</code>
-                )}
-                {item.reference !== item.order && (
-                  <small>{item.reference}</small>
-                )}
-                {item.amount && (
-                  <small>
-                    {item.amount} {item.token}
-                  </small>
-                )}
-              </td>
-              <td data-label={t("Event")}>
-                <div>
-                  <b>{item.kind}</b>
-                  <div className="flex items-center">
-                    <code>{item.id}</code>
-                    <Copy text={item.id} />
-                  </div>
-                  {item.credit_id && <small>{item.credit_id}</small>}
-                  {item.tx && (
-                    <div className="flex items-center">
-                      <Address value={item.tx} />
-                    </div>
-                  )}
-                </div>
-              </td>
-              <td data-label={t("Status")}>
-                <div>
-                  <span
-                    className="badge"
-                    data-status={
-                      item.state === "succeeded"
-                        ? "paid"
-                        : item.state === "dead"
-                          ? "review"
-                          : "open"
-                    }
-                  >
-                    {t(listStatus[page][item.state])}
-                  </span>
-                  {item.due && (
-                    <small>
-                      {t("Next Attempt")} · {date(item.due)}
-                    </small>
-                  )}
-                  {!!item.history?.length && (
-                    <details className="mt-2">
-                      <summary>
-                        {t("Details")} ({item.history.length})
-                      </summary>
-                      {item.history.map((attempt) => (
-                        <div className="pair" key={attempt.lease_version}>
-                          <small>{date(attempt.started_at)}</small>
-                          <code>
-                            {attempt.http_status ??
-                              attempt.error ??
-                              t("Sending")}
-                          </code>
-                        </div>
-                      ))}
-                    </details>
-                  )}
-                </div>
-              </td>
-              <td>
+            <li key={item.id}>
+              <div>
+                <b>
+                  {item.amount ? item.amount + " " + item.token : item.kind}
+                </b>
+                <span
+                  className="badge"
+                  data-status={badge[item.state] ?? "open"}
+                >
+                  {t(listStatus[page][item.state])}
+                </span>
                 {canWrite &&
                   ["retry", "dead", "succeeded"].includes(item.state) && (
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={retry.isPending}
-                      onClick={() => retry.mutate(item.id)}
+                      disabled={resend.isPending}
+                      onClick={() => resend.mutate(item.id)}
                     >
                       <RotateCw />
-                      {t("Redeliver")}
+                      {t("Resend")}
                     </Button>
                   )}
-              </td>
-            </tr>
+              </div>
+              {item.amount && <small>{item.kind}</small>}
+              {item.order && item.order !== search && (
+                <OrderLink
+                  id={item.order}
+                  open={(id) => {
+                    close();
+                    openOrder(id);
+                  }}
+                />
+              )}
+              {item.tx && item.tx !== search && (
+                <span>
+                  <Address value={item.tx} />
+                </span>
+              )}
+              <span>
+                <code>{item.id}</code>
+                <Copy text={item.id} />
+              </span>
+              {item.due && (
+                <small>{labeled("Next Attempt", date(item.due))}</small>
+              )}
+              {!!item.history?.length && (
+                <details>
+                  <summary>
+                    {t("Attempts")} ({item.history.length})
+                  </summary>
+                  {item.history.map((attempt) => (
+                    <div className="pair" key={attempt.lease_version}>
+                      <small>{date(attempt.started_at)}</small>
+                      <code>
+                        {attempt.http_status ?? attempt.error ?? t("Sending")}
+                      </code>
+                    </div>
+                  ))}
+                </details>
+              )}
+            </li>
           ))}
-        </Table>
+        </ul>
       )}
       <Pager
         cursor={cursor}
         next={query.data?.next}
         busy={query.isPlaceholderData}
-        paginate={(next) => navigate({ id: search, status }, next)}
+        paginate={setCursor}
       />
-    </>
+    </Modal>
   );
 }

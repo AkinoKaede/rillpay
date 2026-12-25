@@ -72,6 +72,20 @@ async fn issuance_and_renewal() -> Result<()> {
     );
     db.execute_unprepared("UPDATE receivers SET created=now()-interval '10 minutes' WHERE slot=2")
         .await?;
+    let accept = async |on: bool| {
+        db.execute_unprepared(&format!(
+            "UPDATE rpc_networks SET accepting={on} WHERE chain=1"
+        ))
+        .await
+    };
+    // A paused network shows its issued addresses but adds no new one.
+    accept(false).await?;
+    assert_eq!(issue("pay", 1).await?["quote"], initial["quote"]);
+    assert_eq!(
+        issue("pay", 3).await.unwrap_err().to_string(),
+        "ASSET_DISABLED"
+    );
+    accept(true).await?;
     let third = issue("pay", 3).await?;
     assert_eq!(third["slots"].as_array().unwrap().len(), 3);
     assert_eq!(
@@ -85,6 +99,11 @@ async fn issuance_and_renewal() -> Result<()> {
     ).await?;
     assert_eq!(issue("pay", 1).await?["quote"]["expired"], true);
     let refresh = json!({"asset":"1-ETH","refresh_quote":true});
+    accept(false).await?;
+    assert_eq!(issue("pay", 1).await?["quote"]["expired"], true);
+    let renewal = hosted::checkout(&app, "pay", &refresh, ip).await;
+    assert_eq!(renewal.unwrap_err().to_string(), "ASSET_DISABLED");
+    accept(true).await?;
     let (a, b) = tokio::try_join!(
         hosted::checkout(&app, "pay", &refresh, ip),
         hosted::checkout(&app, "pay", &refresh, ip)

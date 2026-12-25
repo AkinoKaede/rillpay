@@ -27,6 +27,11 @@ const POLL_INTERVAL: Duration = Duration::from_millis(900);
 /// Hosted nodes bill each request. A WebSocket endpoint still wakes the scan sooner.
 const LIVE_INTERVAL: Duration = Duration::from_secs(2);
 
+/// Time between head samples when an owner has not chosen one.
+pub(super) fn default_interval(live: bool) -> Duration {
+    if live { LIVE_INTERVAL } else { POLL_INTERVAL }
+}
+
 async fn collect_logs(
     app: &App,
     chain: i32,
@@ -392,11 +397,6 @@ async fn sample_heads(
     mut hints: watch::Receiver<Option<i64>>,
     heads: watch::Sender<i64>,
 ) {
-    let interval = if app.networks.live {
-        LIVE_INTERVAL
-    } else {
-        POLL_INTERVAL
-    };
     let mut hint = None;
     let mut last_report = None;
     loop {
@@ -429,6 +429,7 @@ async fn sample_heads(
                 metrics::counter!("rillpay_scan_errors_total").increment(1);
             }
         }
+        let interval = super::settings::interval(app, chain);
         hint = match tokio::time::timeout(interval, hints.changed()).await {
             Ok(Ok(())) => *hints.borrow_and_update(),
             _ => None,

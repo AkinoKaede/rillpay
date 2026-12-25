@@ -270,7 +270,8 @@ export function DepositContent({
             <small>
               {t(
                 "We convert each deposit to {currency} at the rate in effect when the network confirms it.",
-              ).replace("{currency}", currency)}
+                { currency },
+              )}
             </small>
           </div>
         )}

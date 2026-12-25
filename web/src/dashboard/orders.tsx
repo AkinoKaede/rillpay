@@ -36,7 +36,7 @@ export function Orders({
   setResult,
   openAddresses,
   openPayments,
-  openDeliveries,
+  openWebhooks,
 }: {
   data: Data;
   deposit: boolean;
@@ -46,7 +46,7 @@ export function Orders({
   paginate: (value: string) => void;
   show: (label: string) => void;
   setResult: (value: Record<string, string>) => void;
-  openDeliveries?: (id: string) => void;
+  openWebhooks?: (id: string) => void;
   openAddresses: (account: string) => void;
   openPayments: (id: string) => void;
 }) {
@@ -150,7 +150,7 @@ export function Orders({
                       ),
                       action: () => openPayments(o.id),
                     },
-                    ...(openDeliveries
+                    ...(openWebhooks
                       ? [
                           {
                             label: (
@@ -159,7 +159,7 @@ export function Orders({
                                 {t("Webhook Deliveries")}
                               </>
                             ),
-                            action: () => openDeliveries(o.id),
+                            action: () => openWebhooks(o.id),
                           },
                         ]
                       : []),

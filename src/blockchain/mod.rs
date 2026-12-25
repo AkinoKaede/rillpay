@@ -7,4 +7,5 @@ mod providers;
 pub(crate) mod receiver_filter;
 pub mod rpc;
 pub mod scanner;
+pub mod settings;
 pub mod submission;

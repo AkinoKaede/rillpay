@@ -1,7 +1,7 @@
 use super::{
     decoder::{Movement, number},
     networks::{Chain, Endpoint, LOCAL_CHAIN_ID},
-    providers::{SPARE_DELAY, candidates, operation},
+    providers::{SPARE_DELAY, candidates, operation, voters},
 };
 use crate::{App, bounded_json, field, rates, storage};
 use alloy::{
@@ -38,6 +38,11 @@ sol! {
 }
 /// Largest reply a node may send. Full blocks on busy networks exceed 8 MiB in a batch.
 const MAX_REPLY: usize = 32 * 1024 * 1024;
+/// Dashboard nodes only serve single reads, never blocks with transactions or log ranges.
+const MAX_MANAGED_REPLY: usize = 4 * 1024 * 1024;
+/// Limits on how long dashboard nodes can hold up the check of one payment.
+const MANAGED_WITNESSES: usize = 3;
+const MANAGED_WITNESS_TIME: Duration = Duration::from_secs(3);
 
 fn request(method: &str, params: &Value) -> Value {
     json!({"jsonrpc":"2.0","id":1,"method":method,"params":params})
@@ -45,8 +50,11 @@ fn request(method: &str, params: &Value) -> Value {
 
 // Endpoint URLs can contain API keys, so transport errors are stripped of them.
 async fn exchange(app: &App, endpoint: &Endpoint, payload: &Value) -> Result<Value> {
-    let response = app
-        .http
+    let client = endpoint
+        .managed
+        .as_ref()
+        .map_or(&app.http, |managed| &managed.client);
+    let response = client
         .post(endpoint.url.clone())
         .json(payload)
         .send()
@@ -64,7 +72,12 @@ async fn exchange(app: &App, endpoint: &Endpoint, payload: &Value) -> Result<Val
     let response = response
         .error_for_status()
         .map_err(reqwest::Error::without_url)?;
-    bounded_json(response, MAX_REPLY).await
+    let limit = if endpoint.trusted() {
+        MAX_REPLY
+    } else {
+        MAX_MANAGED_REPLY
+    };
+    bounded_json(response, limit).await
 }
 
 fn valid_result(request: &Value, reply: &Value) -> bool {
@@ -202,6 +215,23 @@ pub(crate) async fn matching_reserves(
         .collect()
 }
 
+/// Whether a dashboard endpoint serves this chain at the height the trusted
+/// providers agree on.
+pub(super) async fn follows_chain(app: &App, chain: &Chain, node: Arc<Endpoint>) -> Result<()> {
+    let payload = request("eth_blockNumber", &json!([]));
+    let reply = match post_to(app, chain, node, &payload).await {
+        Err(e) if e.to_string() == "WRONG_CHAIN" => return Err(e),
+        reply => reply.ok().context("RPC_UNREACHABLE")?,
+    };
+    let height = number(&reply["result"]).ok().context("RPC_UNREACHABLE")?;
+    let head = block_number(app, chain.id)
+        .await
+        .ok()
+        .context("NETWORK_UNAVAILABLE")?;
+    ensure!(head.abs_diff(height) <= 12, "RPC_HEIGHT_MISMATCH");
+    Ok(())
+}
+
 fn corroborated_height(heights: &[Option<i64>], index: usize) -> bool {
     let Some(height) = heights[index] else {
         return false;
@@ -285,16 +315,18 @@ fn valid_call(result: &Value) -> bool {
 }
 
 // Start the two preferred reads together. Add a spare on a slow response,
-// error or disagreement. A fresh round cannot reuse a previous vote.
-async fn fast_quorum(
+// error or disagreement. A fresh round cannot reuse a previous vote. Each reply
+// states whether its provider is trusted. Agreement needs one that is, so
+// endpoints added in the dashboard cannot confirm anything among themselves.
+async fn quorum(
     method: &str,
-    replies: Vec<impl Future<Output = Result<Value>>>,
+    replies: Vec<impl Future<Output = (bool, Result<Value>)>>,
 ) -> Result<Value> {
     let mut spare = replies.into_iter();
     let mut pending: FuturesUnordered<_> = spare.by_ref().take(2).collect();
     ensure!(pending.len() >= 2, "RPC_DISAGREEMENT");
     let mut votes = Vec::new();
-    let mut reverts = 0;
+    let (mut reverts, mut trusted_revert) = (0, false);
     let mut deadline = tokio::time::Instant::now() + SPARE_DELAY;
     while !pending.is_empty() {
         let next = if spare.len() == 0 {
@@ -304,21 +336,22 @@ async fn fast_quorum(
                 .await
                 .unwrap_or(None)
         };
-        if let Some(Ok(mut reply)) = next
+        if let Some((trusted, Ok(mut reply))) = next
             && reply["id"] == 1
         {
             if method == "eth_estimateGas" && reverted(&reply) {
                 reverts += 1;
-                if reverts == 2 {
+                trusted_revert |= trusted;
+                if reverts >= 2 && trusted_revert {
                     return Err(EstimateReverted.into());
                 }
             } else if reply["error"].is_null()
                 && reply.get("result").is_some()
                 && (method != "eth_call" || valid_call(&reply["result"]))
             {
-                votes.push(reply["result"].take());
+                votes.push((trusted, reply["result"].take()));
                 if votes.len() >= 2
-                    && let Ok(value) = agree(method, &votes)
+                    && let Some(value) = trusted_agreement(method, &votes)
                 {
                     return Ok(value);
                 }
@@ -333,6 +366,35 @@ async fn fast_quorum(
         }
     }
     bail!("RPC_DISAGREEMENT")
+}
+
+/// A dashboard node can confirm a trusted value but not choose it. Otherwise it
+/// could push gas and fees to the edge of the tolerance, or hide a receipt that
+/// one trusted node does not have yet. Only the height keeps the lower value,
+/// which can delay a payment but not credit it early.
+fn trusted_agreement(method: &str, votes: &[(bool, Value)]) -> Option<Value> {
+    if votes.iter().all(|(trusted, _)| *trusted) {
+        let values: Vec<_> = votes.iter().map(|(_, value)| value.clone()).collect();
+        return agree(method, &values).ok();
+    }
+    votes
+        .iter()
+        .enumerate()
+        .filter(|(_, (trusted, _))| *trusted)
+        .find_map(|(index, (_, value))| {
+            votes
+                .iter()
+                .enumerate()
+                .filter(|(other, (trusted, _))| *other != index && (*trusted || !value.is_null()))
+                .find_map(|(_, (trusted, other))| {
+                    let agreed = agree(method, &[value.clone(), other.clone()]).ok()?;
+                    Some(if *trusted || method == "eth_blockNumber" {
+                        agreed
+                    } else {
+                        value.clone()
+                    })
+                })
+        })
 }
 
 pub async fn rpc(app: &App, chain: i32, method: &str, params: Value) -> Result<Value> {
@@ -351,11 +413,14 @@ pub async fn rpc(app: &App, chain: i32, method: &str, params: Value) -> Result<V
     {
         let payload = request(method, &params);
         let read = || {
-            fast_quorum(
+            quorum(
                 method,
-                candidates(network, &payload)
+                voters(network, &payload)
                     .into_iter()
-                    .map(|node| post_to(app, network, node, &payload))
+                    .map(|node| async {
+                        let trusted = node.trusted();
+                        (trusted, post_to(app, network, node, &payload).await)
+                    })
                     .collect(),
             )
         };
@@ -455,7 +520,8 @@ pub(crate) fn agree(method: &str, values: &[Value]) -> Result<Value> {
 }
 
 /// Re-read each transaction until two endpoints report each payment in the same block. One faulty or dishonest
-/// provider can then delay a settlement, but it cannot invent one.
+/// provider can then delay a settlement, but it cannot invent one. One of the two must be an imported endpoint or
+/// a bundled reserve, so dashboard access alone cannot invent one either.
 ///
 /// A network with a single endpoint has nothing to compare with and trusts it.
 pub(super) async fn corroborate(
@@ -472,52 +538,67 @@ pub(super) async fn corroborate(
     let hashes: BTreeSet<_> = payments.iter().map(|m| m.tx).collect();
     for hash in hashes {
         let payload = request("eth_getTransactionReceipt", &json!([hash]));
-        let witnesses = candidates(network, &payload)
+        let (mut order, managed): (Vec<_>, Vec<_>) = voters(network, &payload)
             .into_iter()
-            .map(|endpoint| async move {
-                let read = async |method: &str| -> Result<Value> {
-                    let payload = request(method, &json!([hash]));
-                    let mut reply = post_to(app, network, endpoint.clone(), &payload).await?;
-                    ensure!(reply["error"].is_null(), "RPC_ERROR");
-                    Ok(reply["result"].take())
-                };
-                let (receipt, tx) = tokio::try_join!(
+            .partition(|endpoint| endpoint.trusted());
+        order.extend(managed.into_iter().take(MANAGED_WITNESSES));
+        let witnesses = order.into_iter().map(|endpoint| async move {
+            let trusted = endpoint.trusted();
+            let read = async |method: &str| -> Result<Value> {
+                let payload = request(method, &json!([hash]));
+                let mut reply = post_to(app, network, endpoint.clone(), &payload).await?;
+                ensure!(reply["error"].is_null(), "RPC_ERROR");
+                Ok(reply["result"].take())
+            };
+            let reads = async {
+                tokio::try_join!(
                     read("eth_getTransactionReceipt"),
                     read("eth_getTransactionByHash")
-                )?;
-                ensure!(
-                    receipt["status"] == "0x1"
-                        && receipt["blockHash"] == *block
-                        && tx["blockHash"] == *block
-                        && tx["hash"] == json!(hash),
-                    "TX_MISMATCH"
-                );
-                let mut events = Vec::new();
-                super::decoder::native_event(&tx, &mut events)?;
-                super::decoder::token_events(deployer, &receipt["logs"], &mut events)?;
-                Ok::<_, anyhow::Error>(events)
-            });
+                )
+            };
+            let (receipt, tx) = if trusted {
+                reads.await?
+            } else {
+                tokio::time::timeout(MANAGED_WITNESS_TIME, reads).await??
+            };
+            ensure!(
+                receipt["status"] == "0x1"
+                    && receipt["blockHash"] == *block
+                    && tx["blockHash"] == *block
+                    && tx["hash"] == json!(hash),
+                "TX_MISMATCH"
+            );
+            let mut events = Vec::new();
+            super::decoder::native_event(&tx, &mut events)?;
+            super::decoder::token_events(deployer, &receipt["logs"], &mut events)?;
+            Ok::<_, anyhow::Error>((trusted, events))
+        });
         let mut needed: Vec<_> = payments
             .iter()
             .filter(|m| m.tx == hash)
-            .map(|m| (*m, 0))
+            .map(|m| (*m, 0, false))
             .collect();
+        let settled = |needed: &[(&Movement, i32, bool)]| {
+            needed
+                .iter()
+                .all(|(_, votes, trusted)| *votes >= 2 && *trusted)
+        };
         let mut reports = futures_util::stream::iter(witnesses).buffer_unordered(3);
         while let Some(report) = reports.next().await {
-            let Ok(events) = report else { continue };
-            for (movement, votes) in &mut needed {
+            let Ok((trusted, events)) = report else {
+                continue;
+            };
+            for (movement, votes, vouched) in &mut needed {
                 if events.contains(movement) {
                     *votes += 1;
+                    *vouched |= trusted;
                 }
             }
-            if needed.iter().all(|(_, votes)| *votes >= 2) {
+            if settled(&needed) {
                 break;
             }
         }
-        ensure!(
-            needed.iter().all(|(_, votes)| *votes >= 2),
-            "RPC_DISAGREEMENT"
-        );
+        ensure!(settled(&needed), "RPC_DISAGREEMENT");
     }
     Ok(())
 }
@@ -757,6 +838,72 @@ pub async fn simulate(app: &App, application_id: &str, d: &Value) -> Result<Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn fast_quorum(
+        method: &str,
+        replies: Vec<impl Future<Output = Result<Value>>>,
+    ) -> Result<Value> {
+        let trusted = replies.into_iter().map(|read| async { (true, read.await) });
+        quorum(method, trusted.collect()).await
+    }
+
+    #[tokio::test]
+    async fn dashboard_nodes_cannot_agree_without_a_trusted_provider() {
+        let reads = |votes: &[(bool, u64)]| {
+            votes
+                .iter()
+                .map(|(trusted, value)| {
+                    let reply = json!({"id":1, "result":format!("0x{value:x}")});
+                    std::future::ready((*trusted, Ok(reply)))
+                })
+                .collect::<Vec<_>>()
+        };
+        for method in ["eth_getBalance", "eth_blockNumber", "eth_gasPrice"] {
+            let colluding = [(true, 100), (false, 900), (false, 900)];
+            assert!(quorum(method, reads(&colluding)).await.is_err());
+            assert!(quorum(method, reads(&colluding[1..])).await.is_err());
+            let honest = [(false, 900), (true, 100), (false, 900), (false, 100)];
+            assert_eq!(quorum(method, reads(&honest)).await.unwrap(), "0x64");
+        }
+        let revert = || (false, Ok(json!({"id":1, "error":{"code":3}})));
+        let untrusted = [revert(), revert()].map(std::future::ready);
+        let error = quorum("eth_estimateGas", untrusted.into())
+            .await
+            .unwrap_err();
+        assert!(!error.is::<EstimateReverted>());
+    }
+
+    #[test]
+    fn a_dashboard_node_cannot_choose_the_agreed_value() {
+        let pair = |trusted: Value, managed: Value| [(false, managed), (true, trusted)];
+        for method in ["eth_estimateGas", "eth_gasPrice"] {
+            for managed in ["0x43", "0x64", "0x96"] {
+                let votes = pair(json!("0x64"), json!(managed));
+                assert_eq!(trusted_agreement(method, &votes), Some(json!("0x64")));
+            }
+        }
+        let block = |fee: &str| json!({"baseFeePerGas":fee});
+        assert_eq!(
+            trusted_agreement("eth_getBlockByNumber", &pair(block("0x64"), block("0x43"))),
+            Some(block("0x64"))
+        );
+        assert_eq!(
+            trusted_agreement("eth_blockNumber", &pair(json!("0x64"), json!("0x60"))),
+            Some(json!("0x60"))
+        );
+        // One lagging provider and a dashboard node cannot hide a receipt.
+        let receipt = "eth_getTransactionReceipt";
+        assert_eq!(
+            trusted_agreement(receipt, &pair(Value::Null, Value::Null)),
+            None
+        );
+        let missing = [
+            (true, Value::Null),
+            (false, Value::Null),
+            (true, Value::Null),
+        ];
+        assert_eq!(trusted_agreement(receipt, &missing), Some(Value::Null));
+    }
 
     #[tokio::test]
     async fn contract_reads_require_two_valid_replies_in_one_round() {

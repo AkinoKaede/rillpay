@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import {
   Fingerprint,
+  KeyRound,
   LoaderCircle,
   Plus,
   ShieldCheck,
@@ -10,7 +11,7 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
-import { addPasskey } from "@/auth/sign-in";
+import { addPasskey, changePassword } from "@/auth/sign-in";
 import { Copy } from "@/components/address";
 import { Field, Submit } from "@/components/form";
 import { Confirm, Modal } from "@/components/modal";
@@ -34,10 +35,10 @@ type Setup = { nonce: string; options: string };
 const title = (key: Passkey) => key.name ?? t("Unnamed Passkey");
 function history(key: Passkey) {
   const used = key.used
-    ? t("Last Used: {date}").replace("{date}", date(key.used))
+    ? t("Last Used: {date}", { date: date(key.used) })
     : t("Not Used Yet");
   return key.created
-    ? t("Added: {date}").replace("{date}", date(key.created)) + " · " + used
+    ? t("Added: {date}", { date: date(key.created) }) + " · " + used
     : used;
 }
 function CodeField({ autoFocus }: { autoFocus?: boolean }) {
@@ -105,6 +106,27 @@ export function Security({ user }: { user: User }) {
 
   return (
     <div className="security">
+      <section className="panel">
+        <div className="pair">
+          <h2>
+            <KeyRound />
+            {t("Password")}
+          </h2>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setDialog("Change Password")}
+          >
+            {t("Change Password")}
+          </Button>
+        </div>
+        <p>
+          {t(
+            "Changing your password signs you out on every other device. Passkeys keep working.",
+          )}
+        </p>
+      </section>
+
       <section className="panel">
         <div className="pair">
           <h2>
@@ -212,9 +234,7 @@ export function Security({ user }: { user: User }) {
                   variant="ghost"
                   size="icon"
                   title={t("Delete")}
-                  aria-label={t("Delete {name}").replace("{name}", () =>
-                    title(key),
-                  )}
+                  aria-label={t("Delete {name}", { name: title(key) })}
                   onClick={() => setRemoving(key)}
                 >
                   <Trash2 />
@@ -227,7 +247,50 @@ export function Security({ user }: { user: User }) {
 
       {dialog && (
         <Modal title={dialog} close={() => setDialog("")}>
-          {dialog === "Add Passkey" ? (
+          {dialog === "Change Password" ? (
+            <Submit
+              label="Change Password"
+              close={() => setDialog("")}
+              action={({ current, replacement, confirmation, code }) =>
+                save(
+                  replacement === confirmation
+                    ? changePassword(name, current, replacement, code)
+                    : Promise.reject(Error("PASSWORD_MISMATCH")),
+                  "Password Changed",
+                )
+              }
+            >
+              {/* Tells password managers which saved login to update. */}
+              <input
+                hidden
+                readOnly
+                name="username"
+                autoComplete="username"
+                value={name}
+              />
+              <Field
+                name="current"
+                label="Current Password"
+                type="password"
+                autoComplete="current-password"
+              />
+              <Field
+                name="replacement"
+                label="New Password"
+                type="password"
+                autoComplete="new-password"
+                minLength={12}
+                placeholder={t("At Least 12 Characters")}
+              />
+              <Field
+                name="confirmation"
+                label="Confirm New Password"
+                type="password"
+                autoComplete="new-password"
+              />
+              {status.totp && <CodeField />}
+            </Submit>
+          ) : dialog === "Add Passkey" ? (
             <Submit
               label="Continue"
               close={() => setDialog("")}

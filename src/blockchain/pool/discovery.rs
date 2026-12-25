@@ -69,14 +69,12 @@ async fn benchmark(app: &App, slug: &str) -> Result<Vec<String>> {
 async fn import(app: &App, net: &Network, catalog: &Value) -> Result<Value> {
     let id = net.chain_id;
     let (compare, bench) = tokio::join!(compare(app, &net.slug), benchmark(app, &net.slug));
+    let blocked = super::blocked_hosts(&app.db).await?;
     let mut entries = Vec::new();
     let mut add = |raw: &str, source: &str| {
         if let Ok(url) = super::transport::normalize(raw) {
             let host = url.host_str().unwrap_or_default();
-            if ["flashbots", "mevblocker", "relay.", "builder"]
-                .iter()
-                .any(|s| host.contains(s))
-            {
+            if blocked.iter().any(|part| host.contains(part)) {
                 return;
             }
             if let Ok(node) = super::candidate(id, url.as_str(), source) {

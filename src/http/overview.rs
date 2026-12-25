@@ -3,7 +3,7 @@ use crate::{
     storage::bytes::{Address, Bytes32},
     storage::entity::{
         applications, assets, config, cursor_state, market, orders, quotes, rates as fixed,
-        receiver_observations, transfers,
+        receiver_observations, rpc_networks, transfers,
     },
 };
 use anyhow::{Context, Result, ensure};
@@ -347,13 +347,21 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
  .filter(orders::Column::ApplicationId.eq(application_id)).filter(quotes::Column::Balance.gt(0)).filter(quotes::Column::SweepTx.is_null())
  .order_by_asc(quotes::Column::Asset).order_by_desc(quotes::Column::Balance).limit(100).all(db).await?
  .into_iter().map(|q|json!({"id":q.id,"asset":q.asset,"address":q.address,"balance":q.balance.normalized().to_plain_string(),"order_id":q.order_id,"sweep_retry_at":q.sweep_retry_at.filter(|at| *at > chrono::Utc::now())})).collect::<Vec<_>>();
+    let settings = rpc_networks::Entity::find()
+        .order_by_asc(rpc_networks::Column::Chain)
+        .all(db)
+        .await?
+        .into_iter()
+        .filter(|row| app.networks.contains(row.chain))
+        .map(|row| json!({"chain":row.chain,"display_name":row.display_name}))
+        .collect::<Vec<_>>();
     let network = app.networks.shared()?;
     let chains = cursor_state::Entity::find()
         .order_by_asc(cursor_state::Column::Chain)
         .all(db)
         .await?;
     Ok(
-        json!({"applications":applications,"orders":orders,"transfers":transfers,"next":next,"assets":assets,"rates":rates,"config":config,"market":market,"balances":balances,"chains":chains,"networks":app.networks.iter().map(|n|n.id).collect::<Vec<_>>(),"network":{"deployer":network["deployer"],"factory":network["factory"],"registry":network["registry"]}}),
+        json!({"applications":applications,"orders":orders,"transfers":transfers,"next":next,"assets":assets,"rates":rates,"config":config,"market":market,"balances":balances,"chains":chains,"networks":app.networks.iter().map(|n|n.id).collect::<Vec<_>>(),"network_settings":settings,"network":{"deployer":network["deployer"],"factory":network["factory"],"registry":network["registry"]}}),
     )
 }
 

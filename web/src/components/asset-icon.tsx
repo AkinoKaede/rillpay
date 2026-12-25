@@ -12,11 +12,25 @@ const image = (name: string) => {
   )?.[1];
   return svg ? "data:image/svg+xml," + encodeURIComponent(svg) : undefined;
 };
-export const chainName = (id: number) =>
+/** The name customers see. */
+export const standardName = (id: number) =>
   id === 10
     ? "Optimism"
     : networks.find((c) => c.chain_id === id)?.name.replace(" Mainnet", "") ||
       String(id);
+// Only the dashboard fills this. A checkout must never show a renamed network,
+// because someone could then pay on the wrong one.
+let names = new Map<number, string>();
+export function renameNetworks(
+  settings: { chain: number; display_name: string | null }[],
+) {
+  names = new Map(
+    settings.flatMap(({ chain, display_name }) =>
+      display_name ? [[chain, display_name]] : [],
+    ),
+  );
+}
+export const chainName = (id: number) => names.get(id) ?? standardName(id);
 export function NetworkIcon({ chain }: { chain: number }) {
   const network = image(
     seeds.network_icons[String(chain) as keyof typeof seeds.network_icons],

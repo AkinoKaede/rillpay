@@ -11,11 +11,12 @@ import { Security } from "./security";
 import { Sweeps } from "./sweeps";
 import { Assets } from "./assets";
 import { ExchangeRates } from "./exchange-rates";
-import { WebhookDeliveries } from "./webhook-deliveries";
+import { WebhookDeliveries, type Scope } from "./webhook-deliveries";
 import { Settings } from "./settings/settings";
 import { AdminDialog } from "./dialogs/dialogs";
 import { toast } from "sonner";
 import { Language } from "@/components/language";
+import { renameNetworks } from "@/components/asset-icon";
 import { Button } from "@/components/ui/button";
 import { LoadingScreen } from "@/components/loading";
 import { t } from "@/i18n";
@@ -27,7 +28,7 @@ import { outcome } from "./outcome";
 import { StatusFilter } from "./status-filter";
 import type { Dashboard as Data, User } from "@/lib/types";
 import { Overview } from "./overview/overview";
-import { RpcManager } from "./rpc/rpc";
+import { NetworkManager } from "./rpc/network-manager";
 import { Sidebar } from "./sidebar";
 // Pages that stop doing anything while the application is disabled.
 const scoped = [
@@ -36,10 +37,9 @@ const scoped = [
   "Deposits",
   "Deposit Addresses",
   "Payments",
-  "Webhook Deliveries",
   "Sweeps",
 ];
-const shared = ["Assets", "Exchange Rates", "RPC"];
+const shared = ["Exchange Rates", "Networks"];
 
 export function Dashboard({ user, live }: { user: User; live: boolean }) {
   const owner = user.role === "owner";
@@ -49,36 +49,33 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
     user.application_id || savedApplication(),
   );
   const [route, navigate] = useRoute();
-  const { cursor, tab: sweepTab, chain } = route;
-  const page =
-    ["RPC", "Webhook Deliveries"].includes(route.page) && !owner
-      ? "Dashboard"
-      : route.page;
+  const { cursor, tab, chain } = route;
+  const page = route.page === "Networks" && !owner ? "Dashboard" : route.page;
   const status = supportedStatus(page, route.filter.status);
   const filter = { ...route.filter, status };
-  // Addresses and deliveries have independent queries and cursors.
+  // Addresses have their own query and cursor.
   const addresses = page === "Deposit Addresses";
-  const deliveries = page === "Webhook Deliveries";
   const searchHint = {
     Orders: "Order ID or Reference",
     Deposits: "Account ID or Customer ID",
     Payments: "Transaction ID, Address or Order ID",
   }[page];
   const search = searchHint ? route.search : "";
-  const feed: DetailFilter = addresses || deliveries ? {} : filter;
-  const from = addresses || deliveries ? "" : cursor;
+  const feed: DetailFilter = addresses ? {} : filter;
+  const from = addresses ? "" : cursor;
   useEffect(() => {
     document.title = t(page) + " | RillPay";
   }, [page]);
   const [drawer, setDrawer] = useState(false);
   const [modal, show] = useState("");
+  const [webhooks, setWebhooks] = useState<Scope>();
   const [fiat, setFiat] = useState("USD");
   const [result, setResult] = useState<Record<string, string>>({});
   useLiveQuery("overview", applicationId);
   const query = useQuery({
     queryKey: ["overview", applicationId, from, page, feed, search],
-    queryFn: () =>
-      api<Data>("overview", {
+    queryFn: async () => {
+      const data = await api<Data>("overview", {
         application_id: applicationId,
         cursor: from,
         filter: feed,
@@ -86,7 +83,10 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
         search_payments: page === "Payments",
         include_prices: page === "Exchange Rates",
         kind: page === "Deposits" ? "deposit" : "payment",
-      }),
+      });
+      renameNetworks(data.network_settings);
+      return data;
+    },
     // Keep the shell on screen while a page, filter or cursor loads.
     placeholderData: (previous, last) =>
       last?.queryKey[1] === applicationId ? previous : undefined,
@@ -105,10 +105,13 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
   const openOrder = (id: string) =>
     go(id.startsWith("dep") ? "Deposits" : "Orders", { id });
   const openPayments = (id: string) => go("Payments", { id });
+  const openWebhooks = owner
+    ? (search: string) => setWebhooks({ search })
+    : undefined;
   function select(id: string, target = page) {
     localStorage.setItem("application_id", id);
     setApplicationId(id);
-    navigate({ page: target, tab: sweepTab, chain });
+    navigate({ page: target, tab, chain });
   }
   async function act(
     op: string,
@@ -210,12 +213,6 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
         <article aria-busy={query.isPlaceholderData}>
           <div className="heading">
             <h1>{t(page)}</h1>
-            {page === "Assets" && owner && (
-              <Button onClick={() => show("Add Asset")}>
-                <Plus />
-                {t("Add")}
-              </Button>
-            )}
             {page === "Exchange Rates" && owner && (
               <Button
                 onClick={() => {
@@ -306,14 +303,22 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
               owner={owner}
               go={go}
               openFees={() => go("Sweeps", {}, "fees")}
-              openNetwork={(chain) => navigate({ page: "RPC", chain })}
+              openWebhooks={() => setWebhooks({ status: "dead" })}
+              openNetwork={(chain) => navigate({ page: "Networks", chain })}
             />
           )}
-          {owner && page === "RPC" && (
-            <RpcManager
-              key={chain}
+          {owner && page === "Networks" && (
+            <NetworkManager
               chain={chain}
-              open={(chain) => navigate({ page, chain })}
+              tab={tab}
+              open={(chain, tab) => navigate({ page, chain, tab })}
+              changed={() => query.refetch()}
+              assets={(chain) => (
+                <Assets
+                  key={chain}
+                  {...{ data, owner, act, show, setResult, chain }}
+                />
+              )}
             />
           )}
           {(page === "Orders" || deposit) && (
@@ -328,23 +333,9 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
                 show,
                 setResult,
                 openPayments,
-                openDeliveries: owner
-                  ? (id: string) => go("Webhook Deliveries", { id })
-                  : undefined,
+                openWebhooks,
                 openAddresses: (id: string) => go("Deposit Addresses", { id }),
               }}
-            />
-          )}
-          {deliveries && owner && (
-            <WebhookDeliveries
-              key={applicationId}
-              applicationId={applicationId}
-              canWrite={canAct}
-              cursor={cursor}
-              search={filter.id ?? ""}
-              status={status}
-              openOrder={openOrder}
-              navigate={(filter, cursor) => navigate({ page, filter, cursor })}
             />
           )}
           {addresses && (
@@ -359,7 +350,7 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
           )}
           {page === "Payments" && (
             <Payments
-              {...{ data, cursor, paginate, openOrder }}
+              {...{ data, cursor, paginate, openOrder, openWebhooks }}
               filtered={filtered || !!search}
             />
           )}
@@ -367,12 +358,9 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
             <Sweeps
               {...{ data, owner, act, openOrder }}
               canWrite={canAct}
-              tab={sweepTab}
+              tab={tab}
               setTab={(tab) => navigate({ page, tab })}
             />
-          )}
-          {page === "Assets" && (
-            <Assets {...{ data, owner, act, show, setResult }} />
           )}
           {page === "Exchange Rates" && (
             <ExchangeRates
@@ -385,6 +373,14 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
           {page === "Security" && <Security user={user} />}
         </article>
       </section>
+      {webhooks && (
+        <WebhookDeliveries
+          {...{ applicationId, openOrder }}
+          scope={webhooks}
+          canWrite={canAct}
+          close={() => setWebhooks(undefined)}
+        />
+      )}
       {modal && (
         <AdminDialog
           key={modal}

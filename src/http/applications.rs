@@ -46,10 +46,14 @@ pub async fn catalog(State(app): State<App>, Path(op): Path<String>) -> Response
                 .all(&app.db)
                 .await
             {
-                Ok(rows) => {
-                    let active = crate::hosted::available_assets(&app, rows).await;
-                    Ok(Value::Array(active.iter().map(asset).collect()))
-                }
+                Ok(mut rows) => match crate::blockchain::settings::accepting(&app.db).await {
+                    Ok(accepting) => {
+                        rows.retain(|row| accepting.contains(&row.chain));
+                        let active = crate::hosted::available_assets(&app, rows).await;
+                        Ok(Value::Array(active.iter().map(asset).collect()))
+                    }
+                    Err(error) => Err(error),
+                },
                 Err(error) => Err(error.into()),
             }
         }

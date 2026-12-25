@@ -22,6 +22,43 @@ export async function addPasskey(name: string, label: string) {
   await api("auth-add-finish", { name, nonce, credential });
 }
 
+export async function changePassword(
+  name: string,
+  current: string,
+  replacement: string,
+  code?: string,
+) {
+  const { client, ready } = await import("@serenity-kit/opaque");
+  await ready;
+  const login = client.startLogin({ password: current });
+  const registration = client.startRegistration({ password: replacement });
+  const { nonce, options } = await api<
+    Challenge<{ login: string; registration: string }>
+  >("auth-password", {
+    name,
+    message: login.startLoginRequest,
+    registration: registration.registrationRequest,
+  });
+  const proof = client.finishLogin({
+    password: current,
+    clientLoginState: login.clientLoginState,
+    loginResponse: options.login,
+  });
+  if (!proof) throw Error("INCORRECT_PASSWORD");
+  const { registrationRecord } = client.finishRegistration({
+    password: replacement,
+    registrationResponse: options.registration,
+    clientRegistrationState: registration.clientRegistrationState,
+  });
+  await api("auth-password-finish", {
+    name,
+    nonce,
+    message: proof.finishLoginRequest,
+    record: registrationRecord,
+    code,
+  });
+}
+
 export async function passwordLogin(
   name: string,
   password: string,

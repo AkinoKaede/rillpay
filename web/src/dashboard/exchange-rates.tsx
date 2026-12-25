@@ -2,7 +2,7 @@ import { LockKeyhole, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Choice } from "@/components/menu";
 import { Badge, Table } from "@/components/table";
-import { date, t } from "@/i18n";
+import { date, labeled, locale, t } from "@/i18n";
 import type { Dashboard } from "@/lib/types";
 
 function currencies(data: Dashboard) {
@@ -96,7 +96,14 @@ export function ExchangeRates({
                 </span>
               )}
               <span>
-                {t("Cache TTL")}: {ttl}s
+                {labeled(
+                  "Cache TTL",
+                  Number(ttl).toLocaleString(locale, {
+                    style: "unit",
+                    unit: "second",
+                    unitDisplay: "narrow",
+                  }),
+                )}
               </span>
             </small>
           </div>

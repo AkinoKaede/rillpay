@@ -7,8 +7,8 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::Path as FsPath,
     sync::{
-        Arc, LazyLock, OnceLock, RwLock,
-        atomic::{AtomicBool, AtomicUsize},
+        Arc, LazyLock, OnceLock, PoisonError, RwLock,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize},
     },
 };
 use url::{Host, Url};
@@ -56,6 +56,20 @@ pub struct Endpoint {
     pub(super) health: super::providers::Health,
     /// Set after the endpoint has proved that it serves the expected chain.
     pub verified: AtomicBool,
+    /// Present on endpoints added in the dashboard.
+    pub(super) managed: Option<Managed>,
+}
+
+/// How the gateway uses an endpoint added in the dashboard. It can add a vote
+/// to a quorum, but a result always needs an imported or bundled provider too.
+pub(super) struct Managed {
+    /// Carries the credential and only connects to public addresses.
+    pub client: reqwest::Client,
+    pub weight: u64,
+    pub pinned: bool,
+    pub fallback: bool,
+    /// Changes when the stored configuration does.
+    pub fingerprint: u64,
 }
 
 impl Endpoint {
@@ -64,7 +78,38 @@ impl Endpoint {
             url,
             health: super::providers::Health::default(),
             verified: AtomicBool::new(false),
+            managed: None,
         })
+    }
+
+    pub(super) fn managed(url: Url, managed: Managed) -> Arc<Self> {
+        Arc::new(Self {
+            url,
+            health: super::providers::Health::default(),
+            verified: AtomicBool::new(false),
+            managed: Some(managed),
+        })
+    }
+
+    pub(super) fn trusted(&self) -> bool {
+        self.managed.is_none()
+    }
+}
+
+/// Dashboard settings of one network. `settings::worker` refreshes them.
+#[derive(Default)]
+pub(crate) struct Runtime {
+    pub(super) nodes: RwLock<Vec<Arc<Endpoint>>>,
+    /// Zero means the default interval.
+    pub(super) poll_ms: AtomicU64,
+}
+
+impl Runtime {
+    pub(super) fn nodes(&self) -> Vec<Arc<Endpoint>> {
+        self.nodes
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -89,6 +134,7 @@ pub struct Chain {
     /// Verified public read candidates. Broadcasts use the imported list.
     pub(crate) reserves: RwLock<Vec<Arc<Endpoint>>>,
     pub(crate) next_provider: AtomicUsize,
+    pub(crate) runtime: Runtime,
     pub ws: Option<Url>,
     pub deployment: Value,
 }
@@ -234,6 +280,7 @@ pub fn load_local(dir: &FsPath) -> Result<Networks> {
             http,
             reserves: RwLock::default(),
             next_provider: AtomicUsize::new(0),
+            runtime: Runtime::default(),
             ws,
             deployment,
         })?;
@@ -311,6 +358,7 @@ pub(crate) fn from_manifests(
             http,
             reserves: RwLock::default(),
             next_provider: AtomicUsize::new(0),
+            runtime: Runtime::default(),
             ws,
             deployment,
         })?;

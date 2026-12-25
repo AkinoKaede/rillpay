@@ -96,6 +96,7 @@ pub async fn run() -> Result<()> {
     let mut background = JoinSet::new();
     let mut workers = JoinSet::new();
     background.spawn(crate::blockchain::pool::metrics(app.clone()));
+    background.spawn(crate::blockchain::settings::worker(app.clone()));
     if role.includes(Role::Scanner) || role.includes(Role::Sweeps) || role.includes(Role::Serve) {
         for seed in crate::blockchain::pool::seeds()? {
             if app

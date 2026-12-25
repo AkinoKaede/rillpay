@@ -13,6 +13,12 @@ pub struct Model {
     pub gas_checked: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text")]
     pub gas_state: Option<String>,
+    /// Whether new payments may use this network. Scanning, settlement and
+    /// sweeps continue either way, because issued addresses stay payable.
+    pub accepting: bool,
+    #[sea_orm(column_type = "Text")]
+    pub display_name: Option<String>,
+    pub poll_interval_ms: Option<i32>,
 }
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {}

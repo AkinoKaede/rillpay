@@ -2,18 +2,30 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
-import { title, type Node, type Payload } from "./node";
+import {
+  protocol,
+  roleLabels,
+  roles,
+  title,
+  type Act,
+  type Network,
+  type Node,
+} from "./node";
 
 /** Edits one endpoint, or imports a list when none is selected. */
 export function EndpointForm({
+  network,
   selected,
   busy,
   act,
 }: {
+  network: Network;
   selected?: Node;
   busy: boolean;
-  act: (op: string, payload: Payload) => Promise<unknown>;
+  act: Act;
 }) {
+  const payments =
+    network.live_roles && (!selected || protocol(selected) === "HTTPS");
   return (
     <form
       onSubmit={(e) => {
@@ -34,37 +46,45 @@ export function EndpointForm({
           readOnly={!!selected}
           name="urls"
           required
+          spellCheck={false}
           defaultValue={selected?.url}
           placeholder={"https://rpc.example.com\nwss://rpc.example.com"}
         />
+        <small>
+          {t(
+            selected?.hidden_key
+              ? "The key in this address is stored encrypted and not shown."
+              : "One per line. Parts of the address that look like a key are stored encrypted and not shown again.",
+          )}
+        </small>
       </label>
+      {payments ? (
+        <label>
+          {t("Role")}
+          <select name="role" defaultValue={selected?.role ?? "monitor"}>
+            {roles.map((role) => (
+              <option key={role} value={role}>
+                {t(roleLabels[role])}
+              </option>
+            ))}
+          </select>
+          <small>
+            {t(
+              "Endpoints used for payments are tested first. They cannot confirm a payment without an endpoint configured on the server.",
+            )}
+          </small>
+        </label>
+      ) : (
+        <small>
+          {t(
+            network.live_roles
+              ? "Only HTTPS endpoints can be used for payments."
+              : "Endpoints added on this network can only be monitored.",
+          )}
+        </small>
+      )}
       <label>
-        {t("Provider")}
-        <Input name="provider" defaultValue={selected?.provider} />
-      </label>
-      <label>
-        {t("Purpose")}
-        <select name="purpose" defaultValue={selected?.purpose || "read"}>
-          {["read", "verify", "both"].map((k) => (
-            <option key={k} value={k}>
-              {t(title(k))}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        {t("Weight")}
-        <Input
-          name="weight"
-          type="number"
-          min={1}
-          max={100}
-          defaultValue={selected?.weight ?? 1}
-          required
-        />
-      </label>
-      <label>
-        API Key (X-API-Key)
+        {t("API Key")} (X-API-Key)
         <Input
           name="key"
           type="password"
@@ -78,14 +98,43 @@ export function EndpointForm({
           {t("Delete API Key")}
         </label>
       )}
-      <label className="flex-row">
-        <input
-          type="checkbox"
-          name="pinned"
-          defaultChecked={selected?.pinned}
-        />
-        {t("Pin")}
-      </label>
+      <details className="advanced">
+        <summary>{t("Advanced")}</summary>
+        <label>
+          {t("Provider")}
+          <Input name="provider" defaultValue={selected?.provider} />
+        </label>
+        <div className="split">
+          <label>
+            {t("Purpose")}
+            <select name="purpose" defaultValue={selected?.purpose || "read"}>
+              {["read", "verify", "both"].map((k) => (
+                <option key={k} value={k}>
+                  {t(title(k))}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t("Weight")}
+            <Input
+              name="weight"
+              type="number"
+              min={1}
+              max={100}
+              defaultValue={selected?.weight ?? 1}
+            />
+          </label>
+        </div>
+        <label className="flex-row">
+          <input
+            type="checkbox"
+            name="pinned"
+            defaultChecked={selected?.pinned}
+          />
+          {t("Pin")}
+        </label>
+      </details>
       <Button disabled={busy}>{t("Save")}</Button>
     </form>
   );

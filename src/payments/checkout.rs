@@ -1,6 +1,7 @@
 use super::{address_limits, history, receivers as routing};
 use crate::{
-    App, chain, client_ip::ClientIp, deposits, field, id, limits, networks, rates, storage,
+    App, blockchain::settings, chain, client_ip::ClientIp, deposits, field, id, limits, networks,
+    rates, storage,
 };
 use anyhow::{Context, Result, ensure};
 use bigdecimal::{BigDecimal, RoundingMode};
@@ -107,12 +108,27 @@ pub async fn options(app: &App, order: &orders::Model) -> Result<Vec<assets::Mod
     } else if let Some(chosen) = &selected {
         options = options.filter(assets::Column::Symbol.eq(&chosen.symbol));
     }
-    let available = options
+    let accepting = settings::accepting(db).await?;
+    // A paused network keeps the payments that already show an address on it.
+    // Hiding one would leave the customer without the address or amount.
+    let quoted = if order.kind == "payment" {
+        quotes::Entity::find()
+            .filter(quotes::Column::OrderId.eq(&order.id))
+            .select_only()
+            .column(quotes::Column::Asset)
+            .into_tuple::<String>()
+            .all(db)
+            .await?
+    } else {
+        Vec::new()
+    };
+    let mut available = options
         .order_by_asc(assets::Column::Chain)
         .order_by_asc(assets::Column::Contract)
         .limit(OPTIONS)
         .all(db)
         .await?;
+    available.retain(|a| accepting.contains(&a.chain) || quoted.contains(&a.id));
     Ok(available_assets(app, available)
         .await
         .into_iter()
@@ -524,7 +540,13 @@ async fn issue(
                 return Ok(q);
             }
         }
-    } else {
+    }
+    // A paused network only shows what it has already issued.
+    ensure!(
+        settings::accepting(&app.db).await?.contains(&asset.chain),
+        "ASSET_DISABLED"
+    );
+    if existing.is_none() {
         limits::addresses(app, &order.application_id, client, false).await?;
     }
     limits::minute(app, &format!("issue:{}", order.id), 40).await?;
@@ -544,6 +566,11 @@ async fn issue(
         .await?
         .context("NOT_FOUND")?;
     ensure!(current.status == "open", "CLOSED");
+    // The network may have been paused while the price was read.
+    ensure!(
+        settings::accepting(&tx).await?.contains(&asset.chain),
+        "ASSET_DISABLED"
+    );
     let selected = routing::selected_asset(&tx, &current).await?;
     ensure!(
         routing::matches_selection(&current, asset, selected.as_ref()),

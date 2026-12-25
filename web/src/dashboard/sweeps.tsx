@@ -9,7 +9,7 @@ import { Address } from "@/components/address";
 import { Table } from "@/components/table";
 import { Button } from "@/components/ui/button";
 import { LoadingRows } from "@/components/loading";
-import { date, t } from "@/i18n";
+import { date, labeled, t } from "@/i18n";
 import type { Dashboard } from "@/lib/types";
 import { assetLabel } from "./asset-label";
 import type { Act } from "./act";
@@ -93,7 +93,7 @@ function Pending({ data, canWrite, act, openOrder }: Props) {
               {b.balance}
               {b.sweep_retry_at && (
                 <small className="block">
-                  {t("Next retry")} {date(b.sweep_retry_at)}
+                  {labeled("Next retry", date(b.sweep_retry_at))}
                 </small>
               )}
             </td>
@@ -139,7 +139,7 @@ export function Sweeps({
       >
         <Tabs.Trigger value="pending">{t("Pending Sweep")}</Tabs.Trigger>
         <Tabs.Trigger value="fees">{t("Fee Wallets")}</Tabs.Trigger>
-        <Tabs.Trigger value="policy">{t("Sweep Settings")}</Tabs.Trigger>
+        <Tabs.Trigger value="policy">{t("Settings")}</Tabs.Trigger>
       </Tabs.List>
       <Tabs.Content value="pending">
         <Pending {...props} />

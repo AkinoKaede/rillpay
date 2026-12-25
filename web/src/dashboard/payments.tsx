@@ -1,6 +1,8 @@
+import { Webhook } from "lucide-react";
 import { Address } from "@/components/address";
 import { chainName } from "@/components/asset-icon";
 import { Badge, Table } from "@/components/table";
+import { Button } from "@/components/ui/button";
 import { date, t } from "@/i18n";
 import { reviewReasons } from "@/lib/review-reasons";
 import type { Dashboard } from "@/lib/types";
@@ -14,12 +16,14 @@ export function Payments({
   filtered,
   paginate,
   openOrder,
+  openWebhooks,
 }: {
   data: Dashboard;
   cursor: string;
   filtered: boolean;
   paginate: (cursor: string) => void;
   openOrder: (id: string) => void;
+  openWebhooks?: (tx: string) => void;
 }) {
   const emptyText = cursor
     ? "End of List"
@@ -38,6 +42,7 @@ export function Payments({
           "Status",
           "Transaction",
           "Received",
+          ...(openWebhooks ? [""] : []),
         ]}
         empty={!data.transfers.length}
         emptyText={emptyText}
@@ -56,7 +61,7 @@ export function Payments({
               )}
             </td>
             <td data-label={t("Amount")}>
-              {v.amount ?? v.units + " " + t("Base Units")}
+              {v.amount ?? t("{amount} Base Units", { amount: v.units ?? "—" })}
             </td>
             <td data-label={t("Status")}>
               <Badge status={v.status} />
@@ -68,6 +73,19 @@ export function Payments({
               <Address value={v.tx} />
             </td>
             <td data-label={t("Received")}>{date(v.observed)}</td>
+            {openWebhooks && (
+              <td>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t("Webhook Deliveries")}
+                  title={t("Webhook Deliveries")}
+                  onClick={() => openWebhooks(v.tx)}
+                >
+                  <Webhook />
+                </Button>
+              </td>
+            )}
           </tr>
         ))}
       </Table>

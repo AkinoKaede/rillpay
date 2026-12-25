@@ -5,7 +5,7 @@ import { chainName } from "@/components/asset-icon";
 import { Choice } from "@/components/menu";
 import { Button } from "@/components/ui/button";
 import { LoadingOverview } from "@/components/loading";
-import { amount, date, locale, money, t } from "@/i18n";
+import { amount, date, labeled, locale, money, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { shorten } from "@/lib/clipboard";
 import { explain } from "@/lib/errors";
@@ -29,7 +29,7 @@ function delta(current: number, previous: number) {
     maximumFractionDigits: 1,
     signDisplay: "exceptZero",
   });
-  return change + " " + t("vs Previous Period");
+  return t("{change} vs previous period", { change });
 }
 function percent(stats: Stats) {
   return stats.orders ? stats.paid / stats.orders : 0;
@@ -39,12 +39,14 @@ export function Overview({
   owner,
   openFees,
   openNetwork,
+  openWebhooks,
   go,
 }: {
   applicationId: string;
   owner: boolean;
   openFees: () => void;
   openNetwork: (chain?: number) => void;
+  openWebhooks: () => void;
   go: Go;
 }) {
   const choice = usePeriod();
@@ -125,7 +127,7 @@ export function Overview({
     {
       title: "Pending Sweep",
       value: money(pending.usd),
-      note: t("Addresses") + ": " + pending.addresses,
+      note: t("{count} addresses", { count: pending.addresses }),
       click: () => go("Sweeps"),
     },
   ];
@@ -138,22 +140,14 @@ export function Overview({
           onClick={() => go("Payments", { ...period, status: "review" })}
         >
           <TriangleAlert size={18} />
-          <b>
-            {t("Payments to Review")}: {data.review.toLocaleString(locale)}
-          </b>
+          <b>{t("{count} payments to review", { count: data.review })}</b>
           <ChevronRight size={16} />
         </button>
       )}
       {owner && data.failed_webhooks > 0 && (
-        <button
-          className="notice attention"
-          onClick={() => go("Webhook Deliveries", { status: "dead" })}
-        >
+        <button className="notice attention" onClick={openWebhooks}>
           <TriangleAlert size={18} />
-          <b>
-            {t("Undelivered Webhooks")}:{" "}
-            {data.failed_webhooks.toLocaleString(locale)}
-          </b>
+          <b>{labeled("Undelivered Webhooks", data.failed_webhooks)}</b>
           <ChevronRight size={16} />
         </button>
       )}
@@ -171,18 +165,21 @@ export function Overview({
       </div>
       {current.missing + pending.missing > 0 && (
         <p className="footnote">
-          {t("Not Included in USD Totals")}: {current.missing + pending.missing}
+          {labeled(
+            "Not Included in USD Totals",
+            current.missing + pending.missing,
+          )}
         </p>
       )}
       {pending.priced_at && (
         <p className="footnote">
-          {t("USD Rates Updated")}: {date(pending.priced_at)}
+          {labeled("USD Rates Updated", date(pending.priced_at))}
         </p>
       )}
       <div className="board">
         <div className="panel widget">
           <div className="pair">
-            <h3>{t("Receipts")} (USD)</h3>
+            <h3>{t("Receipts (USD)")}</h3>
             {focus && (
               <Button variant="ghost" size="sm" onClick={() => setFocus("")}>
                 {label(focus)}
@@ -224,9 +221,7 @@ export function Overview({
                   value={Number(r.usd)}
                 />
                 <small className="pair">
-                  <span>
-                    {t("Payments")}: {r.transfers}
-                  </span>
+                  <span>{t("{count} payments", { count: r.transfers })}</span>
                   {r.amount &&
                     (group === "Asset"
                       ? amount(r.amount, r.label.split("-").slice(1).join("-"))

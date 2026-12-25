@@ -32,9 +32,8 @@ export function TransferNotice({
       <p>
         {t(
           "Send only {asset} on {network}. Anything else may be delayed or lost.",
-        )
-          .replace("{asset}", asset.symbol)
-          .replace("{network}", chainName(asset.chain))}
+          { asset: asset.symbol, network: chainName(asset.chain) },
+        )}
         {asset.contract === native &&
           " " + t("Use automatic gas estimation. A 21,000 gas limit may fail.")}
       </p>
@@ -103,9 +102,7 @@ export function AddressMenu({
             label: (
               <>
                 {slots.length > 1 && (
-                  <span>
-                    {t("Address")} {entry.slot}
-                  </span>
+                  <span>{t("Address {slot}", { slot: entry.slot })}</span>
                 )}
                 <Address value={entry.address} copyable={false} />
               </>

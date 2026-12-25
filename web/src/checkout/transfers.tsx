@@ -37,9 +37,7 @@ export function TransferRow({
       <small>
         {chainName(entry.chain_id)}
         {receiver && (
-          <span>
-            {t("Address")} {receiver.slot}
-          </span>
+          <span>{t("Address {slot}", { slot: receiver.slot })}</span>
         )}
         {"confirmed_at" in entry && (
           <time dateTime={entry.confirmed_at}>{date(entry.confirmed_at)}</time>

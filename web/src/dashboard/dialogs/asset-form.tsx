@@ -7,8 +7,16 @@ import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
 import type { Act } from "../act";
 
-export function AssetForm({ act, networks }: { act: Act; networks: number[] }) {
-  const [network, setNetwork] = useState(networks[0]);
+export function AssetForm({
+  act,
+  networks,
+  initial,
+}: {
+  act: Act;
+  networks: number[];
+  initial: number;
+}) {
+  const [network, setNetwork] = useState(initial);
   return (
     <Submit
       label="Save"

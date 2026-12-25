@@ -65,7 +65,7 @@
       "copyAddress": "アドレスをコピー",
       "openInWallet": "ウォレットで開く",
       "paymentReceived": "入金済み",
-      "signInWithPasskey": "パスキーでサインイン",
+      "signInWithPasskey": "パスキーでログイン",
       "twoFactorAuthentication": "2 段階認証"
     }
   },

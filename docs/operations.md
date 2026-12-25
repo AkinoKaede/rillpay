@@ -4,13 +4,13 @@
 
 `pnpm dev` and `pnpm start` run every service on this computer.
 
-| Service | Local endpoint |
-| --- | --- |
-| Web app | HTTP port `5173` |
-| API in development | HTTP port `17890` |
-| Redis | 127.0.0.1:16379 |
-| Anvil | 127.0.0.1:18545 to 18568 |
-| PostgreSQL | Private Unix socket |
+| Service            | Local endpoint           |
+| ------------------ | ------------------------ |
+| Web app            | HTTP port `5173`         |
+| API in development | HTTP port `17890`        |
+| Redis              | 127.0.0.1:16379          |
+| Anvil              | 127.0.0.1:18545 to 18568 |
+| PostgreSQL         | Private Unix socket      |
 
 The database, chain state, contract addresses, sign-in keys and RPC keys live in `.local/devnet`. Back it up and move it as a whole. PostgreSQL uses a private temporary socket directory so long checkout paths work. Cargo's configured target directory determines where the launcher finds the binary.
 
@@ -49,7 +49,7 @@ rillpay contracts assets sync --chain ethereum --export-safe > ethereum-assets.j
 
 For multiple destinations repeat `--wallet`, for example `--wallet "$FIRST" --wallet "$SECOND"`. Each distinct wallet has the same chance of receiving a balance. Review any EIP-7702 delegation before using `--allow-delegated`. For a plain owner, set `RILLPAY_OWNER_KEY_FILE` on your workstation and omit `--export-safe` to sign directly.
 
-`assets sync` checks the decimals of the built-in tokens and allows missing entries for sweeping. Choose the assets to accept in **Treasury → Assets**. Fund the executor on each chain and enable automatic sweeps in **Sweep Settings** if desired.
+`assets sync` checks the decimals of the built-in tokens and allows missing entries for sweeping. Choose the assets to accept in **Treasury → Networks → Assets**. Fund the executor on each chain and enable automatic sweeps in **Treasury → Sweeps → Settings** if desired.
 
 **Batch Threshold (USD)** applies to the combined eligible balances on each network, including previously saved threshold values. For example, five $10 balances on one network meet a $50 threshold. The worker also checks full batches, large balances and balances waiting 24 hours. Every automatic transaction must meet both fee limits. See [sweep timing and batching](architecture.md#sweeps).
 
@@ -86,6 +86,16 @@ By default, the CLI probes the bundled public HTTPS endpoints and selects up to 
 Critical reads start with two providers and ask additional providers on delay, failure or disagreement. Balances and nonces require exact agreement. Heights and gas quotes allow bounded differences. If a gas quote is unavailable, the dashboard can still show the executor balance. Sweeps wait for fresh agreement. Public providers can throttle requests or share infrastructure.
 
 Optionally set `RILLPAY_RPC_8453` to a space-separated list of provider URLs for Base, or use the corresponding numeric chain ID for another network. These are trusted operator overrides. A single override gives that provider full trust. Prefer independent providers. Use HTTPS, with optional WSS. Plain HTTP and WS are restricted to loopback or private IPs. Credentials stay on their respective machines. Import saves server overrides encrypted under `rpc.key`.
+
+Owners can add more read endpoints under **Treasury → Networks** without a restart. Every process picks up a change within a few seconds. New endpoints are only monitored until you change their role:
+
+| Role            | Use                                                        |
+| --------------- | ---------------------------------------------------------- |
+| Monitoring Only | Health checks                                              |
+| Payments        | Votes in critical reads beside the endpoints on the server |
+| Fallback        | The same, after all others                                 |
+
+The last two need HTTPS, a public address and a provider that the server does not use yet. RillPay checks the chain, the block height and the deployed contracts first. These roles are not available on networks with `RILLPAY_RPC_<chain>` overrides. The checks run again when you turn an endpoint back on. Parts of the address that look like a key are stored encrypted under `rpc.key` and never shown again. The **Host Blocklist** keeps matching hosts out of discovery and new entries.
 
 The gateway loads live networks from PostgreSQL. Verification uses the original owner to derive deployment addresses and the current registry owner for authorization. Each active implementation must match a runtime supported by the CLI release. Pin reviewed runtime changes in the verifier before upgrading production. Preserve the original CREATE2 plan for additional networks.
 
@@ -158,26 +168,26 @@ The server listens on 127.0.0.1 by default. A reverse proxy in front of it must 
 
 The contract CLI also accepts `RILLPAY_DEPLOYER_KEY_FILE`, `RILLPAY_OWNER_KEY_FILE` and the [per-chain RPC overrides](#rpc-selection).
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `DATABASE_URL` | Required | PostgreSQL connection |
-| `REDIS_URL` | Required | Redis or Valkey connection with an optional database path |
-| `REDIS_DB` | URL database or per-feature defaults | Shared logical database |
-| `REDIS_DB_QUEUE` | `0` | Job notifications |
-| `REDIS_DB_AUTH` | `1` | Sessions, sign-in challenges, invitations and request nonces |
-| `REDIS_DB_LIMITS` | `2` | Rate limits |
-| `REDIS_DB_CACHE` | `3` | Exchange rate refresh locks and chain heads |
-| `RILLPAY_MODE` | `live` | `live` for real networks, `local` for Anvil test networks |
-| `RILLPAY_STATE_DIR` | Required. `.local/devnet` in local mode | Contract addresses and keys |
-| `RILLPAY_EXECUTOR_KEY_FILE` | `executor.key` in the state directory | Key that pays sweep gas, with mode `0600`. Without one, payments settle but sweeps cannot be sent |
-| `RILLPAY_ORIGIN` | Required. `http://localhost:5173` in local mode | Public HTTPS origin with a DNS hostname and optional port. Used for links, API signatures, browser origin checks, passkeys and Turnstile |
-| `RILLPAY_HTTP_HOST` | `127.0.0.1` | Listening IP address. Local launchers use loopback |
-| `RILLPAY_HTTP_PORT` | `5173`, or `17890` in development | Listening port |
-| `RILLPAY_SWEEP_WAIT_SECS` | `300` | How long a balance waits for others to join its sweep |
-| `RATE_API_URL` | Coinbase. A daily public feed in local mode | Source of automatic exchange rates. Coinbase has no price for XDAI, OKB and CELO, so set a fixed rate before you enable them |
-| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Off | Cloudflare Turnstile on sign-in. Set both |
-| `RILLPAY_TELEGRAM_BOT_TOKEN`, `RILLPAY_TELEGRAM_CHAT_ID` | Off | Fee wallet alerts in Telegram |
-| `RUST_LOG` | `rillpay=info` | Log level |
+| Variable                                                 | Default                                         | Purpose                                                                                                                                  |
+| -------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                           | Required                                        | PostgreSQL connection                                                                                                                    |
+| `REDIS_URL`                                              | Required                                        | Redis or Valkey connection with an optional database path                                                                                |
+| `REDIS_DB`                                               | URL database or per-feature defaults            | Shared logical database                                                                                                                  |
+| `REDIS_DB_QUEUE`                                         | `0`                                             | Job notifications                                                                                                                        |
+| `REDIS_DB_AUTH`                                          | `1`                                             | Sessions, sign-in challenges, invitations and request nonces                                                                             |
+| `REDIS_DB_LIMITS`                                        | `2`                                             | Rate limits                                                                                                                              |
+| `REDIS_DB_CACHE`                                         | `3`                                             | Exchange rate refresh locks and chain heads                                                                                              |
+| `RILLPAY_MODE`                                           | `live`                                          | `live` for real networks, `local` for Anvil test networks                                                                                |
+| `RILLPAY_STATE_DIR`                                      | Required. `.local/devnet` in local mode         | Contract addresses and keys                                                                                                              |
+| `RILLPAY_EXECUTOR_KEY_FILE`                              | `executor.key` in the state directory           | Key that pays sweep gas, with mode `0600`. Without one, payments settle but sweeps cannot be sent                                        |
+| `RILLPAY_ORIGIN`                                         | Required. `http://localhost:5173` in local mode | Public HTTPS origin with a DNS hostname and optional port. Used for links, API signatures, browser origin checks, passkeys and Turnstile |
+| `RILLPAY_HTTP_HOST`                                      | `127.0.0.1`                                     | Listening IP address. Local launchers use loopback                                                                                       |
+| `RILLPAY_HTTP_PORT`                                      | `5173`, or `17890` in development               | Listening port                                                                                                                           |
+| `RILLPAY_SWEEP_WAIT_SECS`                                | `300`                                           | How long a balance waits for others to join its sweep                                                                                    |
+| `RATE_API_URL`                                           | Coinbase. A daily public feed in local mode     | Source of automatic exchange rates. Coinbase has no price for XDAI, OKB and CELO, so set a fixed rate before you enable them             |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`             | Off                                             | Cloudflare Turnstile on sign-in. Set both                                                                                                |
+| `RILLPAY_TELEGRAM_BOT_TOKEN`, `RILLPAY_TELEGRAM_CHAT_ID` | Off                                             | Fee wallet alerts in Telegram                                                                                                            |
+| `RUST_LOG`                                               | `rillpay=info`                                  | Log level                                                                                                                                |
 
 `pnpm dev` and `pnpm start` use local mode and set the database, Redis and state directory for you.
 
@@ -204,7 +214,7 @@ For live deployments, see [Go Live](#go-live). For live management with the Node
 
 In local mode, [devnets.json](../resources/devnets.json) maps each network to its manifest under `RILLPAY_STATE_DIR`. For example, Ethereum uses `network.json` and Base uses `base.json`. The `registry` and `factory` fields hold the two proxy addresses. Use `pnpm contracts status --chain ethereum` to see both active implementation addresses.
 
-Use **Treasury → Sweeps → Pending Sweep** to inspect the wallets on a network. The **Sweep Settings** tab applies to every application. Use **Treasury → Assets** to toggle built-in assets or add and remove custom tokens. Enabling an asset requires permission in the chain’s registry. Disabling acceptance leaves existing balances eligible for sweeps.
+Use **Treasury → Sweeps → Pending Sweep** to inspect the wallets on a network. The **Settings** tab there applies to every application. Use **Treasury → Networks → Assets** to toggle built-in assets or add and remove custom tokens. Enabling an asset requires permission in the chain’s registry. Disabling acceptance leaves existing balances eligible for sweeps.
 
 To manage the local chains, run the CLI in another terminal while they are running, with `RILLPAY_MODE=local`. Use a network slug or ID from [networks.json](../resources/networks.json). Use `--all` to apply a command to every deployed network. Each chain confirms its transactions independently.
 
@@ -235,17 +245,23 @@ In local mode the CLI uses unlocked Anvil accounts. For a single network, append
 
 ## Roles
 
-| Role | Access |
-| --- | --- |
-| Owner | All applications and dashboard settings |
+| Role     | Access                                               |
+| -------- | ---------------------------------------------------- |
+| Owner    | All applications and dashboard settings              |
 | Operator | View one application, create and close orders, sweep |
-| Viewer | View one application |
+| Viewer   | View one application                                 |
 
-Owners invite operators and viewers from the dashboard. An invitation is valid for 24 hours. Every account can add a passkey and an authenticator app under **Security**, beside the sign-out button.
+Owners invite operators and viewers from the dashboard. An invitation is valid for 24 hours. Every account can change its password and add a passkey and an authenticator app under **Security**, beside the sign-out button. Changing the password ends all other sessions of that account. It requires the current password, and a code if an authenticator app is set up.
 
 ## Confirmations
 
-Set them for each network on the **RPC** page. Choose a number of blocks, or wait for the network's `safe` or `finalized` block. Changes also apply to transfers that are still waiting. The defaults are in [networks.json](../resources/networks.json).
+Set them for each network under **Treasury → Networks → Settings**. Choose a number of blocks, or wait for the network's `safe` or `finalized` block. Changes also apply to transfers that are still waiting. The defaults are in [networks.json](../resources/networks.json).
+
+## Disabling a network
+
+Turn off **Enabled** for a network under **Treasury → Networks**. Customers can no longer choose it, and it leaves the public asset list. Payments that already show an address on it stay open, but get no new address or renewed rate there. RillPay keeps scanning, crediting and sweeping the network.
+
+The scan interval and the name shown in the dashboard are under **Settings** on the same page. Customers always see the standard name.
 
 ## Exchange Rates
 
@@ -257,7 +273,7 @@ Sweeps pay gas from one wallet per network. RillPay estimates how many sweeps ea
 
 ## Webhooks
 
-A failed webhook is retried up to 12 times over about 17 hours. **Settings** lists recent deliveries, and you can send one again. If you change the webhook address, unfinished deliveries to the old address are paused.
+A failed webhook is retried up to 12 times over about 17 hours. To see deliveries or send one again, open the menu of an order or deposit account and choose **Webhook Deliveries**. Each transfer sends its own webhook, so a deposit account can have many. To find the webhook of one transfer, use the button beside it under **Payments**. The dashboard shows an alert when webhooks used up their attempts. If you change the webhook address, unfinished deliveries to the old address are paused.
 
 ## Monitoring
 

@@ -22,6 +22,7 @@ pub mod receiver_networks;
 pub mod receiver_observations;
 pub mod receivers;
 pub mod requests;
+pub mod rpc_blocked_hosts;
 pub mod rpc_metrics;
 pub mod rpc_networks;
 pub mod rpc_nodes;

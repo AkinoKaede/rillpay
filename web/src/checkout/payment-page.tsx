@@ -33,12 +33,13 @@ function ApplicationReturn({ url, name }: { url: string; name: string }) {
   return (
     <>
       <p>
-        {t("Returning to {application} in {seconds}s")
-          .replace("{seconds}", String(seconds))
-          .replace("{application}", () => label)}
+        {t("Returning to {application} in {seconds}s", {
+          application: label,
+          seconds,
+        })}
       </p>
       <Button size="lg" onClick={() => window.location.replace(url)}>
-        {t("Return to {application}").replace("{application}", () => label)}
+        {t("Return to {application}", { application: label })}
       </Button>
     </>
   );
@@ -56,7 +57,7 @@ function Outcome({ order }: { order: Checkout["order"] }) {
       </h2>
       {(paid || Number(order.paid) > 0) && (
         <b>
-          {t("Received")} {received(order.paid, order.fiat)}
+          {t("Received {amount}", { amount: received(order.paid, order.fiat) })}
         </b>
       )}
       {paid && order.redirect_url && !embeddedPayment ? (
@@ -212,10 +213,9 @@ export function PaymentPage({
               <div className="due">
                 {Number(quote.excess) > 0 ? (
                   <span role="alert" className="text-warning">
-                    {t("This address would overpay by {amount}.").replace(
-                      "{amount}",
-                      received(quote.excess, order.fiat),
-                    )}
+                    {t("This address would overpay by {amount}.", {
+                      amount: received(quote.excess, order.fiat),
+                    })}
                   </span>
                 ) : (
                   <span>

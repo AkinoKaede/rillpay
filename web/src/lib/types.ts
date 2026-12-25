@@ -146,5 +146,9 @@ export type Dashboard = {
   chains: { chain: number; height: number }[];
   /** Networks this gateway is connected to. */
   networks: number[];
+  network_settings: {
+    chain: number;
+    display_name: string | null;
+  }[];
   network: { deployer: string; registry: string; factory: string };
 };

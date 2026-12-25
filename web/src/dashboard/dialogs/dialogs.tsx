@@ -34,7 +34,13 @@ export function AdminDialog({
           <Field name="name" label="Name" />
         </Submit>
       )}
-      {modal === "Add Asset" && <AssetForm act={act} networks={networks} />}
+      {modal === "Add Asset" && (
+        <AssetForm
+          act={act}
+          networks={networks}
+          initial={Number(result.chain) || networks[0]}
+        />
+      )}
       {modal === "Edit Minimum Deposit" && (
         <Submit
           label="Save"

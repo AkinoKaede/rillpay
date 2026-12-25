@@ -1,8 +1,8 @@
 //! Scheduling for the public providers verified at deployment import.
-use super::networks::{Chain, Endpoint};
+use super::networks::{Chain, Endpoint, provider_group};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering},
@@ -221,11 +221,117 @@ pub(super) fn candidates(chain: &Chain, payload: &Value) -> Vec<Arc<Endpoint>> {
     ranked.into_iter().map(|(_, node)| node).collect()
 }
 
+/// Endpoints for a read that needs agreement. Dashboard nodes join here only,
+/// because `candidates` also serves reads that accept a single answer.
+pub(super) fn voters(chain: &Chain, payload: &Value) -> Vec<Arc<Endpoint>> {
+    let trusted = candidates(chain, payload);
+    let mut managed = chain.runtime.nodes();
+    if managed.is_empty() || !chain.public_rpc {
+        return trusted;
+    }
+    // One operator must not vote twice through a second address.
+    let groups: BTreeSet<_> = trusted
+        .iter()
+        .filter_map(|node| provider_group(&node.url).ok())
+        .collect();
+    managed.retain(|node| provider_group(&node.url).is_ok_and(|group| !groups.contains(group)));
+    let (method, now) = (operation(payload), Instant::now());
+    let (mut ready, mut spare) = (Vec::new(), Vec::new());
+    for node in managed {
+        let Some(settings) = &node.managed else {
+            continue;
+        };
+        let Some((behind, penalized, busy, latency)) = node.health.priority(method, None, now)
+        else {
+            continue;
+        };
+        let latency = latency * 100 / settings.weight.max(1);
+        let rank = (behind, penalized, !settings.pinned, busy, latency);
+        if settings.fallback || behind || penalized {
+            spare.push(((settings.fallback, rank), node));
+        } else {
+            ready.push((rank, node));
+        }
+    }
+    ready.sort_by_key(|(rank, _)| *rank);
+    spare.sort_by_key(|(rank, _)| *rank);
+    // Alternate, so the first pair can always reach a valid quorum.
+    let mut trusted = trusted.into_iter();
+    let mut ready = ready.into_iter().map(|(_, node)| node);
+    let mut nodes = Vec::new();
+    loop {
+        let pair = [trusted.next(), ready.next()];
+        if pair.iter().all(Option::is_none) {
+            break;
+        }
+        nodes.extend(pair.into_iter().flatten());
+    }
+    nodes.extend(spare.into_iter().map(|(_, node)| node));
+    nodes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::networks::Managed;
     use serde_json::json;
     use std::sync::RwLock;
+
+    fn managed(url: &str, fallback: bool, weight: u64) -> Arc<Endpoint> {
+        Endpoint::managed(
+            url.parse().unwrap(),
+            Managed {
+                client: reqwest::Client::new(),
+                weight,
+                pinned: false,
+                fallback,
+                fingerprint: 0,
+            },
+        )
+    }
+
+    #[test]
+    fn dashboard_nodes_vote_but_never_answer_alone() {
+        let chain = Chain {
+            id: 1,
+            evm_id: 1,
+            public_rpc: true,
+            start_block: 1,
+            http: ["https://rpc.first.example", "https://rpc.second.example"]
+                .map(|url| Endpoint::new(url.parse().unwrap()))
+                .into(),
+            reserves: RwLock::default(),
+            next_provider: AtomicUsize::new(0),
+            runtime: crate::networks::Runtime::default(),
+            ws: None,
+            deployment: Value::Null,
+        };
+        *chain.runtime.nodes.write().unwrap() = vec![
+            managed("https://spare.example", true, 1),
+            managed("https://live.example", false, 1),
+            managed("https://other.first.example", false, 1),
+        ];
+        let read = json!({"method":"eth_getBalance"});
+        let hosts = |nodes: Vec<Arc<Endpoint>>| {
+            nodes
+                .iter()
+                .map(|n| n.url.host_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let order = voters(&chain, &read);
+        assert!(order[0].trusted() && !order[1].trusted());
+        let order = hosts(order);
+        assert_eq!(order.len(), 4);
+        assert_eq!(order[1], "live.example");
+        assert_eq!(order[3], "spare.example");
+        assert!(candidates(&chain, &read).iter().all(|n| n.trusted()));
+        // A failing dashboard node moves behind every trusted provider.
+        let live = chain.runtime.nodes()[1].clone();
+        live.health
+            .record("eth_getBalance", false, Duration::ZERO, None);
+        let order = voters(&chain, &read);
+        assert!(order[0].trusted() && order[1].trusted());
+    }
 
     #[test]
     fn cooldown_escalates_only_after_consecutive_failures() {
@@ -260,6 +366,7 @@ mod tests {
                 .into(),
             reserves: RwLock::default(),
             next_provider: AtomicUsize::new(0),
+            runtime: crate::networks::Runtime::default(),
             ws: None,
             deployment: Value::Null,
         };

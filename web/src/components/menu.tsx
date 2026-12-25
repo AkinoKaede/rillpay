@@ -7,7 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { t } from "@/i18n";
+import { labeled, t } from "@/i18n";
 
 export function Menu({
   trigger,
@@ -59,7 +59,7 @@ export function Choice({
           type="button"
           className="justify-between"
           variant="outline"
-          aria-label={label && t(label) + ": " + t(value)}
+          aria-label={label && labeled(label, t(value))}
         >
           {t(value)}
           <ChevronDown />

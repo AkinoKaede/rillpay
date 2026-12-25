@@ -1,6 +1,12 @@
 import locales from "../../../resources/locales.json";
 import { embedded } from "@/lib/embed";
-import { rows } from "./translations";
+import en from "./locales/en.json";
+import ja from "./locales/ja-JP.json";
+import ko from "./locales/ko-KR.json";
+import ru from "./locales/ru-RU.json";
+import zhCN from "./locales/zh-CN.json";
+import zhTW from "./locales/zh-TW.json";
+
 export const languages = locales;
 export type Locale = keyof typeof locales;
 const saved = embedded
@@ -14,14 +20,46 @@ export const locale: Locale = (
       ) || "en-US"
 ) as Locale;
 document.documentElement.lang = locale;
-const column = Math.max(0, Object.keys(locales).indexOf(locale) - 1);
-const messages = new Map(
-  rows.map((entry) => {
-    const parts = entry.split("|");
-    return [parts[0], parts[column]];
-  }),
-);
-export const t = (label: string) => messages.get(label) || label;
+
+/** One text, or one per plural form chosen by `count`. */
+type Message =
+  string | (Partial<Record<Intl.LDMLPluralRule, string>> & { other: string });
+// Every key of any language, so a text missing from one of them fails the check.
+type Key = keyof (typeof ja &
+  typeof ko &
+  typeof ru &
+  typeof zhCN &
+  typeof zhTW);
+type English = "en-US" | "en-GB";
+// Keys are the English text, so English only lists its plural forms.
+const translations: Record<English, Partial<Record<Key, Message>>> &
+  Record<Exclude<Locale, English>, Record<Key, Message>> = {
+  "en-US": en,
+  "en-GB": en,
+  "zh-CN": zhCN,
+  "zh-TW": zhTW,
+  "ja-JP": ja,
+  "ru-RU": ru,
+  "ko-KR": ko,
+};
+const messages = new Map<string, Message>(Object.entries(translations[locale]));
+const plurals = new Intl.PluralRules(locale);
+
+/** Translates an English text and fills its {placeholders}. */
+export function t(key: string, values: Record<string, string | number> = {}) {
+  const message = messages.get(key) ?? key;
+  const text =
+    typeof message === "string"
+      ? message
+      : (message[plurals.select(Number(values.count))] ?? message.other);
+  return text.replace(/\{(\w+)\}/g, (placeholder, name: string) => {
+    const value = values[name] ?? placeholder;
+    return typeof value === "number" ? value.toLocaleString(locale) : value;
+  });
+}
+/** Writes "Label: value" with the punctuation of the language. */
+export const labeled = (label: string, value: string | number) =>
+  t("{label}: {value}", { label: t(label), value });
 export const msg = locales[locale].messages;
 export const date = (value: string) =>
   new Date(value).toLocaleString(locale, {

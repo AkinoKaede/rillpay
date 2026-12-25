@@ -19,6 +19,7 @@ use sea_orm::{
     sea_query::{Expr, OnConflict},
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use storage::entity::users;
 use totp_rs::{Builder, Secret, Totp};
 use uuid::Uuid;
@@ -100,6 +101,53 @@ m = r.role == p.role && (r.role == \"owner\" || r.scope == r.application_id) && 
     Ok(policy)
 }
 
+/// Ties sessions and unfinished sign-ins to one password. Every registration
+/// produces a new record, so changing the password ends all of them.
+fn fingerprint(record: &str) -> String {
+    B64.encode(Sha256::digest(record))
+}
+/// Returns the state to keep and the message for the client.
+fn start_login(
+    app: &App,
+    name: &str,
+    record: Option<&str>,
+    request: &[u8],
+) -> Result<(Value, String)> {
+    let registration = record
+        .map(|s| -> Result<_> { Ok(ServerRegistration::deserialize(&B64.decode(s)?)?) })
+        .transpose()?;
+    let start = ServerLogin::<Suite>::start(
+        &mut OsRng,
+        &app.opaque,
+        registration,
+        CredentialRequest::deserialize(request)?,
+        name.as_bytes(),
+        ServerLoginParameters::default(),
+    )?;
+    Ok((
+        json!({"login":B64.encode(start.state.serialize()),"record":record.map(fingerprint)}),
+        B64.encode(start.message.serialize()),
+    ))
+}
+fn finish_login(saved: &Value, record: Option<&str>, proof: &[u8]) -> Result<()> {
+    let login = ServerLogin::<Suite>::deserialize(&B64.decode(field(saved, "login")?)?)?;
+    login
+        .finish(
+            CredentialFinalization::deserialize(proof)?,
+            ServerLoginParameters {
+                identifiers: Identifiers::default(),
+                context: None,
+            },
+        )
+        .map_err(|_| anyhow::anyhow!("LOGIN_FAILED"))?;
+    // The password may have changed since this sign-in started.
+    ensure!(
+        saved["record"] == json!(record.map(fingerprint)),
+        "LOGIN_FAILED"
+    );
+    Ok(())
+}
+
 fn session(headers: &HeaderMap) -> Result<String> {
     let token = headers
         .get("cookie")
@@ -113,11 +161,18 @@ fn session(headers: &HeaderMap) -> Result<String> {
     Ok(format!("session:{token}"))
 }
 pub async fn user(app: &App, headers: &HeaderMap) -> Result<Value> {
-    let name: Option<String> = app.auth.clone().get(session(headers)?).await?;
-    let entry = users::Entity::find_by_id(name.context("UNAUTHORIZED")?)
+    let saved: Option<String> = app.auth.clone().get(session(headers)?).await?;
+    let saved: Value = serde_json::from_str(&saved.context("UNAUTHORIZED")?)
+        .ok()
+        .context("UNAUTHORIZED")?;
+    let entry = users::Entity::find_by_id(saved["name"].as_str().context("UNAUTHORIZED")?)
         .one(&app.db)
         .await?
         .context("UNAUTHORIZED")?;
+    ensure!(
+        saved["record"] == fingerprint(&entry.record),
+        "UNAUTHORIZED"
+    );
     Ok(json!({"name":entry.name,"role":entry.role,"application_id":entry.application_id}))
 }
 pub fn respond(mut result: Result<Value>) -> Response {
@@ -212,12 +267,16 @@ pub async fn handle(
     let account = json!(users::Entity::find_by_id(name).one(&app.db).await?);
     if op.starts_with("auth-add")
         || op.starts_with("auth-totp")
-        || matches!(op, "auth-security" | "auth-remove-passkey")
+        || matches!(
+            op,
+            "auth-security" | "auth-remove-passkey" | "auth-password" | "auth-password-finish"
+        )
     {
         ensure!(user(app, headers).await?["name"] == name, "FORBIDDEN");
     }
+    let mut record = account["record"].as_str().map(str::to_owned);
     let decode =
-        || -> Result<Vec<u8>> { B64.decode(field(data, "message")?).context("LOGIN_FAILED") };
+        |part: &str| -> Result<Vec<u8>> { B64.decode(field(data, part)?).context("LOGIN_FAILED") };
     match op {
         "auth-register" | "auth-register-finish" => {
             let initial = !users::Entity::find().exists(&app.db).await?;
@@ -237,7 +296,7 @@ pub async fn handle(
             if op == "auth-register" {
                 let answer = ServerRegistration::start(
                     &app.opaque,
-                    RegistrationRequest::deserialize(&decode()?)?,
+                    RegistrationRequest::deserialize(&decode("message")?)?,
                     name.as_bytes(),
                 )?;
                 return challenge(
@@ -253,7 +312,7 @@ pub async fn handle(
                 consume(app, "register", name, data).await? == role,
                 "FORBIDDEN"
             );
-            let record = ServerRegistration::<Suite>::deserialize(&decode()?)?;
+            let record = ServerRegistration::<Suite>::deserialize(&decode("message")?)?;
             let added = users::Entity::insert(users::ActiveModel {
                 name: Set(name.into()),
                 uid: Set(Uuid::new_v4()),
@@ -272,41 +331,12 @@ pub async fn handle(
             return Ok(json!({}));
         }
         "auth-login" => {
-            let record = account["record"]
-                .as_str()
-                .map(|s| -> Result<_> { Ok(ServerRegistration::deserialize(&B64.decode(s)?)?) })
-                .transpose()?;
-            let start = ServerLogin::start(
-                &mut OsRng,
-                &app.opaque,
-                record,
-                CredentialRequest::deserialize(&decode()?)?,
-                name.as_bytes(),
-                ServerLoginParameters::default(),
-            )?;
-            return challenge(
-                app,
-                "login",
-                name,
-                json!(B64.encode(start.state.serialize())),
-                json!(B64.encode(start.message.serialize())),
-            )
-            .await;
+            let (state, answer) = start_login(app, name, record.as_deref(), &decode("message")?)?;
+            return challenge(app, "login", name, state, json!(answer)).await;
         }
         "auth-login-finish" => {
             let saved = consume(app, "login", name, data).await?;
-            let login = ServerLogin::<Suite>::deserialize(
-                &B64.decode(saved.as_str().context("LOGIN_FAILED")?)?,
-            )?;
-            login
-                .finish(
-                    CredentialFinalization::deserialize(&decode()?)?,
-                    ServerLoginParameters {
-                        identifiers: Identifiers::default(),
-                        context: None,
-                    },
-                )
-                .map_err(|_| anyhow::anyhow!("LOGIN_FAILED"))?;
+            finish_login(&saved, record.as_deref(), &decode("message")?)?;
             if let Some(uri) = account["totp"].as_str() {
                 let step = Totp::from_url(uri)?
                     .check_current(data["code"].as_str().unwrap_or(""))
@@ -323,6 +353,50 @@ pub async fn handle(
                     .await?;
                 ensure!(advanced.rows_affected == 1, "LOGIN_FAILED");
             }
+        }
+        "auth-password" => {
+            // The answer already lets the client test a guess at the current password.
+            crate::limits::minute(app, &format!("password:{name}"), 5).await?;
+            let (state, login) = start_login(app, name, record.as_deref(), &decode("message")?)?;
+            let registration = ServerRegistration::<Suite>::start(
+                &app.opaque,
+                RegistrationRequest::deserialize(&decode("registration")?)?,
+                name.as_bytes(),
+            )?;
+            return challenge(
+                app,
+                "password",
+                name,
+                state,
+                json!({"login":login,"registration":B64.encode(registration.message.serialize())}),
+            )
+            .await;
+        }
+        "auth-password-finish" => {
+            let saved = consume(app, "password", name, data).await?;
+            finish_login(&saved, record.as_deref(), &decode("message")?)
+                .context("INCORRECT_PASSWORD")?;
+            let replacement = B64
+                .encode(ServerRegistration::<Suite>::deserialize(&decode("record")?)?.serialize());
+            let mut update = users::Entity::update_many()
+                .col_expr(users::Column::Record, Expr::val(replacement.as_str()))
+                .filter(users::Column::Name.eq(name))
+                .filter(users::Column::Record.eq(record.as_deref()));
+            let mut refused = "CONFLICT";
+            if let Some(uri) = account["totp"].as_str() {
+                refused = "INVALID_CODE";
+                let step = Totp::from_url(uri)?
+                    .check_current(data["code"].as_str().unwrap_or(""))
+                    .context(refused)?;
+                update = update
+                    .col_expr(users::Column::LastStep, Expr::val(step as i64))
+                    .filter(users::Column::Totp.eq(uri))
+                    .filter(users::Column::LastStep.lt(step as i64));
+            } else {
+                update = update.filter(users::Column::Totp.is_null());
+            }
+            ensure!(update.exec(&app.db).await?.rows_affected == 1, refused);
+            record = Some(replacement);
         }
         "auth-totp" => {
             ensure!(account["totp"].is_null(), "CONFLICT");
@@ -456,7 +530,11 @@ pub async fn handle(
     let _: () = app
         .auth
         .clone()
-        .set_ex(format!("session:{token}"), name, 43200)
+        .set_ex(
+            format!("session:{token}"),
+            json!({"name":name,"record":record.as_deref().map(fingerprint)}).to_string(),
+            43200,
+        )
         .await?;
     Ok(json!({"_cookie":token}))
 }

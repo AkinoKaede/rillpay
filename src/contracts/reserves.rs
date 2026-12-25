@@ -7,7 +7,7 @@ use crate::{
     chain,
     networks::{Chain, Endpoint, endpoint, provider_group},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use futures_util::{StreamExt, stream};
 use rand::seq::SliceRandom;
 use std::{collections::BTreeSet, sync::PoisonError, time::Duration};
@@ -36,10 +36,21 @@ fn candidates(chain: &Chain, urls: &[String]) -> Vec<Url> {
 
 async fn verify(bundle: &Bundle, id: i32, url: Url) -> Result<Url> {
     let (rpc, _) = Rpc::probe(id, url.to_string()).await?;
+    ready(&rpc, bundle).await?;
+    Ok(url)
+}
+
+/// The same checks for an endpoint that an owner wants to use for payments.
+pub(crate) async fn admit(app: &App, id: i32, url: Url, client: reqwest::Client) -> Result<()> {
+    let bundle = app.deployment.as_ref().context("RPC_ROLE_UNSUPPORTED")?;
+    ready(&Rpc::probe_with(id, url, client).await?, bundle).await
+}
+
+async fn ready(rpc: &Rpc, bundle: &Bundle) -> Result<()> {
     let (fees, _) = tokio::try_join!(rpc.fees(), rpc.balance(bundle.executor))?;
     ensure!(!fees.price.is_zero(), "Invalid gas price");
-    deploy::verify(&rpc, bundle, true).await?;
-    Ok(url)
+    deploy::verify(rpc, bundle, true).await?;
+    Ok(())
 }
 
 pub async fn worker(app: App, mut seed: Seed) {
@@ -110,6 +121,7 @@ mod tests {
                 endpoint("https://two.example").unwrap(),
             )]),
             next_provider: AtomicUsize::new(0),
+            runtime: crate::networks::Runtime::default(),
             ws: None,
             deployment: serde_json::Value::Null,
         };

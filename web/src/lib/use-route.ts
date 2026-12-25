@@ -13,14 +13,17 @@ const pages = [
   "Deposits",
   "Deposit Addresses",
   "Payments",
-  "Webhook Deliveries",
   "Sweeps",
-  "Assets",
   "Exchange Rates",
-  "RPC",
+  "Networks",
   "Settings",
   "Security",
 ];
+// The first tab of a page is not listed, and reads as "pending".
+const tabs: Record<string, string[]> = {
+  Sweeps: ["fees", "policy"],
+  Networks: ["assets", "settings"],
+};
 const slug = (page: string) => page.toLowerCase().replaceAll(" ", "-");
 
 export type Route = {
@@ -29,14 +32,19 @@ export type Route = {
   filter: DetailFilter;
   search: string;
   cursor: string;
-  /** The network open on the RPC page. */
+  /** The network open on the Networks page. */
   chain?: number;
 };
 
 function read(): Route {
   const query = new URLSearchParams(location.search);
   const filter: DetailFilter = {};
-  const tab = query.get("tab");
+  // Older links open pages that are now part of Networks.
+  const moved = ["rpc", "assets"].includes(query.get("page") ?? "");
+  const name = moved ? "networks" : query.get("page");
+  const tab =
+    query.get("page") === "assets" ? "assets" : (query.get("tab") ?? "");
+  const page = pages.find((page) => slug(page) === name) ?? "Dashboard";
   for (const key of ["id", "status", "start", "end"] as const) {
     const value = query.get(key);
     const dated = key === "start" || key === "end";
@@ -44,8 +52,8 @@ function read(): Route {
       filter[key] = value;
   }
   return {
-    page: pages.find((page) => slug(page) === query.get("page")) ?? "Dashboard",
-    tab: tab === "fees" || tab === "policy" ? tab : "pending",
+    page,
+    tab: tabs[page]?.includes(tab) ? tab : "pending",
     filter,
     search: query.get("search")?.trim() ?? "",
     cursor: query.get("cursor") ?? "",

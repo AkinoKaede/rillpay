@@ -91,8 +91,11 @@ export function Addresses({
         label: (
           <>
             <Landmark />
-            {t("Sweep")}{" "}
-            {asset ? `${asset.symbol} (${chainName(asset.chain)})` : held.asset}
+            {t("Sweep {asset}", {
+              asset: asset
+                ? `${asset.symbol} (${chainName(asset.chain)})`
+                : held.asset,
+            })}
           </>
         ),
         action: () => void sweep(held.id),
@@ -145,9 +148,10 @@ export function Addresses({
                   </span>
                   {row.slots > 1 && (
                     <small>
-                      {t("Address {slot} of {total}")
-                        .replace("{slot}", String(row.slot))
-                        .replace("{total}", String(row.slots))}
+                      {t("Address {slot} of {total}", {
+                        slot: row.slot,
+                        total: row.slots,
+                      })}
                     </small>
                   )}
                 </td>

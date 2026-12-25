@@ -16,6 +16,8 @@ const explanations: Record<string, string> = {
   CLOSED: "This order is already closed.",
   TOO_MANY_REQUESTS: "Too many requests. Wait a minute and try again.",
   LOGIN_FAILED: "Sign-in failed. Check your username, password and code.",
+  INCORRECT_PASSWORD: "The current password is incorrect.",
+  PASSWORD_MISMATCH: "The new passwords do not match.",
   INVALID_CODE:
     "That code is incorrect or was already used. Enter the next code your app shows.",
   SETUP_EXPIRED: "This setup has expired. Cancel and start again.",
@@ -40,6 +42,23 @@ const explanations: Record<string, string> = {
   INVALID_WEBHOOK: "Enter a valid webhook URL.",
   INVALID_ADDRESS: "Enter a valid address.",
   INVALID_RPC_URL: "Enter a valid HTTPS or WSS endpoint.",
+  INVALID_INPUT: "Check the values and try again.",
+  INVALID_HOST_PATTERN:
+    "Use only letters, digits, dots and hyphens, with at least 3 characters per line.",
+  SINGLE_ENDPOINT_REQUIRED:
+    "Add one endpoint at a time when you set an API key or use it for payments.",
+  RPC_HOST_BLOCKED: "This host is on the blocklist.",
+  RPC_ROLE_UNSUPPORTED:
+    "Endpoints added on this network can only be monitored.",
+  RPC_HTTPS_REQUIRED: "Only HTTPS endpoints can be used for payments.",
+  RPC_PROVIDER_IN_USE:
+    "The server already uses this provider. Choose an independent one.",
+  RPC_ADMISSION_FAILED:
+    "This endpoint does not return the RillPay contracts correctly, so it cannot be used for payments.",
+  RPC_UNREACHABLE: "The endpoint did not answer in time.",
+  RPC_HEIGHT_MISMATCH:
+    "This endpoint is on a different block height than the others.",
+  WRONG_CHAIN: "This endpoint serves a different network.",
   INVALID_IP_ALLOWLIST: "Invalid IP Allowlist",
   INVALID_RANGE: "Invalid Range",
   NO_BALANCE: "This address has no balance to sweep.",

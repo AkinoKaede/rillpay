@@ -1,4 +1,4 @@
-import { locale, t } from "@/i18n";
+import { labeled, locale, t } from "@/i18n";
 import type { usePeriod } from "./use-period";
 
 export function PeriodPicker({
@@ -40,10 +40,12 @@ export function PeriodPicker({
       )}
       {updated > 0 && (
         <small className="ms-auto">
-          {t("Updated")}:{" "}
-          {new Date(updated).toLocaleTimeString(locale, {
-            timeStyle: "medium",
-          })}
+          {labeled(
+            "Updated",
+            new Date(updated).toLocaleTimeString(locale, {
+              timeStyle: "medium",
+            }),
+          )}
         </small>
       )}
     </div>

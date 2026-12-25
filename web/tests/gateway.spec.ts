@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { apiPort, devnets, origin } from "../../scripts/local-ports.ts";
 import type { Asset } from "../src/lib/types";
+import { client, ready } from "@serenity-kit/opaque";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 
 const backend = `http://127.0.0.1:${apiPort}`;
@@ -170,6 +171,22 @@ test("A shared receiver credits each transfer once across network and address ch
     await button("Security").click();
     await expect(passkey).toContainText("Last Used");
 
+    const replacement = randomBytes(32).toString("hex");
+    const change = async (current: string, confirmation = replacement) => {
+      await dialog.getByLabel("Current Password").fill(current);
+      await dialog
+        .getByLabel("New Password", { exact: true })
+        .fill(replacement);
+      await dialog.getByLabel("Confirm New Password").fill(confirmation);
+      await dialog.getByRole("button", { name: "Change Password" }).click();
+    };
+    await button("Change Password").click();
+    await code.fill(authenticatorCode(secret, 5));
+    const refused = page.waitForResponse("**/auth-password-finish");
+    await change(password);
+    expect(await (await refused).json()).toEqual({ error: "INVALID_CODE" });
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+
     await button("Disable").click();
     await code.fill(authenticatorCode(secret, 1));
     await dialog.getByRole("button", { name: "Disable" }).click();
@@ -178,6 +195,65 @@ test("A shared receiver credits each transfer once across network and address ch
     await dialog.getByRole("button", { name: "Delete" }).click();
     await expect(passkey).toHaveCount(0);
     await device.detach();
+
+    await button("Change Password").click();
+    await change(password, password);
+    await expect(
+      page.getByText("The new passwords do not match."),
+    ).toBeVisible();
+    await change(replacement);
+    await expect(
+      page.getByText("The current password is incorrect."),
+    ).toBeVisible();
+    // A sign-in started with the old password must not outlive it.
+    await ready;
+    const begin = async (operation: string, name: string) => {
+      const { startLoginRequest, clientLoginState } = client.startLogin({
+        password,
+      });
+      const { registrationRequest } = client.startRegistration({ password });
+      const { nonce, options } = await post("/api/admin/v1/" + operation, {
+        name,
+        message: startLoginRequest,
+        registration: registrationRequest,
+      });
+      return { nonce, loginResponse: options, clientLoginState };
+    };
+    await expect(begin("auth-password", "someone-else")).rejects.toThrow(
+      "FORBIDDEN",
+    );
+    const { nonce, ...started } = await begin("auth-login", "test-admin");
+    const session = async () =>
+      (await page.context().cookies()).find((c) => c.name === "rill")!.value;
+    const before = await session();
+    const signedIn = async (token: string) => {
+      const reply = await request.post(backend + "/api/admin/v1/auth-status", {
+        data: {},
+        headers: { origin, cookie: `rill=${token}` },
+      });
+      return (await reply.json()).user?.name;
+    };
+    expect(await signedIn(before)).toBe("test-admin");
+    await change(password);
+    await expect(page.getByText("Password Changed")).toBeVisible();
+    expect(await signedIn(before)).toBeUndefined();
+    expect(await signedIn(await session())).toBe("test-admin");
+    const proof = client.finishLogin({ password, ...started })!;
+    await expect(
+      post("/api/admin/v1/auth-login-finish", {
+        name: "test-admin",
+        nonce,
+        message: proof.finishLoginRequest,
+      }),
+    ).rejects.toThrow("LOGIN_FAILED");
+
+    await button("Sign Out").click();
+    await page.getByLabel("Username").fill("test-admin");
+    await page.getByLabel("Password").fill(password);
+    await button("Sign In").click();
+    await expect(page.getByText(/^Sign-in failed/)).toBeVisible();
+    await page.getByLabel("Password").fill(replacement);
+    await button("Sign In").click();
     await button("Dashboard").click();
   });
   await test.step("Dashboard, public catalog and gas wallets", async () => {
@@ -257,13 +333,24 @@ test("A shared receiver credits each transfer once across network and address ch
       enabled: false,
     });
     expect((await page.request.delete(node, { headers })).ok()).toBe(true);
-    await button("RPC").click();
+    await button("Networks").click();
     await page.getByRole("button", { name: /BNB Smart Chain/ }).click();
     await expect(button("Add")).toBeVisible();
-    await button("Confirmations: 15").click();
-    await page.getByRole("spinbutton").fill("3");
-    await button("Save").click();
-    await expect(button("Confirmations: 3")).toBeVisible();
+    await page.getByRole("tab", { name: "Settings" }).click();
+    const confirmations = page.locator(".network-settings section").filter({
+      has: page.getByRole("heading", { name: "Confirmations" }),
+    });
+    await expect(confirmations.getByRole("spinbutton")).toHaveValue("15");
+    await confirmations.getByRole("spinbutton").fill("3");
+    await confirmations.getByRole("button", { name: "Save" }).click();
+    await expect
+      .poll(
+        async () =>
+          (await post("/api/admin/v1/rpc-nodes")).networks.find(
+            (n: { chain: number }) => n.chain === 56,
+          ).depth,
+      )
+      .toBe(3);
     await button("Dashboard").click();
     await page
       .getByRole("heading", { name: "Sweep Fees" })
@@ -291,7 +378,7 @@ test("A shared receiver credits each transfer once across network and address ch
       has: page.getByRole("heading", { name: "Hot Wallets" }),
     });
     await expect(walletPanel.locator("code.full-address")).toHaveCount(2);
-    await page.getByRole("tab", { name: "Sweep Settings" }).click();
+    await page.getByRole("tab", { name: "Settings" }).click();
     await expect(page.getByLabel("Batch Threshold (USD)")).toHaveValue("50");
   });
   const dashboard = await post("/api/admin/v1/overview");
@@ -1360,25 +1447,55 @@ test("A shared receiver credits each transfer once across network and address ch
     await expect(button("Status: Any Status")).toBeVisible();
 
     // The selected network survives a reload, and Back returns to the list.
+    // Links from before the page was renamed still open it.
     await page.goto("/?page=rpc");
+    await expect(button("Networks")).toHaveAttribute("aria-current", "page");
+    await page.goto("/?page=networks");
     await page.getByRole("button", { name: /BNB Smart Chain/ }).click();
-    await expect(page).toHaveURL("/?page=rpc&chain=56");
+    await expect(page).toHaveURL("/?page=networks&chain=56");
     await page.reload();
     await expect(button("Add")).toBeVisible();
     await page.goBack();
-    await expect(page).toHaveURL("/?page=rpc");
+    await expect(page).toHaveURL("/?page=networks");
     await expect(
       page.getByRole("button", { name: /BNB Smart Chain/ }),
     ).toBeVisible();
 
     // Phones show every row action without sideways scrolling.
     await page.setViewportSize({ width: 390, height: 900 });
-    await expect(button("Manage").first()).toBeInViewport({ ratio: 1 });
-    await page.goto("/?page=assets");
-    await expect(
-      page.locator("tbody").getByRole("switch").first(),
-    ).toBeInViewport({ ratio: 1 });
+    const list = page.getByRole("region", { name: "Networks" });
+    await expect(list.getByRole("switch").first()).toBeInViewport({ ratio: 1 });
+    await expect(button("Add")).toBeHidden();
+    await list.getByRole("button", { name: /BNB Smart Chain/ }).click();
+    await expect(button("Add")).toBeInViewport({ ratio: 1 });
+    await expect(list).toBeHidden();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+    await button("All Networks").click();
+    await expect(list).toBeVisible();
+    await page.goto("/?page=networks&chain=56&tab=assets");
+    const accepted = page.locator("tbody").getByRole("switch").first();
+    await accepted.scrollIntoViewIfNeeded();
+    await expect(accepted).toBeInViewport({ ratio: 1 });
     await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Old links to the Assets page open the tab, which lists one network.
+    await page.goto("/?page=assets");
+    await expect(page.getByRole("tab", { name: "Assets" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await page
+      .getByRole("region", { name: "Networks" })
+      .getByRole("button", { name: /BNB Smart Chain/ })
+      .click();
+    await expect(page).toHaveURL("/?page=networks&tab=assets&chain=56");
+    await button("Add").click();
+    await expect(page.getByRole("dialog", { name: "Add Asset" })).toContainText(
+      "BNB Smart Chain",
+    );
+    await page.keyboard.press("Escape");
 
     // Overview alerts open the list or network that needs attention.
     await page.route("**/api/admin/v1/dashboard", async (route) => {
@@ -1396,12 +1513,192 @@ test("A shared receiver credits each transfer once across network and address ch
     const failing = page.getByRole("button", { name: /BNB Smart Chain.*Down/ });
     await expect(failing).toBeVisible();
     await page.getByRole("button", { name: "Undelivered Webhooks: 2" }).click();
-    await expect(page).toHaveURL("/?page=webhook-deliveries&status=dead");
-    await expect(button("Status: Attempts Exhausted")).toBeVisible();
-    await page.goBack();
+    const deliveries = page.getByRole("dialog", { name: "Webhook Deliveries" });
+    await expect(
+      deliveries.getByRole("button", { name: "Status: Attempts Exhausted" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(deliveries).toBeHidden();
     await failing.click();
-    await expect(page).toHaveURL("/?page=rpc&chain=56");
+    await expect(page).toHaveURL("/?page=networks&chain=56");
     await page.unroute("**/api/admin/v1/dashboard");
+  });
+  await test.step("Webhooks are sent again from an account or a payment", async () => {
+    const searches: string[] = [];
+    let state = "dead";
+    let resent = "";
+    await page.route("**/api/admin/v1/webhooks", async (route) => {
+      searches.push(route.request().postDataJSON().search);
+      await route.fulfill({
+        json: {
+          deliveries: ["evt_first", "evt_second"].map((id) => ({
+            id,
+            kind: "deposit.confirmed",
+            order: null,
+            tx: null,
+            amount: "6",
+            token: "USDC",
+            state: id === "evt_second" ? state : "succeeded",
+            due: null,
+            history: null,
+          })),
+          next: null,
+        },
+      });
+    });
+    await page.route("**/api/admin/v1/retry-webhook", async (route) => {
+      resent = route.request().postDataJSON().id;
+      state = "pending";
+      await route.fulfill({ json: { ok: true } });
+    });
+    const dialog = page.getByRole("dialog", { name: "Webhook Deliveries" });
+    await page.goto("/?page=deposits");
+    await button("More").first().click();
+    await page.getByRole("menuitem", { name: "Webhook Deliveries" }).click();
+    // A deposit account lists one webhook for each transfer.
+    const event = dialog
+      .getByRole("listitem")
+      .filter({ hasText: "evt_second" });
+    await expect(event).toContainText("Attempts Exhausted");
+    await event.getByRole("button", { name: "Resend" }).click();
+    await expect(event).toContainText("Queued");
+    await expect(event.getByRole("button", { name: "Resend" })).toBeHidden();
+    expect(resent).toBe("evt_second");
+    expect(searches[0]).toMatch(/^dep_/);
+    await page.keyboard.press("Escape");
+    await page.goto("/?page=payments");
+    await button("Webhook Deliveries").first().click();
+    await expect(event).toBeVisible();
+    expect(searches.at(-1)).toMatch(/^0x[0-9a-f]{64}$/);
+    await page.keyboard.press("Escape");
+    await page.unroute("**/api/admin/v1/webhooks");
+    await page.unroute("**/api/admin/v1/retry-webhook");
+  });
+  await test.step("Owners manage networks and endpoints", async () => {
+    const headers = { origin };
+    const path = "/api/admin/v1/networks/56";
+    const setting = async () =>
+      (await (await page.request.get("/api/admin/v1/networks")).json()).find(
+        (n: { chain: number }) => n.chain === 56,
+      );
+    const offered = async () =>
+      (await (await request.get(backend + "/api/v1/assets")).json()).some(
+        (a: { chain_id: number }) => a.chain_id === 56,
+      );
+    expect(await offered()).toBe(true);
+    await page.goto("/?page=networks&chain=56&tab=settings");
+    await page.getByLabel("Display Name").fill("Main BSC");
+    await page.getByLabel("Scan Interval (ms)").fill("1500");
+    await page
+      .locator(".network-settings section")
+      .filter({ has: page.getByRole("heading", { name: "General" }) })
+      .getByRole("button", { name: "Save" })
+      .click();
+    await expect(page.getByRole("heading", { name: "Main BSC" })).toBeVisible();
+    expect(await setting()).toMatchObject({
+      display_name: "Main BSC",
+      poll_interval_ms: 1500,
+      accepting: true,
+    });
+    for (const data of [{ poll_interval_ms: 10 }, { mode: "safe" }, {}])
+      expect((await page.request.patch(path, { headers, data })).status()).toBe(
+        400,
+      );
+
+    // Turning a network off asks first, and only stops new payments.
+    const accept = page.getByRole("switch", {
+      name: "Enabled Main BSC",
+    });
+    await accept.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    expect((await setting()).accepting).toBe(true);
+    await accept.click();
+    await dialog.getByRole("button", { name: "Disable", exact: true }).click();
+    await expect(accept).not.toBeChecked();
+    await expect(
+      page.getByText("This network takes no new payments.", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    expect(await offered()).toBe(false);
+    await accept.click();
+    await expect(accept).toBeChecked();
+    expect(await offered()).toBe(true);
+    await page.request.patch(path, {
+      headers,
+      data: { display_name: null, poll_interval_ms: null },
+    });
+
+    // A blocked host cannot be added.
+    await page.goto("/?page=networks&chain=56");
+    await button("Host Blocklist").click();
+    const hosts = page.getByLabel("Hosts, one per line");
+    const before = await hosts.inputValue();
+    expect(before).toContain("flashbots");
+    await hosts.fill(before + "\nblocked.example");
+    await button("Save").click();
+    await expect(dialog).toBeHidden();
+    const urls = "https://rpc.blocked.example";
+    await expect(
+      post("/api/admin/v1/rpc-save", { chain: 56, urls }),
+    ).rejects.toThrow("RPC_HOST_BLOCKED");
+    await post("/api/admin/v1/rpc-blocklist", { hosts: before.split("\n") });
+
+    // Local networks have no public deployment, so the gateway refuses payment
+    // roles here. The page is checked against replies from a live one.
+    const { nodes } = await post("/api/admin/v1/rpc-nodes");
+    const node = nodes.find(
+      (n: { chain: number; url: string }) =>
+        n.chain === 56 && n.url.startsWith("https:"),
+    );
+    await expect(
+      post("/api/admin/v1/rpc-role", { chain: 56, id: node.id, role: "live" }),
+    ).rejects.toThrow("RPC_ROLE_UNSUPPORTED");
+    let role = "monitor";
+    await page.route("**/api/admin/v1/rpc-nodes", async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      const network = json.networks.find(
+        (n: { chain: number }) => n.chain === 56,
+      );
+      network.live_roles = true;
+      network.imported = [{ kind: "imported", host: "server.example" }];
+      json.nodes.find((n: { id: number }) => n.id === node.id).role = role;
+      await route.fulfill({ response, json });
+    });
+    let refused = false;
+    await page.route("**/api/admin/v1/rpc-role", (route) => {
+      if (!refused) {
+        refused = true;
+        return route.fulfill({
+          status: 400,
+          json: { error: "RPC_ADMISSION_FAILED" },
+        });
+      }
+      ({ role } = route.request().postDataJSON());
+      return route.fulfill({ json: { count: 1 } });
+    });
+    await page.reload();
+    await expect(page.getByText("server.example")).toBeVisible();
+    await page.getByLabel("Provider or URL").fill(node.url);
+    const row = page.locator("tbody tr").filter({
+      has: page.getByRole("checkbox", { name: node.url, exact: true }),
+    });
+    await expect(row.getByText("Monitoring Only")).toBeVisible();
+    const choose = async () => {
+      await row.getByRole("button", { name: "Actions" }).click();
+      await page.getByRole("menuitem", { name: "Role: Payments" }).click();
+    };
+    await choose();
+    await expect(
+      page.getByText("does not return the RillPay contracts", { exact: false }),
+    ).toBeVisible();
+    await expect(row.getByText("Monitoring Only")).toBeVisible();
+    await choose();
+    await expect(row.locator("[data-role=live]")).toBeVisible();
+    await page.unroute("**/api/admin/v1/rpc-role");
+    await page.unroute("**/api/admin/v1/rpc-nodes");
   });
   await page.goto("about:blank");
   await post("/api/admin/v1/settings", {

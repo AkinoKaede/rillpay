@@ -15,6 +15,9 @@ pub struct Model {
     pub provider: String,
     #[sea_orm(column_type = "Text")]
     pub purpose: String,
+    /// monitor, live or fallback. Only live and fallback nodes serve payments.
+    #[sea_orm(column_type = "Text")]
+    pub role: String,
     pub weight: i32,
     pub pinned: bool,
     pub enabled: bool,
@@ -22,6 +25,9 @@ pub struct Model {
     pub removed: bool,
     #[serde(skip)]
     pub credential: Option<Vec<u8>>,
+    /// Sealed full address, when `url` hides an API key in its path.
+    #[serde(skip)]
+    pub secret_url: Option<Vec<u8>>,
     #[sea_orm(column_type = "Text")]
     pub health: String,
     pub latency: Option<i32>,

@@ -241,6 +241,9 @@ mod tests {
     #[test]
     fn partial_wallet_samples_do_not_invent_sweep_capacity() {
         let config = networks::Model {
+            accepting: true,
+            display_name: None,
+            poll_interval_ms: None,
             chain: 56,
             monitoring: false,
             discovered_at: None,

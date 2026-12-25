@@ -16,6 +16,8 @@ pub fn routes() -> Router<App> {
         .route("/api/admin/v1/dashboard/{section}", get(dashboard))
         .route("/api/admin/v1/sweeps/wallets", get(wallets))
         .route("/api/admin/v1/sweeps/wallets/{chain}/balance", get(balance))
+        .route("/api/admin/v1/networks", get(networks))
+        .route("/api/admin/v1/networks/{chain}", patch(network))
         .route("/api/admin/v1/rpc/nodes", get(nodes).post(create))
         .route("/api/admin/v1/rpc/nodes/{id}", patch(change).delete(change))
         .route("/api/admin/v1/rpc/nodes/{id}/test", post(change))
@@ -75,6 +77,41 @@ async fn nodes(State(app): State<App>, headers: HeaderMap) -> Response {
         async {
             let user = auth::user(&app, &headers).await?;
             admin::admin(&app, &user, "rpc-nodes", &json!({})).await
+        }
+        .await,
+    )
+}
+
+async fn networks(State(app): State<App>, headers: HeaderMap) -> Response {
+    response(
+        async {
+            let user = auth::user(&app, &headers).await?;
+            admin::admin(&app, &user, "rpc-networks", &json!({})).await
+        }
+        .await,
+    )
+}
+
+async fn network(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(chain): Path<i32>,
+    Json(mut data): Json<Value>,
+) -> Response {
+    response(
+        async {
+            trusted(&app, &headers)?;
+            let fields = data.as_object_mut().context("INVALID_INPUT")?;
+            ensure!(
+                fields.keys().all(|key| matches!(
+                    key.as_str(),
+                    "accepting" | "display_name" | "poll_interval_ms"
+                )),
+                "INVALID_INPUT"
+            );
+            fields.insert("chain".into(), json!(chain));
+            let user = auth::user(&app, &headers).await?;
+            admin::admin(&app, &user, "rpc-network", &data).await
         }
         .await,
     )
@@ -147,7 +184,13 @@ async fn change(
                         ensure!(
                             matches!(
                                 key.as_str(),
-                                "weight" | "pinned" | "provider" | "purpose" | "key" | "clear_key"
+                                "weight"
+                                    | "pinned"
+                                    | "provider"
+                                    | "purpose"
+                                    | "role"
+                                    | "key"
+                                    | "clear_key"
                             ),
                             "INVALID_INPUT"
                         );

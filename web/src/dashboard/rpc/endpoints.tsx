@@ -1,54 +1,65 @@
 import { useState } from "react";
-import { Ellipsis, Pin } from "lucide-react";
+import { Ellipsis, ListFilter, Lock, Pin, Plus } from "lucide-react";
 import { Choice, Menu } from "@/components/menu";
 import { Badge, Table } from "@/components/table";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { date, t } from "@/i18n";
+import { labeled, t } from "@/i18n";
 import {
   health,
   latency,
   protocol,
+  roleLabels,
+  roles,
   title,
+  type Act,
   type Network,
   type Node,
-  type Payload,
 } from "./node";
+
+const kinds = {
+  imported: "Payments",
+  reserve: "Reserve",
+  websocket: "WebSocket",
+};
 
 export function Endpoints({
   network,
   nodes,
-  search,
   busy,
   act,
   show,
 }: {
   network: Network;
   nodes: Node[];
-  search: string;
   busy: boolean;
-  act: (op: string, payload: Payload) => Promise<boolean>;
-  show: (modal: string, node: Node) => void;
+  act: Act;
+  show: (modal: string, node?: Node) => void;
 }) {
+  const [search, setSearch] = useState("");
+  const [more, setMore] = useState(false);
   const [filters, filter] = useState<Record<string, string>>({});
   const [checked, check] = useState<number[]>([]);
+  const term = search.trim().toLowerCase();
   const rows = nodes.filter((n) => {
     const values: Record<string, string[]> = {
-      Protocol: [protocol(n)],
+      Role: [roleLabels[n.role]],
       Status: [title(health(n, network.monitoring))],
+      Protocol: [protocol(n)],
       Source: [n.source],
       Purpose: [title(n.purpose)],
       Capability: n.capabilities.map(title),
     };
     return (
-      (n.url + " " + n.provider).toLowerCase().includes(search) &&
+      (n.url + " " + n.provider).toLowerCase().includes(term) &&
       Object.entries(filters).every(
         ([key, value]) => key === value || values[key].includes(value),
       )
     );
   });
   const fields: Record<string, string[]> = {
-    Protocol: ["HTTPS", "WSS"],
+    Role: roles.map((role) => roleLabels[role]),
     Status: [
       "Healthy",
       "Degraded",
@@ -58,43 +69,71 @@ export function Endpoints({
       "Disabled",
       "Testing",
     ],
+    Protocol: ["HTTPS", "WSS"],
     Source: [...new Set(nodes.map((n) => n.source))],
     Purpose: ["Read", "Verify", "Both"],
     Capability: ["Blocks", "Logs", "Receipts", "Subscribe"],
   };
+  const choices = (keys: string[]) =>
+    keys.map((key) => (
+      <Choice
+        key={key}
+        label={key}
+        value={filters[key] ?? key}
+        options={[key, ...fields[key]]}
+        onChange={(value) => filter({ ...filters, [key]: value })}
+      />
+    ));
+  const extra = ["Protocol", "Source", "Purpose", "Capability"];
   // Rows hidden by the search or a filter are never acted on.
   const chosen = rows.filter((n) => checked.includes(n.id)).map((n) => n.id);
   const ids = rows
     .filter((n) => n.enabled && (!chosen.length || chosen.includes(n.id)))
     .map((n) => n.id);
+  const hint = t("Provider or URL");
   return (
     <>
-      <div className="panel">
-        <div className="pair">
-          <div>
-            <h3>{t("Public RPC Monitoring")}</h3>
-            <small>
-              {t("Last Discovery")}:{" "}
-              {network.discovered_at ? date(network.discovered_at) : "—"}
-            </small>
-          </div>
-          <Switch
-            disabled={busy}
-            aria-label={t("Monitoring")}
-            checked={network.monitoring}
-            onCheckedChange={(enabled) => act("monitor", { enabled })}
-          />
-        </div>
-      </div>
+      {network.imported.length > 0 && (
+        <section className="server-endpoints" aria-label={t("On the Server")}>
+          <small title={t("Change these with the command line on the server.")}>
+            <Lock size={13} />
+            {t("On the Server")}
+          </small>
+          {network.imported.map(({ kind, host }, index) => (
+            <span key={index} className="chip">
+              {host} <small>{t(kinds[kind])}</small>
+            </span>
+          ))}
+        </section>
+      )}
       <div className="toolbar">
-        {Object.entries(fields).map(([key, opts]) => (
-          <Choice
-            key={key}
-            value={filters[key] ?? key}
-            options={[key, ...opts]}
-            onChange={(value) => filter({ ...filters, [key]: value })}
-          />
-        ))}
+        <Input
+          type="search"
+          aria-label={hint}
+          placeholder={hint}
+          spellCheck={false}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        {choices(["Role", "Status"])}
+        <Button
+          variant="outline"
+          aria-expanded={more}
+          onClick={() => {
+            // Filters nobody can see must not keep hiding rows.
+            if (more)
+              filter(
+                Object.fromEntries(
+                  Object.entries(filters).filter(([k]) => !extra.includes(k)),
+                ),
+              );
+            setMore(!more);
+          }}
+        >
+          <ListFilter />
+          {t(more ? "Fewer Filters" : "More Filters")}
+        </Button>
+        {more && choices(extra)}
       </div>
       <div className="toolbar">
         <Button
@@ -119,69 +158,81 @@ export function Endpoints({
               {t(enabled ? "Enable" : "Disable")}
             </Button>
           ))}
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() => act("discover")}
+        >
+          {t("Discover")}
+        </Button>
+        <Button variant="outline" onClick={() => show("Lookup")}>
+          {t("Diagnose")}
+        </Button>
+        <Button className="ml-auto" onClick={() => show("Add / Import")}>
+          <Plus />
+          {t("Add")}
+        </Button>
       </div>
       <Table
-        label="Endpoint"
+        stacked
+        label="Endpoints"
         emptyText={nodes.length ? "No Matches" : "No Endpoints Yet"}
-        headers={[
-          "",
-          "Endpoint",
-          "Status",
-          "Height",
-          "Latency",
-          "Capability",
-          "Updated",
-          "Enabled",
-          "Actions",
-        ]}
+        headers={["Endpoint", "Role", "Status", "Latency", "Enabled", ""]}
         empty={!rows.length}
       >
         {rows.map((n) => (
           <tr key={n.id}>
             <td>
-              <input
-                type="checkbox"
-                aria-label={n.url}
-                checked={checked.includes(n.id)}
-                onChange={(e) =>
-                  check(
-                    e.target.checked
-                      ? [...checked, n.id]
-                      : checked.filter((id) => id !== n.id),
-                  )
-                }
-              />
+              <div className="endpoint-cell">
+                <input
+                  type="checkbox"
+                  aria-label={n.url}
+                  checked={checked.includes(n.id)}
+                  onChange={(e) =>
+                    check(
+                      e.target.checked
+                        ? [...checked, n.id]
+                        : checked.filter((id) => id !== n.id),
+                    )
+                  }
+                />
+                <div>
+                  <button className="link" onClick={() => show("Details", n)}>
+                    {n.pinned && <Pin size={13} />}
+                    <span className="endpoint">{n.url}</span>
+                  </button>
+                  <small>
+                    {[
+                      n.source,
+                      t(title(n.purpose)),
+                      t("Weight {weight}", { weight: n.weight }),
+                      (n.keyed || n.hidden_key) && t("API Key"),
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}
+                  </small>
+                </div>
+              </div>
             </td>
-            <td>
-              <button className="link" onClick={() => show("Details", n)}>
-                {n.pinned && <Pin size={13} />}
-                <span className="endpoint">{n.url}</span>
-              </button>
-              <small>
-                {[
-                  n.source,
-                  t(title(n.purpose)),
-                  t("Weight") + " " + n.weight,
-                  n.keyed && "API Key",
-                ]
-                  .filter(Boolean)
-                  .join(", ")}
-              </small>
+            <td data-label={t("Role")}>
+              <span className="badge" data-role={n.role}>
+                {t(roleLabels[n.role])}
+              </span>
             </td>
-            <td>
+            <td data-label={t("Status")}>
               <Badge status={health(n, network.monitoring)} />
               {n.error && <small>{n.error}</small>}
             </td>
-            <td>{n.height ?? "—"}</td>
-            <td>{latency(n.latency)}</td>
-            <td>
-              {n.capabilities.map((name) => t(title(name))).join(" / ") || "—"}
+            <td data-label={t("Latency")}>
+              {latency(n.latency)}
+              {n.height != null && (
+                <small title={t("Height")}>{n.height}</small>
+              )}
             </td>
-            <td>{n.checked ? date(n.checked) : "—"}</td>
-            <td>
+            <td data-label={t("Enabled")}>
               <Switch
                 disabled={busy}
-                aria-label={t("Enable") + " " + n.url}
+                aria-label={t("Enabled {name}", { name: n.url })}
                 checked={n.enabled}
                 onCheckedChange={(enabled) =>
                   act("toggle", { ids: [n.id], enabled })
@@ -205,6 +256,16 @@ export function Endpoints({
                     label: t("Test"),
                     action: () => act("test", { ids: [n.id] }),
                   },
+                  ...(network.live_roles && protocol(n) === "HTTPS"
+                    ? roles.map((role) => ({
+                        label: labeled("Role", t(roleLabels[role])),
+                        active: n.role === role,
+                        action: () => {
+                          if (n.role !== role)
+                            void act("role", { id: n.id, role });
+                        },
+                      }))
+                    : []),
                   ...["Details", "Edit", "Delete"].map((label) => ({
                     label: t(label),
                     action: () => show(label, n),

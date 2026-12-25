@@ -111,7 +111,7 @@ The registry owner manages wallets, asset permissions, pauses and both UUPS upgr
 
 Know these before you accept real funds:
 
-- **RPC trust** comes from operator-selected endpoints or the imported public providers and verified read reserves from the bundled catalog. Public critical reads need agreement from at least two domain groups. Domain diversity cannot guarantee independent infrastructure. With multiple endpoints a second node must confirm each payment. An explicit single endpoint is fully trusted. Dashboard monitoring and discovery remain separate from the live endpoints.
+- **RPC trust** comes from operator-selected endpoints or the imported public providers and verified read reserves from the bundled catalog. Public critical reads need agreement from at least two domain groups. Domain diversity cannot guarantee independent infrastructure. With multiple endpoints a second node must confirm each payment. An explicit single endpoint is fully trusted. An owner can let a dashboard endpoint take part in these reads after it passes the deployment checks. It cannot confirm anything alone, because every agreement needs a vote from an imported endpoint or a verified reserve. Transactions are only broadcast through the imported endpoints. All other dashboard endpoints are only monitored.
 - **Executor key:** the key that pays sweep gas is a file on the server. There is no KMS or hardware signer. It cannot redirect funds, because receivers only pay wallets in the registry, but its gas balance is at risk.
 - **Stuck sweeps:** RillPay does not raise the fee of a sweep that is already sent. Later sweeps on that network wait behind it.
 - **Deep reorganizations:** scanning stops on a mismatch, but credited transfers are not reversed.

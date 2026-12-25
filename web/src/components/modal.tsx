@@ -9,19 +9,27 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { t } from "@/i18n";
+import { cn } from "@/lib/utils";
 
 export function Modal({
   title,
   children,
   close,
+  wide = false,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
+  wide?: boolean;
 }) {
   return (
     <Dialog open onOpenChange={(v) => !v && close()}>
-      <DialogContent className="sm:max-w-[440px] max-h-[92dvh] overflow-y-auto">
+      <DialogContent
+        className={cn(
+          "max-h-[92dvh] overflow-y-auto",
+          wide ? "sm:max-w-[620px]" : "sm:max-w-[440px]",
+        )}
+      >
         <DialogHeader>
           <DialogTitle>{t(title)}</DialogTitle>
           <DialogDescription className="sr-only">RillPay</DialogDescription>

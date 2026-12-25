@@ -28,7 +28,81 @@ use tokio_tungstenite::{
 };
 use url::Url;
 
+/// A path segment of this length is always treated as an API key.
+const KEY_LENGTH: usize = 25;
+
+/// Whether a part of an address reads like a route or network name, such as
+/// `polygon-mainnet`, `v2` or `42161`. Anything else may be an API key.
+fn readable(text: &str) -> bool {
+    text.split(['-', '_', '.']).all(|word| {
+        let name = word.trim_end_matches(|c: char| c.is_ascii_digit());
+        let digits = word.len() - name.len();
+        name.len() <= 20
+            && name.bytes().all(|b| b.is_ascii_lowercase())
+            && digits <= if name.is_empty() { 8 } else { 2 }
+    })
+}
+
+fn digest(key: &str) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, key.as_bytes());
+    format!(
+        "key-{}",
+        alloy::primitives::hex::encode(&digest.as_ref()[..8])
+    )
+}
+
+/// An address from a public list, or one that is already stored in the clear.
 pub(super) fn normalize(raw: &str) -> Result<Url> {
+    let url = parse(raw)?;
+    ensure!(
+        url.path().split('/').all(|s| s.len() < KEY_LENGTH),
+        "INVALID_RPC_URL"
+    );
+    Ok(url)
+}
+
+/// Split an operator address into the full URL and a form without its API key,
+/// which can be in the path or in a subdomain. The digest keeps two keys of one
+/// provider apart.
+pub(super) fn conceal(raw: &str) -> Result<(Url, Url)> {
+    let url = parse(raw)?;
+    let path = url
+        .path()
+        .split('/')
+        .map(|segment| {
+            if segment.len() < 8 || (segment.len() < KEY_LENGTH && readable(segment)) {
+                segment.to_owned()
+            } else {
+                digest(segment)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    let labels: Vec<_> = url
+        .domain()
+        .context("INVALID_RPC_URL")?
+        .split('.')
+        .collect();
+    let registered = labels.len().saturating_sub(2);
+    let host = labels
+        .iter()
+        .enumerate()
+        .map(|(index, label)| {
+            if index >= registered || label.len() < 16 || readable(label) {
+                (*label).to_owned()
+            } else {
+                digest(label)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(".");
+    let mut shown = url.clone();
+    shown.set_path(&path);
+    shown.set_host(Some(&host)).context("INVALID_RPC_URL")?;
+    Ok((url, shown))
+}
+
+pub(super) fn parse(raw: &str) -> Result<Url> {
     let url = Url::parse(raw).context("INVALID_RPC_URL")?;
     ensure!(
         raw.len() <= 512
@@ -39,9 +113,10 @@ pub(super) fn normalize(raw: &str) -> Result<Url> {
             && url.query().is_none()
             && url.fragment().is_none()
             && url.port().is_none()
-            && url.path().split('/').all(|s| s.len() < 25
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))),
+            && url
+                .path()
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/-_.".contains(&b)),
         "INVALID_RPC_URL"
     );
     Ok(url)
@@ -69,6 +144,48 @@ fn public(ip: IpAddr) -> bool {
                 && !(a == 0x2001 && (b < 0x200 || b == 0xdb8))
         }
     }
+}
+
+/// Resolves a name on every new connection and drops addresses that are not
+/// public, so a DNS change cannot point a payment read at an internal host.
+struct PublicOnly;
+
+impl reqwest::dns::Resolve for PublicOnly {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let peers: Vec<_> = lookup_host((name.as_str(), 443))
+                .await?
+                .filter(|peer| public(peer.ip()))
+                .collect();
+            if peers.is_empty() {
+                return Err("NO_PUBLIC_ADDRESS".into());
+            }
+            let peers: reqwest::dns::Addrs = Box::new(peers.into_iter());
+            Ok(peers)
+        })
+    }
+}
+
+fn headers(key: Option<&str>) -> Result<reqwest::header::HeaderMap> {
+    let mut headers = reqwest::header::HeaderMap::new();
+    if let Some(key) = key {
+        let mut value = reqwest::header::HeaderValue::from_str(key)?;
+        value.set_sensitive(true);
+        headers.insert("x-api-key", value);
+    }
+    Ok(headers)
+}
+
+/// The client that payment reads use for an endpoint added in the dashboard.
+pub(super) fn live(key: Option<&str>) -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .no_proxy()
+        .https_only(true)
+        .dns_resolver(std::sync::Arc::new(PublicOnly))
+        .default_headers(headers(key)?)
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?)
 }
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -99,21 +216,14 @@ enum Client {
 }
 impl Client {
     async fn connect(app: &App, node: &nodes::Model) -> Result<Self> {
-        let raw = node.url.clone();
-        let url = normalize(&raw)?;
+        let url = super::address(app, node)?;
         let host = url.domain().context("INVALID_RPC_URL")?;
         // Pin the validated peer for TLS as well as HTTP. Never follow redirects.
         let peer = lookup_host((host, 443))
             .await?
             .find(|s| public(s.ip()))
             .context("NO_PUBLIC_ADDRESS")?;
-        let mut headers = reqwest::header::HeaderMap::new();
-        if let Some(data) = node.credential.clone() {
-            let mut value =
-                reqwest::header::HeaderValue::from_str(&super::open(&app.rpc_key, &raw, data)?)?;
-            value.set_sensitive(true);
-            headers.insert("x-api-key", value);
-        }
+        let headers = headers(super::credential(app, node)?.as_deref())?;
         if url.scheme() == "https" {
             let client = reqwest::Client::builder()
                 .no_proxy()
@@ -134,7 +244,13 @@ impl Client {
         let request = json!({"id":1,"jsonrpc":"2.0","method":method,"params":params});
         let mut reply = match self {
             Self::Http(client, url) => {
-                let result = client.post(url.clone()).json(&request).send().await?;
+                // The address can contain a key, so errors never carry it.
+                let result = client
+                    .post(url.clone())
+                    .json(&request)
+                    .send()
+                    .await
+                    .map_err(reqwest::Error::without_url)?;
                 if result.status() == 429 {
                     let seconds = result
                         .headers()
@@ -143,7 +259,10 @@ impl Client {
                         .unwrap_or(60);
                     bail!("RATE_LIMITED:{}", seconds.clamp(15, 86400))
                 }
-                bounded_json(result.error_for_status()?, 2 * 1024 * 1024).await?
+                let result = result
+                    .error_for_status()
+                    .map_err(reqwest::Error::without_url)?;
+                bounded_json(result, 2 * 1024 * 1024).await?
             }
             Self::Ws(ws) => exchange(ws, &request).await?,
         };
@@ -286,6 +405,7 @@ pub(super) async fn check_due(app: &App) -> Result<()> {
         .filter(
             Condition::any()
                 .add(N::Chain.is_in(monitored))
+                .add(N::Role.ne("monitor"))
                 .add(N::Requested.eq(true)),
         )
         .filter(
@@ -384,4 +504,64 @@ pub(super) async fn lookup(app: &App, id: i32, hash: &str) -> Result<Value> {
     }
     ensure!(!replies.is_empty(), "NO_HEALTHY_RPC");
     Ok(json!({"results":replies}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_in_the_path_is_never_shown() {
+        let key = "abcdefghijklmnopqrstuvwxyz012345";
+        let raw = format!("https://eth.provider.example/v2/{key}");
+        assert!(normalize(&raw).is_err());
+        let (full, shown) = conceal(&raw).unwrap();
+        assert_eq!(full.as_str(), raw);
+        assert!(!shown.as_str().contains(&key[..8]));
+        assert!(normalize(shown.as_str()).is_ok());
+        let (_, other) = conceal(&raw.replace("abc", "xyz")).unwrap();
+        assert_ne!(shown, other);
+        let (full, shown) = conceal("https://node.example/rpc").unwrap();
+        assert_eq!(full, shown);
+        for invalid in [
+            "http://node.example",
+            "https://127.0.0.1",
+            "https://user:pass@node.example",
+            "https://node.example?key=1",
+            "https://node.example:8545",
+        ] {
+            assert!(conceal(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn short_and_subdomain_keys_are_concealed() {
+        for (raw, part) in [
+            ("https://node.example/v2/a1b2c3d4e5", "a1b2c3d4e5"),
+            ("https://node.example/AbCdEfGhIjKl", "AbCdEfGhIjKl"),
+            (
+                "https://9f8e7d6c5b4a39281706.rpc.example/",
+                "9f8e7d6c5b4a39281706",
+            ),
+        ] {
+            let (full, shown) = conceal(raw).unwrap();
+            assert_eq!(full.as_str(), raw);
+            assert!(!shown.as_str().contains(part), "{shown}");
+            assert!(normalize(shown.as_str()).is_ok());
+        }
+        for chain in super::super::seeds().unwrap() {
+            for raw in chain.endpoints {
+                let (full, shown) = conceal(&raw).unwrap();
+                assert_eq!(full, shown);
+            }
+        }
+    }
+
+    #[test]
+    fn internal_addresses_are_not_public() {
+        for ip in ["127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "fd00::1"] {
+            assert!(!public(ip.parse().unwrap()), "{ip}");
+        }
+        assert!(public("1.1.1.1".parse().unwrap()));
+    }
 }
