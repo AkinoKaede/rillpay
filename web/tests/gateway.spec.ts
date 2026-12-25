@@ -380,6 +380,7 @@ test("A shared receiver credits each transfer once across network and address ch
     await expect(walletPanel.locator("code.full-address")).toHaveCount(2);
     await page.getByRole("tab", { name: "Settings" }).click();
     await expect(page.getByLabel("Batch Threshold (USD)")).toHaveValue("50");
+    await expect(page.getByLabel("Fee Cap (%)")).toHaveValue("1");
   });
   const dashboard = await post("/api/admin/v1/overview");
   expect(
@@ -399,8 +400,7 @@ test("A shared receiver credits each transfer once across network and address ch
       const settings = {
         auto_sweep: false,
         threshold: "20",
-        gas_cap: "50",
-        fee_bps: 100,
+        fee_bps: 125,
       };
       const invalid = await page.request.post("/api/admin/v1/settings", {
         headers: { origin },
@@ -408,9 +408,13 @@ test("A shared receiver credits each transfer once across network and address ch
       });
       expect(await invalid.json()).toEqual({ error: "INVALID_IP_ALLOWLIST" });
       await post("/api/admin/v1/sweep-settings", settings);
-      expect(
-        (await post("/api/admin/v1/overview")).applications[0].ip_allowlist,
-      ).toEqual(["192.0.2.0/24", "2001:db8::1/128"]);
+      const { config, applications } = await post("/api/admin/v1/overview");
+      expect(config.fee_bps).toBe(125);
+      expect(config).not.toHaveProperty("gas_cap");
+      expect(applications[0].ip_allowlist).toEqual([
+        "192.0.2.0/24",
+        "2001:db8::1/128",
+      ]);
 
       const { keyid, secret } = await post("/api/admin/v1/keys");
       expect(keyid).toBe("default");
@@ -2004,7 +2008,6 @@ test("A shared receiver credits each transfer once across network and address ch
   await post("/api/admin/v1/sweep-settings", {
     auto_sweep: true,
     threshold: "5",
-    gas_cap: "50",
     fee_bps: 5000,
   });
   await expect

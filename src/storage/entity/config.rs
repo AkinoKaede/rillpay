@@ -13,7 +13,6 @@ pub struct Model {
     pub ttl: i32,
     pub auto_sweep: bool,
     pub threshold: BigDecimal,
-    pub gas_cap: BigDecimal,
     pub fee_bps: i32,
 }
 

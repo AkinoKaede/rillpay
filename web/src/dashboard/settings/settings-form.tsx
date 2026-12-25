@@ -158,26 +158,25 @@ export function SweepSettings({
               "Balances on the same network count together. A batch can also trigger at 16 balances, a single $1,000 balance, or 24 hours.",
             )}
           </small>
-          <div className="split">
-            <Field
-              label="Gas Cap (Gwei)"
-              name="gas_cap"
-              initial={config.gas_cap}
+          <label>
+            {t("Fee Cap (%)")}
+            <Input
+              name="fee_percent"
+              type="number"
+              inputMode="decimal"
+              min={0.01}
+              max={100}
+              step={0.01}
+              defaultValue={config.fee_bps / 100}
+              aria-describedby="fee-cap-hint"
+              required
             />
-            <label>
-              {t("Fee Cap (%)")}
-              <Input
-                name="fee_percent"
-                type="number"
-                inputMode="decimal"
-                min={0.01}
-                max={100}
-                step={0.01}
-                defaultValue={config.fee_bps / 100}
-                required
-              />
-            </label>
-          </div>
+          </label>
+          <small id="fee-cap-hint">
+            {t(
+              "If a USD rate is missing for the network’s native coin or any asset in the batch, the fee cap is skipped.",
+            )}
+          </small>
         </div>
       </section>
     </Submit>

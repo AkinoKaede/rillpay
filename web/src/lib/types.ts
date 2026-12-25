@@ -132,7 +132,6 @@ export type Dashboard = {
     mode: "auto" | "fixed";
     ttl: number;
     threshold: string;
-    gas_cap: string;
     fee_bps: number;
     auto_sweep: boolean;
   };

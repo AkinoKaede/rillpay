@@ -639,6 +639,36 @@ async fn check_sweep_batches(db: &DatabaseConnection) -> Result<()> {
     tx.execute_unprepared("UPDATE quotes SET balance=1000,pending_since=now() WHERE id='quote-2'")
         .await?;
     assert_eq!(due(&tx, 300, &2000.into()).await?.len(), 1);
+
+    // A priced token still observes its USD threshold when gas has no rate.
+    tx.execute_unprepared(
+        "UPDATE quotes SET balance=0;
+         UPDATE assets SET contract=decode(repeat('11',20),'hex') WHERE id='asset-2';
+         INSERT INTO assets(id,chain,symbol,contract,decimals,enabled)
+            VALUES ('gas-2',2,'GAS',decode(repeat('00',20),'hex'),18,true);
+         UPDATE quotes SET balance=50,pending_since=now()-interval '6 minutes' WHERE id='quote-2';",
+    )
+    .await?;
+    assert!(due(&tx, 300, &51.into()).await?.is_empty());
+    let priced = due(&tx, 300, &threshold).await?;
+    assert_eq!(priced.len(), 1);
+    assert_eq!(priced[0].usd, Some(50.into()));
+    assert!(priced[0].gas_rate.is_none());
+
+    // Expired quotes cannot price a batch. Wait normally, then allow the sweep.
+    tx.execute_unprepared(
+        "UPDATE market SET updated=now()-interval '1 day' WHERE fiat='USD';
+         UPDATE quotes SET balance=1,pending_since=now() WHERE id='quote-2';",
+    )
+    .await?;
+    assert!(due(&tx, 300, &threshold).await?.is_empty());
+    tx.execute_unprepared(
+        "UPDATE quotes SET pending_since=now()-interval '6 minutes' WHERE id='quote-2'",
+    )
+    .await?;
+    let unpriced = due(&tx, 300, &threshold).await?;
+    assert_eq!(unpriced.len(), 1);
+    assert!(unpriced[0].usd.is_none() && unpriced[0].gas_rate.is_none());
     tx.rollback().await?;
     Ok(())
 }

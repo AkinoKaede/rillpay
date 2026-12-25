@@ -77,10 +77,13 @@ An operator can sweep an available balance at any time. With automatic sweeps on
 - At least 16 balances are ready on the network.
 - A single balance is worth at least 1,000 USD.
 - A balance has waited 24 hours.
+- A balance has no current USD price and has waited the usual 5 minutes by default.
 
 A balance starts waiting when its first transfer arrives after the balance was zero. A deposit account becomes eligible after 5 quiet minutes or 15 minutes of continuous receipts by default. Large balances and balances waiting 24 hours bypass this quiet period. Pending confirmations, reservations and retry delays still apply.
 
-Each transaction carries up to 16 balances. The worker groups identical assets where possible and spreads larger balances of each asset across its batches. The gas price must meet the gas cap. For each transaction, the worker compares the estimated fee with the fee cap as a percentage of that transaction's total value. If the estimate is too high, the worker uses the average estimated cost per balance to select a smaller group of higher-value balances and estimates it again. Other balances stay pending. The 24-hour trigger also respects both caps.
+Each transaction carries up to 16 balances. The worker groups identical assets where possible and spreads larger balances of each asset across its batches. It compares the estimated fee with **Fee Cap (%)**, which defaults to 1% of the transaction's total value. If the estimate is too high, the worker uses the average estimated cost per balance to select a smaller group of higher-value balances and estimates it again. Other balances stay pending. This check also applies to the 24-hour trigger.
+
+If the network's native coin or any asset in a transaction lacks a current USD rate, the worker skips the percentage check for that transaction. A missing native coin rate alone still allows the worker to apply the batch threshold to priced tokens. All transactions require a gas estimate and enough native currency in the fee wallet.
 
 If estimation reverts, the worker splits the unsigned batch and retries each half. Isolated failures and disabled assets use exponential backoff from 1 to 64 minutes. Operators can retry manually.
 

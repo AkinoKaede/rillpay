@@ -162,7 +162,6 @@ pub async fn admin(app: &App, user: &Value, action: &str, d: &Value) -> Result<V
                 id: Set(true),
                 auto_sweep: Set(d["auto_sweep"].as_bool().context("INVALID_INPUT")?),
                 threshold: Set(decimal(field(d, "threshold")?, false)?.parse()?),
-                gas_cap: Set(decimal(field(d, "gas_cap")?, false)?.parse()?),
                 fee_bps: Set(fee as i32),
                 ..Default::default()
             }

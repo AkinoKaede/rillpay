@@ -51,7 +51,9 @@ For multiple destinations repeat `--wallet`, for example `--wallet "$FIRST" --wa
 
 `assets sync` checks the decimals of the built-in tokens and allows missing entries for sweeping. Choose the assets to accept in **Treasury → Networks → Assets**. Fund the executor on each chain and enable automatic sweeps in **Treasury → Sweeps → Settings** if desired.
 
-**Batch Threshold (USD)** applies to the combined eligible balances on each network, including previously saved threshold values. For example, five $10 balances on one network meet a $50 threshold. The worker also checks full batches, large balances and balances waiting 24 hours. Every automatic transaction must meet both fee limits. See [sweep timing and batching](architecture.md#sweeps).
+**Batch Threshold (USD)** applies to the combined eligible balances on each network. For example, five $10 balances on one network meet a $50 threshold. The worker also checks full batches, large balances and balances waiting 24 hours. A balance without a USD price can trigger a sweep after the configured wait (5 minutes by default).
+
+**Fee Cap (%)** limits the estimated fee to a percentage of the transaction value (1% by default). Upgrades retain the saved percentage and ignore the old Gwei limit. If the native coin or any asset in the batch lacks a USD rate, the worker skips this check for that transaction. Set fixed USD rates for coins missing from your feed to enforce the cap. See [sweep timing and batching](architecture.md#sweeps).
 
 For a stablecoin-only approval batch use `rillpay contracts assets sync --chain optimism --tokens USDC,USDT,USDT0,USDS,DAI --export-safe`. The Node CLI accepts the same filter. Each chain selects matching presets, and a chain with no matches returns an error. Existing permissions are additive. Include `USDC.e` explicitly to authorize that bridged token on networks where it is listed.
 

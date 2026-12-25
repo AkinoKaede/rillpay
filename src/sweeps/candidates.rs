@@ -34,8 +34,8 @@ pub struct Item {
 pub struct Candidate {
     #[sea_orm(nested)]
     pub item: Item,
-    pub usd: BigDecimal,
-    pub gas_rate: BigDecimal,
+    pub usd: Option<BigDecimal>,
+    pub gas_rate: Option<BigDecimal>,
 }
 
 /// Quotes that hold funds, are not reserved by another sweep and have nothing left to confirm.
@@ -117,14 +117,14 @@ pub async fn due(
     let mut eligible = select.into_query();
     eligible
         .join_as(
-            JoinType::InnerJoin,
+            JoinType::LeftJoin,
             usd_rates::Entity,
             PRICE,
             Expr::col((PRICE, usd_rates::Column::Coin))
                 .equals((assets::Entity, assets::Column::Symbol)),
         )
         .join_as(
-            JoinType::InnerJoin,
+            JoinType::LeftJoin,
             assets::Entity,
             NATIVE,
             Condition::all()
@@ -138,14 +138,23 @@ pub async fn due(
                 ),
         )
         .join_as(
-            JoinType::InnerJoin,
+            JoinType::LeftJoin,
             usd_rates::Entity,
             GAS,
             Expr::col((GAS, usd_rates::Column::Coin)).equals((NATIVE, assets::Column::Symbol)),
         )
         .expr_as(usd(), "usd")
         .expr_as(Expr::col((GAS, usd_rates::Column::Rate)), "gas_rate")
-        .expr_as(urgent(), "urgent");
+        // A missing asset price waives the amount threshold after the usual
+        // wait. It must not bypass the deposit quiet period above.
+        .expr_as(
+            urgent().add(
+                price()
+                    .is_null()
+                    .and(waited(quotes::Column::PendingSince, wait)),
+            ),
+            "ready",
+        );
 
     let together = WindowStatement::partition_by("chain");
     let columns = [
@@ -160,6 +169,7 @@ pub async fn due(
     // Share the bounded page across chains and include both old and high-value balances.
     let mut largest = together.clone();
     largest
+        .order_by_expr(Expr::col("usd").is_null(), Order::Asc)
         .order_by("usd", Order::Desc)
         .order_by("pending_since", Order::Asc)
         .order_by("id", Order::Asc);
@@ -179,9 +189,9 @@ pub async fn due(
             "oldest",
         )
         .expr_window_as(
-            Func::cust("bool_or").arg(Expr::col("urgent")),
+            Func::cust("bool_or").arg(Expr::col("ready")),
             together,
-            "urgent",
+            "ready",
         )
         .from_subquery(eligible, "eligible")
         .to_owned();
@@ -191,7 +201,7 @@ pub async fn due(
         .cond_where(
             Condition::any()
                 .add(Expr::col("batch_size").gte(super::BATCH_SIZE as i64))
-                .add(Expr::col("urgent"))
+                .add(Expr::col("ready"))
                 .add(
                     Expr::col("total_usd")
                         .gte(threshold.clone())

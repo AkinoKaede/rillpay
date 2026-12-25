@@ -100,14 +100,30 @@ fn plan_batches(rows: &mut [Candidate]) -> Vec<Vec<&Candidate>> {
 
 // Use the last estimate's average cost to choose a smaller trial batch.
 // Only a fresh estimate for the exact transaction can authorize submission.
-fn trim_for_fee(group: &mut Vec<&Candidate>, cost: &BigDecimal, fee_bps: i32) {
+fn trim_for_fee(group: &mut Vec<&Candidate>, native_fee: &BigDecimal, fee_bps: i32) {
+    // A partial total understates the batch value. Only compare fully priced transactions.
+    let Some(rate) = &group[0].gas_rate else {
+        return;
+    };
+    let Some(usd) = group
+        .iter()
+        .map(|entry| entry.usd.as_ref())
+        .sum::<Option<BigDecimal>>()
+    else {
+        return;
+    };
+    let scaled_cost = native_fee / rate * 10_000;
+    if scaled_cost <= usd * fee_bps {
+        return;
+    }
+
     let count = group.len();
-    let scaled_cost = cost * 10_000;
     group.sort_by(|a, b| b.usd.cmp(&a.usd));
     let mut total = BigDecimal::from(0);
     let mut keep = 0;
     for (index, entry) in group.iter().take(count - 1).enumerate() {
-        total += &entry.usd;
+        let Some(usd) = &entry.usd else { break };
+        total += usd;
         if &total * fee_bps * count as u32 >= &scaled_cost * (index + 1) as u32 {
             keep = index + 1;
         }
@@ -151,9 +167,6 @@ async fn sweep_chain(
     let network = &app.networks.get(chain)?.deployment;
     let fees = reconciliation::Fees::load(app, chain).await?;
     let price: BigDecimal = fees.price.to_string().parse()?;
-    if price > &config.gas_cap * 1_000_000_000 {
-        return Ok(());
-    }
     chain::check_destinations(app, chain).await?;
     let assets = batch.iter().map(|entry| entry.item.contract.0).collect();
     let flags = chain::registry_availability(app, chain, assets).await?;
@@ -191,12 +204,10 @@ async fn sweep_chain(
                 Err(error) => return Err(error),
             }
             let units: U256 = field(&tx, "gas")?.parse()?;
-            let cost = &price * units.to_string().parse::<BigDecimal>()?
-                / BigDecimal::from(10u64.pow(18))
-                / &group[0].gas_rate;
-            let usd: BigDecimal = group.iter().map(|entry| &entry.usd).sum();
-            if &cost * 10_000 > usd * config.fee_bps {
-                trim_for_fee(&mut group, &cost, config.fee_bps);
+            let native_fee =
+                &price * units.to_string().parse::<BigDecimal>()? / BigDecimal::from(10u64.pow(18));
+            trim_for_fee(&mut group, &native_fee, config.fee_bps);
+            if group.len() != items.len() {
                 if !group.is_empty() {
                     pending.push(group);
                 }
@@ -223,7 +234,6 @@ pub async fn automatic(app: &App, wait_secs: u32) -> Result<()> {
     if config.mode == "auto"
         && let Err(error) = rates::refresh(app, "USD", config.ttl).await
     {
-        // Pairs with fixed prices for both the asset and gas can still be swept.
         tracing::warn!(%error, "USD feed refresh failed");
     }
     let mut batches = std::collections::BTreeMap::<_, Vec<Candidate>>::new();
@@ -274,8 +284,8 @@ mod tests {
                 salt: Bytes32(B256::ZERO),
                 contract: storage::bytes::Address(Address::repeat_byte(asset)),
             },
-            usd: usd.into(),
-            gas_rate: 1.into(),
+            usd: Some(usd.into()),
+            gas_rate: Some(1.into()),
         }
     }
 
@@ -306,8 +316,36 @@ mod tests {
         let batches = plan_batches(&mut rows);
         assert_eq!(batches.len(), 2);
         for group in batches {
-            assert_eq!(group.iter().map(|row| &row.usd).sum::<BigDecimal>(), 228);
+            assert_eq!(
+                group
+                    .iter()
+                    .filter_map(|row| row.usd.as_ref())
+                    .sum::<BigDecimal>(),
+                228
+            );
         }
+    }
+
+    #[test]
+    fn percentage_cap_requires_both_rates_and_allows_the_boundary() {
+        let mut row = candidate(1, 1, 100);
+        row.gas_rate = Some(2.into());
+        let mut group = vec![&row];
+        trim_for_fee(&mut group, &2.into(), 100);
+        assert_eq!(group.len(), 1);
+        trim_for_fee(&mut group, &3.into(), 100);
+        assert!(group.is_empty());
+
+        let mut unpriced = candidate(2, 2, 1);
+        unpriced.usd = None;
+        let mut mixed = vec![&row, &unpriced];
+        trim_for_fee(&mut mixed, &3.into(), 100);
+        assert_eq!(mixed.len(), 2);
+
+        row.gas_rate = None;
+        let mut missing_gas = vec![&row];
+        trim_for_fee(&mut missing_gas, &3.into(), 100);
+        assert_eq!(missing_gas.len(), 1);
     }
 
     #[test]
@@ -321,7 +359,7 @@ mod tests {
         // $1.20 over three balances projects $0.80 for two and $0.40 for one.
         trim_for_fee(&mut group, &BigDecimal::new(120.into(), 2), 50);
         assert_eq!(group.len(), 1);
-        assert_eq!(group[0].usd, 100);
+        assert_eq!(group[0].usd, Some(100.into()));
         trim_for_fee(&mut group, &1.into(), 50);
         assert!(group.is_empty());
     }
