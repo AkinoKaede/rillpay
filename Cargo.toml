@@ -34,7 +34,7 @@ opaque-ke = {version="4", features=["argon2"]}
 sha2-opaque = {package="sha2", version="0.10"}
 rustls = {version="0.23",features=["aws_lc_rs"]}
 redis = { version = "1", features = ["connection-manager","tokio-rustls-comp"] }
-reqwest = { version = "0.13", features = ["json","rustls","gzip"] }
+reqwest = { version = "0.13", features = ["json","rustls","gzip","brotli"] }
 sea-orm = { version = "2", default-features = false, features = ["runtime-tokio-rustls","sqlx-postgres","with-json","with-chrono","with-bigdecimal","with-uuid","macros","stream"] }
 sea-orm-migration = { version = "2", default-features = false, features = ["runtime-tokio-rustls", "sqlx-postgres"] }
 serde = { version = "1", features=["derive"] }
