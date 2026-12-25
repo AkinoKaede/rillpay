@@ -137,7 +137,7 @@ export function Overview({
       {data.review > 0 && (
         <button
           className="notice attention"
-          onClick={() => go("Payments", { ...period, status: "review" })}
+          onClick={() => go("Payments", { ...period, status: "attention" })}
         >
           <TriangleAlert size={18} />
           <b>{t("{count} payments to review", { count: data.review })}</b>

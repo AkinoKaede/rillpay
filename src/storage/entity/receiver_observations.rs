@@ -21,6 +21,8 @@ pub struct Model {
     pub amount: Option<BigDecimal>,
     pub observed: DateTimeWithTimeZone,
     pub reason: String,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub resolution: Option<Json>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

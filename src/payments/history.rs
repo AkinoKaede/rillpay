@@ -168,7 +168,7 @@ async fn attach_settlement(
     let mut keys = sea_orm::Condition::any();
     let mut entries = std::collections::HashMap::new();
     for entry in transactions {
-        if entry.status == "review" || entry.credit_id.is_some() {
+        if entry.credit_id.is_some() {
             continue;
         }
         let tx = entry.tx.parse::<Bytes32>()?;
@@ -185,13 +185,25 @@ async fn attach_settlement(
     }
     let credits = transfers::Entity::find()
         .select_only()
-        .columns([T::Chain, T::Tx, T::Idx, T::CreditId, T::PaymentAccumulating])
+        .filter(T::Status.eq("confirmed"))
+        .columns([
+            T::Chain,
+            T::Tx,
+            T::Idx,
+            T::CreditId,
+            T::PaymentAccumulating,
+            T::Value,
+        ])
         .filter(keys)
-        .into_tuple::<(i32, Bytes32, i32, Option<String>, bool)>()
+        .into_tuple::<(i32, Bytes32, i32, Option<String>, bool, BigDecimal)>()
         .all(db)
         .await?;
-    for (chain, tx, idx, credit, accumulating) in credits {
+    for (chain, tx, idx, credit, accumulating, value) in credits {
         if let Some(entry) = entries.get_mut(&(chain, tx, idx)) {
+            // A review decision supersedes the original receipt in place.
+            entry.status = "confirmed";
+            entry.reason = None;
+            entry.value = Some(value.normalized().to_plain_string());
             entry.credit_id = credit;
             entry.accumulating = accumulating;
         }

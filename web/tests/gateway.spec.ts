@@ -1245,6 +1245,93 @@ test("A shared receiver credits each transfer once across network and address ch
     }
     expect(await reviews()).toHaveLength(3);
     expect((await post(path)).order.paid).toBe("0");
+    const unpriced = (await reviews()).find(
+      (row: { reason: string }) => row.reason === "unpriced",
+    );
+    const target = {
+      id: order.id,
+      chain: unpriced.chain,
+      tx: unpriced.tx,
+      idx: unpriced.idx,
+    };
+    const stale = await post("/api/admin/v1/review-preview", {
+      ...target,
+      rate: "1",
+    });
+    const changed = await page.request.post("/api/admin/v1/review-payment", {
+      headers: { origin },
+      data: { ...target, decision: "confirm", rate: "0.3", preview: stale },
+    });
+    expect(await changed.json()).toEqual({ error: "REVIEW_CHANGED" });
+    expect(await reviews()).toHaveLength(3);
+    await page.goto("/?page=payments&status=attention&id=" + order.id);
+    await expect(page.locator("tbody tr")).toHaveCount(1);
+    await button("Review Payment").click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("Awaiting Rate");
+    await expect(button("Confirm Credit")).toBeDisabled();
+    await dialog.getByRole("textbox", { name: "Rate" }).fill("0.3");
+    await expect(button("Confirm Credit")).toBeEnabled();
+    await expect(dialog).toContainText("10 ETH");
+    await page.setViewportSize({ width: 360, height: 800 });
+    await expect
+      .poll(() => dialog.evaluate((el) => el.scrollWidth - el.clientWidth))
+      .toBe(0);
+    expect((await post(path)).order.paid).toBe("0");
+    const response = page.waitForResponse("**/api/admin/v1/review-payment");
+    await button("Confirm Credit").click();
+    const submitted = await response;
+    expect(await submitted.json()).toMatchObject({
+      preview: { outcome: "payment.paid", rate: "0.3" },
+    });
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator("tbody tr")).toHaveCount(0);
+    const replay = await page.request.post("/api/admin/v1/review-payment", {
+      headers: { origin },
+      data: submitted.request().postDataJSON(),
+    });
+    expect(await replay.json()).toEqual({ error: "REVIEW_RESOLVED" });
+    expect((await post(path)).order).toMatchObject({
+      paid: "10",
+      status: "paid",
+    });
+    expect(await reviewCount()).toBe(before);
+    const history = (await post(path + "/history")).transactions;
+    expect(history).toHaveLength(3);
+    expect(history).toContainEqual(
+      expect.objectContaining({
+        tx: target.tx,
+        status: "confirmed",
+        value: "10",
+        reason: null,
+      }),
+    );
+    expect(
+      await post(path + "/transactions", {
+        tx: target.tx,
+        chain_id: target.chain,
+      }),
+    ).toMatchObject({ status: "confirmed" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/?page=payments&status=confirmed&id=" + order.id);
+    await button("Review Details").click();
+    await expect(dialog).toContainText("Reviewed By");
+    await expect(dialog).toContainText("0.3 USDC");
+    await page.keyboard.press("Escape");
+    await page.goto("/?page=payments&status=review&id=" + order.id);
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Unknown Token" })
+      .getByRole("button", { name: "Review Payment" })
+      .click();
+    await expect(button("Confirm Credit")).toHaveCount(0);
+    await button("Ignore").click();
+    await button("Confirm Ignore").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator("tbody tr")).toHaveCount(1);
+    await page.goto("/?page=payments&status=ignored&id=" + order.id);
+    await expect(page.locator("tbody .badge")).toHaveText("Ignored");
+    expect((await post(path)).order.paid).toBe("10");
   });
 
   await test.step("Direct ETH deposits and full-balance sweeps on both chains", async () => {

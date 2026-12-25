@@ -310,7 +310,10 @@ pub async fn direct_quote(
     observed: Time,
     current: Option<&pricing::Saved>,
 ) -> Result<Option<quotes::Model>> {
-    let prior = matching_quotes(db, order, asset).await?.into_iter().next();
+    let prior = matching_quotes(db, order, asset)
+        .await?
+        .into_iter()
+        .find(|q| q.source != "manual");
     let (rate, source, locked_until) = if let Some(q) = prior {
         (q.rate, q.source, q.locked_until)
     } else if order.kind == "deposit"

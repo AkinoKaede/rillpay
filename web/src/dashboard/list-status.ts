@@ -11,7 +11,12 @@ export const listStatus: Record<string, Record<string, string>> = {
     accumulating: "Accumulating",
     closed: "Closed",
   },
-  Payments: { confirmed: "Confirmed", review: "Review" },
+  Payments: {
+    confirmed: "Confirmed",
+    attention: "Needs Attention",
+    review: "Review",
+    ignored: "Ignored",
+  },
   "Webhook Deliveries": {
     pending: "Queued",
     running: "Sending",

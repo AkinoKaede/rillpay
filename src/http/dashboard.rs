@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
 type Time = DateTime<FixedOffset>;
+pub(super) const QUIET_REASONS: [&str; 2] = ["unknown_asset", "asset_disabled"];
 #[derive(Default)]
 struct Totals {
     orders: u64,
@@ -110,7 +111,8 @@ pub async fn summary(app: &App, application_id: &str, d: &Value) -> Result<Value
         .filter(Observation::ApplicationId.eq(application_id))
         .filter(Observation::Observed.gte(start))
         .filter(Observation::Observed.lt(end))
-        .filter(Observation::Reason.is_not_in(["unknown_asset", "asset_disabled"]))
+        .filter(Observation::Resolution.is_null())
+        .filter(Observation::Reason.is_not_in(QUIET_REASONS))
         .count(&db)
         .await?;
     {
@@ -175,6 +177,7 @@ pub async fn summary(app: &App, application_id: &str, d: &Value) -> Result<Value
             .inner_join(quotes::Entity)
             .join(JoinType::InnerJoin, quotes::Relation::Orders.def())
             .filter(T::ApplicationId.eq(application_id))
+            .filter(T::Status.eq("confirmed").or(T::Resolution.is_null()))
             .filter(T::Observed.gte(since))
             .filter(T::Observed.lt(end))
             .select_only()

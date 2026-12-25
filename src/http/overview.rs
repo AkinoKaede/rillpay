@@ -8,7 +8,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use sea_orm::{
-    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    AccessMode, ColumnTrait, Condition, EntityTrait, IsolationLevel, QueryFilter, QueryOrder,
+    QuerySelect, TransactionTrait,
     sea_query::{Expr, ExprTrait, extension::postgres::PgExpr},
 };
 use serde_json::{Value, json};
@@ -192,8 +193,22 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
             feed = feed
                 .filter(Expr::col(orders::Column::Paid).gt(Expr::col(orders::Column::Credited)));
         }
-        Some(status @ ("review" | "confirmed")) => {
-            payments = payments.filter(transfers::Column::Status.eq(status));
+        Some(status @ ("review" | "attention" | "ignored")) => {
+            payments = payments.filter(transfers::Column::Status.eq("review"));
+            if status == "ignored" {
+                payments = payments.filter(transfers::Column::Resolution.is_not_null());
+                observations = observations.filter(Observation::Resolution.is_not_null());
+            } else {
+                payments = payments.filter(transfers::Column::Resolution.is_null());
+                observations = observations.filter(Observation::Resolution.is_null());
+            }
+            if status == "attention" {
+                observations = observations
+                    .filter(Observation::Reason.is_not_in(super::dashboard::QUIET_REASONS));
+            }
+        }
+        Some("confirmed") => {
+            payments = payments.filter(transfers::Column::Status.eq("confirmed"));
         }
         Some(_) => anyhow::bail!("INVALID_INPUT"),
         None => {}
@@ -245,6 +260,13 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
  "credited":order.credited.normalized().to_plain_string(),"status":order.status,"created":order.created,"expires_at":order.expires_at})
  }).collect::<Vec<_>>();
     let mut receipts = Vec::new();
+    // Approval can move an observation into transfers between the two reads.
+    let snapshot = db
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?;
     let rows = payments
         .order_by_desc(transfers::Column::Observed)
         .order_by_asc(transfers::Column::Chain)
@@ -252,7 +274,7 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
         .order_by_asc(transfers::Column::Idx)
         .limit(PAGE as u64 + 1)
         .find_also_related(quotes::Entity)
-        .all(db)
+        .all(&snapshot)
         .await?;
     for (transfer, quote) in rows {
         let quote = quote.context("NOT_FOUND")?;
@@ -267,7 +289,9 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
             json!({
                 "chain":transfer.chain,"tx":transfer.tx,"idx":transfer.idx,
                 "amount":transfer.amount.normalized().to_plain_string(),
-                "value":transfer.value.normalized().to_plain_string(),"status":transfer.status,
+                "value":transfer.value.normalized().to_plain_string(),
+                "status":if transfer.status == "review" && transfer.resolution.is_some() {"ignored"} else {&transfer.status},
+                "resolution":transfer.resolution.filter(|_| owner),
                 "observed":transfer.observed,"asset":quote.asset,
                 "order_id":quote.order_id,"address":quote.address
             }),
@@ -280,7 +304,7 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
             .order_by_asc(Observation::Tx)
             .order_by_asc(Observation::Idx)
             .limit(PAGE as u64 + 1)
-            .all(db)
+            .all(&snapshot)
             .await?
         {
             receipts.push((
@@ -294,13 +318,15 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
                 json!({
                     "chain":row.chain,"tx":row.tx,"idx":row.idx,"observed":row.observed,
                     "amount":row.amount.map(|n|n.normalized().to_plain_string()),
-                    "units":row.units.to_plain_string(),"value":null,"status":"review",
+                    "units":row.units.to_plain_string(),"value":null,"status":if row.resolution.is_some() {"ignored"} else {"review"},
+                    "resolution":row.resolution.filter(|_| owner),
                     "asset":row.asset,"reason":row.reason,"contract":row.contract,
                     "order_id":row.order_id,"address":row.address
                 }),
             ));
         }
     }
+    snapshot.commit().await?;
     receipts.sort_by_key(|(position, _)| *position);
     let more_payments = receipts.len() > PAGE;
     receipts.truncate(PAGE);

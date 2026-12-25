@@ -1,6 +1,5 @@
 use crate::{
-    events::{self, Event, Receipt},
-    id,
+    events::{self, Event},
     payments::settlement,
     storage::entity::{assets, orders, quotes, transfers},
 };
@@ -153,44 +152,5 @@ async fn settle_again(
         .context("missing settlement transfer")?;
     let total = super::valuation::received(db, &order.id).await?;
     let settlement = settlement::settle(order, total, false, credit);
-    super::apply_settlement(
-        db,
-        order,
-        quote,
-        chrono::Utc::now().fixed_offset(),
-        &settlement,
-    )
-    .await?;
-    let receipt = Receipt {
-        outcome: settlement.outcome,
-        id: order.id.clone(),
-        order_id: order.reference.clone(),
-        chain_id: transfer.chain,
-        tx: transfer.tx.to_string(),
-        log_index: transfer.idx,
-        block: transfer.block,
-        address: quote.address,
-        contract: asset.contract,
-        token: Some(asset.symbol.clone()),
-        units: transfer.units.to_plain_string(),
-        amount: Some(transfer.amount.to_plain_string()),
-        currency: order.fiat.clone(),
-        value: Some(transfer.value.to_plain_string()),
-        rate: Some(transfer.rate.to_plain_string()),
-        credit: settlement.credit.as_ref().map(BigDecimal::to_plain_string),
-        credit_id: settlement.credit.as_ref().map(|_| id("crd")),
-        reason: None,
-    };
-    let cause = events::append(
-        db,
-        Some(&order.application_id),
-        &order.id,
-        Event::Settled(&receipt),
-        Some(changed),
-    )
-    .await?;
-    if let (Some(credit_id), Some(amount)) = (receipt.credit_id, settlement.credit) {
-        super::record_credit(db, &order.id, &quote.id, credit_id, amount, cause).await?;
-    }
-    Ok(())
+    super::settle_adjustment(db, order, quote, asset, transfer, settlement, changed).await
 }

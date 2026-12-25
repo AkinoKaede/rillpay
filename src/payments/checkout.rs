@@ -536,7 +536,9 @@ async fn issue(
             if deposits::converts(order) {
                 (q.rate, q.source, q.locked_until) = snapshot(app, order, asset).await?;
             }
-            if !refresh_quote || q.locked_until.is_none_or(|end| end > Utc::now()) {
+            if q.source != "manual"
+                && (!refresh_quote || q.locked_until.is_none_or(|end| end > Utc::now()))
+            {
                 return Ok(q);
             }
         }

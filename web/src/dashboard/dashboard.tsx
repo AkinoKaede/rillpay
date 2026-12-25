@@ -350,7 +350,16 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
           )}
           {page === "Payments" && (
             <Payments
-              {...{ data, cursor, paginate, openOrder, openWebhooks }}
+              key={applicationId}
+              {...{
+                data,
+                cursor,
+                paginate,
+                openOrder,
+                openWebhooks,
+                applicationId,
+              }}
+              canReview={owner && canAct && !query.isPlaceholderData}
               filtered={filtered || !!search}
             />
           )}

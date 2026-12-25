@@ -1,5 +1,6 @@
 mod debit;
 pub mod minimums;
+pub mod review;
 pub mod valuation;
 use crate::{
     blockchain::{decoder::Direction, ingestion::Matched},
@@ -110,6 +111,7 @@ pub async fn post(
             amount: Set(amount.clone()),
             observed: Set(observed),
             reason: Set(reason.to_owned()),
+            resolution: Set(None),
         })
         .exec_without_returning(db)
         .await?;
@@ -185,9 +187,12 @@ pub async fn post(
     }
     ensure!(quote.order_id == order.id, PostingError::WrongQuote);
     // Payment cancellation and settlement serialize on the order lock.
-    // Once cancelled, even a previously mined payment goes to review.
-    let closed = order.status == "closed"
-        && (order.kind == "payment" || order.closes.is_none_or(|end| observed >= end));
+    // Approving a late payment can mark it paid, but never reopens the address.
+    let closed = if order.kind == "payment" {
+        order.status == "closed" || order.closes.is_some()
+    } else {
+        order.status == "closed" && order.closes.is_none_or(|end| observed >= end)
+    };
     let reason = if early {
         Some("before_registration")
     } else if mismatch {
@@ -201,9 +206,10 @@ pub async fn post(
     let status = if review { "review" } else { "confirmed" };
     let rate = if let Some(price) = current {
         price.rate
-    } else if !review
-        && order.kind == "payment"
-        && quote.accept_until.is_some_and(|end| observed >= end)
+    } else if quote.source == "manual"
+        || (!review
+            && order.kind == "payment"
+            && quote.accept_until.is_some_and(|end| observed >= end))
     {
         // Use a fresh rate for this transfer only. Other blocks may still
         // belong to the original quote, even if they are processed later.
@@ -217,15 +223,7 @@ pub async fn post(
     };
     let amount = amount.context(PostingError::Missing)?;
     let value = pricing::ledger_value(&amount, &rate);
-    let usd_value = if order.fiat == "USD" {
-        Some(value.clone())
-    } else {
-        crate::storage::entity::usd_rates::Entity::find_by_id(&asset.symbol)
-            .one(db)
-            .await?
-            .filter(|r| r.rate > 0)
-            .map(|r| pricing::ledger_value(&amount, &r.rate))
-    };
+    let usd_value = usd_value(db, &order.fiat, &asset.symbol, &amount, &value).await?;
     let accumulating = order.kind == "payment" && order.status != "paid" && !review;
     let inserted = transfers::Entity::insert(transfers::ActiveModel {
         chain: Set(chain),
@@ -241,6 +239,7 @@ pub async fn post(
         value: Set(value.clone()),
         rate: Set(rate.clone()),
         status: Set(status.into()),
+        resolution: Set(None),
         observed: Set(observed),
         application_id: Set(order.application_id.clone()),
         usd_value: Set(usd_value),
@@ -452,7 +451,9 @@ async fn apply_settlement(
         paid: Set(settlement.total.clone()),
         ..Default::default()
     };
-    if order.selected.is_none() {
+    if order.selected.is_none()
+        && (order.kind == "payment" || order.mixed || quote.source != "manual")
+    {
         update.selected = Set(Some(quote.asset.clone()));
     }
     if settlement.outcome == Outcome::Paid {
@@ -466,5 +467,74 @@ async fn apply_settlement(
         .exec_without_returning(db)
         .await?;
 
+    Ok(())
+}
+
+async fn usd_value(
+    db: &DatabaseTransaction,
+    currency: &str,
+    symbol: &str,
+    amount: &BigDecimal,
+    value: &BigDecimal,
+) -> Result<Option<BigDecimal>> {
+    Ok(if currency == "USD" {
+        Some(value.clone())
+    } else {
+        crate::storage::entity::usd_rates::Entity::find_by_id(symbol)
+            .one(db)
+            .await?
+            .filter(|r| r.rate > 0)
+            .map(|r| pricing::ledger_value(amount, &r.rate))
+    })
+}
+
+async fn settle_adjustment(
+    db: &DatabaseTransaction,
+    order: &orders::Model,
+    quote: &quotes::Model,
+    asset: &assets::Model,
+    transfer: transfers::Model,
+    settlement: settlement::Settlement,
+    changed: uuid::Uuid,
+) -> Result<()> {
+    apply_settlement(
+        db,
+        order,
+        quote,
+        chrono::Utc::now().fixed_offset(),
+        &settlement,
+    )
+    .await?;
+    let receipt = Receipt {
+        outcome: settlement.outcome,
+        id: order.id.clone(),
+        order_id: order.reference.clone(),
+        chain_id: transfer.chain,
+        tx: transfer.tx.to_string(),
+        log_index: transfer.idx,
+        block: transfer.block,
+        address: quote.address,
+        contract: asset.contract,
+        token: Some(asset.symbol.clone()),
+        units: transfer.units.to_plain_string(),
+        amount: Some(transfer.amount.to_plain_string()),
+        currency: order.fiat.clone(),
+        value: Some(transfer.value.to_plain_string()),
+        rate: Some(transfer.rate.to_plain_string()),
+        credit: settlement.credit.as_ref().map(BigDecimal::to_plain_string),
+        credit_id: settlement.credit.as_ref().map(|_| id("crd")),
+        reason: None,
+    };
+    let cause = events::append(
+        db,
+        Some(&order.application_id),
+        &order.id,
+        Event::Settled(&receipt),
+        Some(changed),
+    )
+    .await?;
+    if let (Some(credit_id), Some(amount)) = (receipt.credit_id, settlement.credit) {
+        record_credit(db, &order.id, &quote.id, credit_id, amount, cause).await?;
+    }
     Ok(())
 }

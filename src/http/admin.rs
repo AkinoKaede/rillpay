@@ -48,7 +48,9 @@ pub async fn admin(app: &App, user: &Value, action: &str, d: &Value) -> Result<V
     );
     if let Some(value) = d["id"].as_str() {
         let valid = match action {
-            "deposit-address" | "cancel" => crate::shared::is_order_id(value),
+            "deposit-address" | "cancel" | "review-preview" | "review-payment" => {
+                crate::shared::is_order_id(value)
+            }
             "sweep" | "simulate" => crate::shared::valid_id(value, &["qte"]),
             "retry-webhook" => crate::shared::valid_id(value, &["evt"]),
             "asset" | "remove-asset" | "asset-minimum" => {
@@ -66,6 +68,30 @@ pub async fn admin(app: &App, user: &Value, action: &str, d: &Value) -> Result<V
         crate::payments::orders::require_enabled(&app.db, application_id).await?;
     }
     match action {
+        "review-preview" | "review-payment" => {
+            let tx = app.db.begin().await?;
+            let application = applications::Entity::find_by_id(application_id)
+                .lock_shared()
+                .one(&tx)
+                .await?
+                .context("NOT_FOUND")?;
+            ensure!(application.enabled, "APPLICATION_DISABLED");
+            let preview = action == "review-preview";
+            let result =
+                crate::ledger::review::resolve(&tx, application_id, name, d, preview).await?;
+            if preview {
+                tx.rollback().await?;
+            } else {
+                audit::Entity::insert(audit::ActiveModel {
+                    actor:Set(name.into()), action:Set(action.into()),
+                    detail:Set(json!({"application_id":application_id, "id":d["id"], "chain":d["chain"],
+                        "tx":d["tx"], "idx":d["idx"], "decision":d["decision"], "resolution":result})),
+                    ..Default::default()
+                }).exec_without_returning(&tx).await?;
+                tx.commit().await?;
+            }
+            return Ok(result);
+        }
         "dashboard" => return super::dashboard::summary(app, application_id, d).await,
         "deposit-address" => {
             let order = orders::Entity::find_by_id(field(d, "id")?)

@@ -63,7 +63,9 @@ RillPay records the rate for each transfer when it processes the network confirm
 4. The dispatcher turns the event into jobs.
 5. Workers send webhooks and evaluate sweeps. Open pages refresh through server-sent events.
 
-A transfer that cannot be matched safely goes to **review**. It is recorded but not counted. Causes include an unknown token, a disabled asset, a missing price or a transfer after manual closure.
+A transfer that cannot be matched safely goes to **review**. The dashboard alert excludes unknown tokens and assets disallowed at receipt. The full queue is available under **Payments → Review**.
+
+The owner can select **Review Payment** to check the transfer and preview its effect on the order. A missing rate can be supplied for that transfer alone. Confirmation requires a recognized asset allowed for the order and applies the usual minimums and rounding. The resulting webhook references the original transaction. Transaction history shows one entry per transfer. **Ignore** moves the record to **Ignored** in the dashboard and leaves its API status as `review` because it remains uncredited. Both decisions record the actor and time.
 
 ## Jobs
 

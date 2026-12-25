@@ -100,6 +100,27 @@ export type Application = {
   ip_allowlist: string[] | null;
   keyed: boolean;
 };
+export type ReviewPreview = {
+  id: string;
+  reference: string;
+  kind: "payment" | "deposit";
+  status: string;
+  currency: string;
+  due: string;
+  paid: string;
+  credited: string;
+  reason: string;
+  token: string | null;
+  contract: string;
+  blocked?: boolean;
+  editable?: boolean;
+  rate?: string;
+  value?: string;
+  after?: string;
+  credit?: string | null;
+  outcome?: string;
+  accumulating?: boolean;
+};
 export type Dashboard = {
   applications: Application[];
   orders: Order[];
@@ -123,6 +144,13 @@ export type Dashboard = {
     status: string;
     asset: string | null;
     reason?: string;
+    resolution?: {
+      by: string;
+      at: string;
+      reason: string;
+      preview?: ReviewPreview;
+      order?: ReviewPreview;
+    } | null;
     units?: string;
     contract?: string;
     address: string;

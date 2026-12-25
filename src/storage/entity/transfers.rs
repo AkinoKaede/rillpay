@@ -28,6 +28,8 @@ pub struct Model {
     pub rate: BigDecimal,
     #[sea_orm(column_type = "Text")]
     pub status: String,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub resolution: Option<Json>,
     pub observed: DateTimeWithTimeZone,
     #[sea_orm(column_type = "Text")]
     pub application_id: String,

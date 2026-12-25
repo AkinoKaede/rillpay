@@ -10,7 +10,7 @@ use crate::{
     bootstrap::context,
     events::dispatcher,
     jobs::{self, Consumer, ResultState, streams},
-    ledger::minimums,
+    ledger::{minimums, review},
     payments::history,
     webhooks,
 };
@@ -203,6 +203,43 @@ async fn recovery() -> Result<()> {
     );
     assert_eq!(closed.status, "closed");
     assert_eq!(closed.paid, 0);
+    // A late transfer already increased the sweep balance. Approval only
+    // releases its value, even if the scanner later sees the same log.
+    let mut request =
+        json!({"id":"order","chain":1,"tx":B256::repeat_byte(1),"idx":0,"decision":"confirm"});
+    let preview = tx.begin().await?;
+    request["preview"] = review::resolve(&preview, "test-app", "owner", &request, true).await?;
+    preview.rollback().await?;
+    assert_eq!(request["preview"]["outcome"], "payment.paid");
+    review::resolve(&tx, "test-app", "owner", &request, false).await?;
+    assert!(
+        review::resolve(&tx, "test-app", "owner", &request, false)
+            .await
+            .is_err()
+    );
+    assert!(!ingestion::apply(&tx, 1, 1, after_close, &[movement(Direction::Incoming)]).await?);
+    let paid = orders::Entity::find_by_id("order").one(&tx).await?.unwrap();
+    assert_eq!(paid.paid, 10);
+    assert_eq!(paid.status, "paid");
+    assert_eq!(
+        quotes::Entity::find_by_id("quote-1")
+            .one(&tx)
+            .await?
+            .unwrap()
+            .balance,
+        20
+    );
+    assert_eq!(
+        domain_events::Entity::find()
+            .filter(domain_events::Column::Kind.eq("payment.paid"))
+            .count(&tx)
+            .await?,
+        1
+    );
+    assert_eq!(history::page(&tx, &paid, None).await?.transactions.len(), 2);
+    let mut later = movement(Direction::Incoming);
+    later.movement.tx = B256::repeat_byte(78);
+    assert!(ingestion::apply(&tx, 1, 2, after_close + 1, &[later]).await?);
     tx.rollback().await?;
     // Three addresses receiving one each cannot pay a three-unit order.
     let tx = db.begin().await?;
@@ -478,6 +515,18 @@ async fn recovery() -> Result<()> {
         assert_eq!(observation.reason, "unpriced");
         let saved = orders::Entity::find_by_id("order").one(&tx).await?.unwrap();
         assert_eq!(saved.paid, 0);
+        let mut request = json!({"id":"order","chain":1,"tx":observation.tx,"idx":0,"decision":"confirm","rate":"3"});
+        let preview = tx.begin().await?;
+        request["preview"] = review::resolve(&preview, "test-app", "owner", &request, true).await?;
+        preview.rollback().await?;
+        assert_eq!(request["preview"]["credit"], "3.33");
+        review::resolve(&tx, "test-app", "owner", &request, false).await?;
+        let history = serde_json::to_value(history::page(&tx, &saved, None).await?)?;
+        assert_eq!(history["transactions"].as_array().unwrap().len(), 1);
+        assert_eq!(history["transactions"][0]["status"], "confirmed");
+        assert!(history["transactions"][0]["credit_id"].is_string());
+        assert_eq!(deposit_credits::Entity::find().count(&tx).await?, 1);
+        assert_eq!(receiver_observations::Entity::find().count(&tx).await?, 0);
         tx.rollback().await?;
     }
     tokio::try_join!(pay(&db, 1), pay(&db, 2), pay(&db, 1))?;
