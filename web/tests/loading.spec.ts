@@ -155,6 +155,43 @@ test("The deposit widget recovers silently after an RPC outage", async ({
   expect(attempts).toBe(2);
 });
 
+test("A transfer waiting for finality shows a pending label without a count", async ({
+  page,
+}) => {
+  await page.route("**/api/widget/v1/deposit", (route) =>
+    route.fulfill({
+      json: {
+        assets: [],
+        slots: [],
+        quote: null,
+        currency: "USD",
+        expires_at: new Date(Date.now() + 900000).toISOString(),
+        recent_transactions: [],
+        pending_transactions: [
+          {
+            chain_id: 56,
+            tx: "0x" + "a".repeat(64),
+            token: "USDT",
+            amount: "10",
+            confirmation_mode: "finalized",
+            confirmations: 1,
+            required_confirmations: null,
+          },
+        ],
+      },
+    }),
+  );
+  await openShop(page);
+  await page.evaluate((url) => {
+    const frame = document.createElement("iframe");
+    frame.src = url;
+    document.body.append(frame);
+  }, origin + "/widget/deposit?lang=zh-CN#test");
+  const widget = page.frameLocator("iframe");
+  await expect(widget.getByText("等待最终确认")).toBeVisible();
+  await expect(widget.getByRole("progressbar")).toHaveCount(0);
+});
+
 test("The deposit widget loads while its session is created", async ({
   page,
 }) => {

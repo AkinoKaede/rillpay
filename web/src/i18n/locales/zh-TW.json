@@ -483,6 +483,7 @@
   "View Payments": "檢視收款",
   "Viewer": "檢視者",
   "Waiting for Confirmation": "等待確認",
+  "Waiting for Final Confirmation": "等待最終確認",
   "Warn Below Balance": "餘額警示門檻",
   "Warn Below Sweeps": "歸集次數警示門檻",
   "We convert each deposit to {currency} at the rate in effect when the network confirms it.": "每筆儲值按網路確認時的匯率換算為 {currency}。",

@@ -66,7 +66,9 @@ export function PendingRow({
         slots={slots}
         entry={entry}
         state={t(
-          entry.confirmation_mode === "safe" ? "Safe Block" : "Finalized Block",
+          entry.confirmation_mode === "safe"
+            ? "Safe Block"
+            : "Waiting for Final Confirmation",
         )}
       />
     );

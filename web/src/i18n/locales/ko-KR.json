@@ -483,6 +483,7 @@
   "View Payments": "결제 보기",
   "Viewer": "뷰어",
   "Waiting for Confirmation": "확인 대기 중",
+  "Waiting for Final Confirmation": "최종 확인 대기 중",
   "Warn Below Balance": "잔액 경고 기준",
   "Warn Below Sweeps": "수집 횟수 경고 기준",
   "We convert each deposit to {currency} at the rate in effect when the network confirms it.": "각 입금액은 네트워크 확인 시점의 환율로 {currency}(으)로 환산됩니다.",

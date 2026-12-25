@@ -488,6 +488,7 @@
   "View Payments": "Показать платежи",
   "Viewer": "Наблюдатель",
   "Waiting for Confirmation": "Ожидание подтверждения",
+  "Waiting for Final Confirmation": "Ожидание финального подтверждения",
   "Warn Below Balance": "Порог баланса",
   "Warn Below Sweeps": "Порог сборов",
   "We convert each deposit to {currency} at the rate in effect when the network confirms it.": "Каждое пополнение пересчитывается в {currency} по курсу на момент подтверждения сетью.",

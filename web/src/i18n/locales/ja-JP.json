@@ -483,6 +483,7 @@
   "View Payments": "支払いを表示",
   "Viewer": "閲覧者",
   "Waiting for Confirmation": "承認待ち",
+  "Waiting for Final Confirmation": "最終確定待ち",
   "Warn Below Balance": "残高警告値",
   "Warn Below Sweeps": "回数警告値",
   "We convert each deposit to {currency} at the rate in effect when the network confirms it.": "入金ごとにネットワークの承認時点のレートで {currency} に換算します。",

@@ -146,6 +146,9 @@ html:has(.checkout.embedded, .deposit-widget) {
   }
   .state {
     font-weight: 560;
+    max-width: 12em;
+    text-align: end;
+    text-wrap: balance;
   }
   .settled,
   .tx {
