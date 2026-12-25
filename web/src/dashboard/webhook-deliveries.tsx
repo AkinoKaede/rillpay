@@ -1,5 +1,5 @@
 import { ListSearch } from "./list-search";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { toast } from "sonner";
 import { Table } from "@/components/table";
@@ -9,6 +9,10 @@ import { LoadingRows } from "@/components/loading";
 import { date, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { explain, report } from "@/lib/errors";
+import { listStatus } from "./list-status";
+import { OrderLink } from "./order-link";
+import { Pager } from "./pager";
+import { StatusFilter } from "./status-filter";
 
 type Delivery = {
   id: string;
@@ -31,35 +35,34 @@ type Delivery = {
     | null;
 };
 
-const states = {
-  pending: "Queued",
-  running: "Sending",
-  retry: "Retry Scheduled",
-  succeeded: "Delivered",
-  dead: "Attempts Exhausted",
-};
-
+const page = "Webhook Deliveries";
 export function WebhookDeliveries({
   applicationId,
   canWrite,
   search,
+  status,
   cursor,
   navigate,
+  openOrder,
 }: {
   applicationId: string;
   canWrite: boolean;
   search: string;
+  status?: string;
   cursor: string;
-  navigate: (id: string, next?: string) => void;
+  navigate: (filter: { id?: string; status?: string }, cursor?: string) => void;
+  openOrder: (id: string) => void;
 }) {
   const query = useQuery({
-    queryKey: ["webhooks", applicationId, search, cursor],
+    queryKey: ["webhooks", applicationId, search, status, cursor],
     queryFn: () =>
       api<{ deliveries: Delivery[]; next: string | null }>("webhooks", {
         application_id: applicationId,
         search,
+        state: status,
         cursor,
       }),
+    placeholderData: keepPreviousData,
     refetchInterval: (q) =>
       q.state.data?.deliveries.some(
         (item) => item.state === "pending" || item.state === "running",
@@ -82,9 +85,22 @@ export function WebhookDeliveries({
       <ListSearch
         search={search}
         hint="Order, Account, Transaction or Event ID"
-        navigate={navigate}
-      />
-      {query.error && <p role="alert">{explain(query.error)}</p>}
+        navigate={(id) => navigate({ id, status })}
+      >
+        <StatusFilter
+          page={page}
+          status={status}
+          onChange={(value) => navigate({ id: search, status: value })}
+        />
+      </ListSearch>
+      {query.error && (
+        <div className="notice mb-4" role="alert">
+          {explain(query.error)}
+          <Button variant="outline" size="sm" onClick={() => query.refetch()}>
+            {t("Retry")}
+          </Button>
+        </div>
+      )}
       {query.isPending && <LoadingRows />}
       {query.data && (
         <Table
@@ -92,12 +108,22 @@ export function WebhookDeliveries({
           headers={["Order", "Event", "Status", ""]}
           stacked
           empty={!rows.length}
-          emptyText={search ? "No Matches" : "No Deliveries Yet"}
+          emptyText={
+            cursor
+              ? "End of List"
+              : search || status
+                ? "No Matches"
+                : "No Deliveries Yet"
+          }
         >
           {rows.map((item) => (
             <tr key={item.id}>
               <td>
-                <code>{item.order ?? item.id}</code>
+                {item.order ? (
+                  <OrderLink id={item.order} open={openOrder} />
+                ) : (
+                  <code>{item.id}</code>
+                )}
                 {item.reference !== item.order && (
                   <small>{item.reference}</small>
                 )}
@@ -134,7 +160,7 @@ export function WebhookDeliveries({
                           : "open"
                     }
                   >
-                    {t(states[item.state])}
+                    {t(listStatus[page][item.state])}
                   </span>
                   {item.due && (
                     <small>
@@ -178,21 +204,12 @@ export function WebhookDeliveries({
           ))}
         </Table>
       )}
-      <div className="actions">
-        {cursor && (
-          <Button variant="outline" onClick={() => navigate(search)}>
-            {t("Latest")}
-          </Button>
-        )}
-        {query.data?.next && (
-          <Button
-            variant="outline"
-            onClick={() => navigate(search, query.data?.next ?? undefined)}
-          >
-            {t("Next")}
-          </Button>
-        )}
-      </div>
+      <Pager
+        cursor={cursor}
+        next={query.data?.next}
+        busy={query.isPlaceholderData}
+        paginate={(next) => navigate({ id: search, status }, next)}
+      />
     </>
   );
 }

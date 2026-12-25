@@ -64,9 +64,13 @@ export function ExchangeRates({
               <Choice
                 value={automatic ? "Automatic" : "Fixed"}
                 options={["Fixed", "Automatic"]}
-                onChange={(v) =>
-                  act("mode", { mode: v === "Fixed" ? "fixed" : "auto", ttl })
-                }
+                onChange={(v) => {
+                  // Automatic can only add rates; Fixed can leave assets without one.
+                  if (v === "Automatic")
+                    return void act("mode", { mode: "auto", ttl });
+                  setResult({ ttl: String(ttl) });
+                  show("Switch to Fixed Rates");
+                }}
               />
             ) : (
               t(automatic ? "Automatic" : "Fixed")

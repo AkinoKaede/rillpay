@@ -4,10 +4,7 @@ import { ScrollArea } from "@/components/scroll-area";
 import { Badge } from "@/components/table";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
-import { chainState, type NetworkStatus } from "../network-status";
-
-const severity = ["down", "degraded", "unknown"];
-const urgency = (row: NetworkStatus) => severity.indexOf(chainState(row));
+import { chainState, urgency, type NetworkStatus } from "../network-status";
 
 /** Counts healthy networks and names only the ones that need attention. */
 export function NetworkHealth({
@@ -15,7 +12,7 @@ export function NetworkHealth({
   open,
 }: {
   networks: NetworkStatus[];
-  open?: () => void;
+  open?: (chain?: number) => void;
 }) {
   const failing = networks
     .filter((n) => chainState(n) !== "healthy")
@@ -25,7 +22,7 @@ export function NetworkHealth({
       <div className="pair">
         <h3>{t("RPC Health")}</h3>
         {open && (
-          <Button variant="ghost" size="sm" onClick={open}>
+          <Button variant="ghost" size="sm" onClick={() => open()}>
             {t("View")}
             <ChevronRight />
           </Button>
@@ -39,13 +36,28 @@ export function NetworkHealth({
       </div>
       {failing.length > 0 && (
         <ScrollArea label={t("RPC Health")} className="network-scroll">
-          {failing.map((n) => (
-            <div key={n.chain} className="metric-row">
-              <NetworkIcon chain={n.chain} />
-              <span>{chainName(n.chain)}</span>
-              <Badge status={chainState(n)} />
-            </div>
-          ))}
+          {failing.map((n) => {
+            const row = (
+              <>
+                <NetworkIcon chain={n.chain} />
+                <span>{chainName(n.chain)}</span>
+                <Badge status={chainState(n)} />
+              </>
+            );
+            return open ? (
+              <button
+                key={n.chain}
+                className="metric-row"
+                onClick={() => open(n.chain)}
+              >
+                {row}
+              </button>
+            ) : (
+              <div key={n.chain} className="metric-row">
+                {row}
+              </div>
+            );
+          })}
         </ScrollArea>
       )}
     </div>

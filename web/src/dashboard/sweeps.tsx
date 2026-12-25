@@ -13,9 +13,18 @@ import { date, t } from "@/i18n";
 import type { Dashboard } from "@/lib/types";
 import { assetLabel } from "./asset-label";
 import type { Act } from "./act";
+import { OrderLink } from "./order-link";
 import { Wallets } from "./wallets";
 
-type Props = { data: Dashboard; canWrite: boolean; act: Act };
+type Props = {
+  data: Dashboard;
+  canWrite: boolean;
+  act: Act;
+  openOrder: (id: string) => void;
+};
+
+// The server lists at most this many balances.
+const LIMIT = 100;
 
 function Destinations({ networks }: Pick<Dashboard, "networks">) {
   const [selected, setSelected] = useState(networks[0]);
@@ -54,13 +63,20 @@ function Destinations({ networks }: Pick<Dashboard, "networks">) {
   );
 }
 
-function Pending({ data, canWrite, act }: Props) {
+function Pending({ data, canWrite, act, openOrder }: Props) {
+  const [sending, setSending] = useState<string>();
+  async function sweep(id: string) {
+    setSending(id);
+    await act("sweep", { id });
+    setSending(undefined);
+  }
   return (
     <>
       <Destinations networks={data.networks} />
       <Table
         label="Sweeps"
-        headers={["Address", "Asset", "Balance", ""]}
+        stacked
+        headers={["Address", "Order", "Asset", "Balance", ""]}
         empty={!data.balances.length}
         emptyText="Nothing to Sweep"
       >
@@ -69,8 +85,11 @@ function Pending({ data, canWrite, act }: Props) {
             <td>
               <Address value={b.address} />
             </td>
-            <td>{assetLabel(data, b.asset)}</td>
-            <td>
+            <td data-label={t("Order")}>
+              <OrderLink id={b.order_id} open={openOrder} />
+            </td>
+            <td data-label={t("Asset")}>{assetLabel(data, b.asset)}</td>
+            <td data-label={t("Balance")}>
               {b.balance}
               {b.sweep_retry_at && (
                 <small className="block">
@@ -82,15 +101,22 @@ function Pending({ data, canWrite, act }: Props) {
               {canWrite && (
                 <Button
                   variant="outline"
-                  onClick={() => act("sweep", { id: b.id })}
+                  disabled={!!sending}
+                  aria-busy={sending === b.id}
+                  onClick={() => void sweep(b.id)}
                 >
-                  {t("Sweep")}
+                  {t(sending === b.id ? "Sweeping" : "Sweep")}
                 </Button>
               )}
             </td>
           </tr>
         ))}
       </Table>
+      {data.balances.length >= LIMIT && (
+        <p className="footnote">
+          {t("Only the first 100 balances are shown. Sweep some to see more.")}
+        </p>
+      )}
     </>
   );
 }
@@ -102,6 +128,9 @@ export function Sweeps({
   ...props
 }: Props & { owner: boolean; tab: string; setTab: (tab: string) => void }) {
   if (!owner) return <Pending {...props} />;
+  const shared = props.data.applications.length > 1 && (
+    <p className="footnote">{t("Shared by all applications.")}</p>
+  );
   return (
     <Tabs.Root value={tab} onValueChange={setTab}>
       <Tabs.List
@@ -116,9 +145,11 @@ export function Sweeps({
         <Pending {...props} />
       </Tabs.Content>
       <Tabs.Content value="fees">
+        {shared}
         <Wallets />
       </Tabs.Content>
       <Tabs.Content value="policy" className="settings">
+        {shared}
         <SweepSettings
           key={JSON.stringify(props.data.config)}
           config={props.data.config}

@@ -1,6 +1,6 @@
 import { ListSearch } from "./list-search";
 import { useQuery } from "@tanstack/react-query";
-import { Ellipsis, Landmark } from "lucide-react";
+import { ArrowLeftRight, Ellipsis, Landmark } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Address } from "@/components/address";
 import { chainName, Icon } from "@/components/asset-icon";
@@ -11,6 +11,8 @@ import { date, received, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { explain } from "@/lib/errors";
 import type { Dashboard as Data } from "@/lib/types";
+import { OrderLink } from "./order-link";
+import { Pager } from "./pager";
 
 type Row = {
   address: string;
@@ -33,6 +35,8 @@ export function Addresses({
   cursor,
   navigate,
   act,
+  openOrder,
+  openPayments,
 }: {
   data: Data;
   applicationId: string;
@@ -41,6 +45,8 @@ export function Addresses({
   cursor: string;
   navigate: (search: string, cursor?: string) => void;
   act: (op: string, payload: Record<string, unknown>) => Promise<void>;
+  openOrder: (id: string) => void;
+  openPayments: (id: string) => void;
 }) {
   const query = useQuery({
     // Under "overview", so live events refresh this list too.
@@ -66,7 +72,17 @@ export function Addresses({
       label: React.ReactNode;
       action: () => void;
       disabled?: boolean;
-    }[] = [];
+    }[] = [
+      {
+        label: (
+          <>
+            <ArrowLeftRight />
+            {t("View Payments")}
+          </>
+        ),
+        action: () => openPayments(row.order_id),
+      },
+    ];
     if (!canWrite) return items;
     for (const held of row.assets) {
       if (Number(held.balance) <= 0 || held.sweeping) continue;
@@ -120,7 +136,6 @@ export function Addresses({
           }
         >
           {rows.map((row) => {
-            const items = actions(row);
             const held = row.assets.filter((a) => Number(a.balance) > 0);
             return (
               <tr key={row.address}>
@@ -137,10 +152,10 @@ export function Addresses({
                   )}
                 </td>
                 <td data-label={t("Account")}>
-                  {row.reference}
-                  {row.reference !== row.order_id && (
-                    <small>{row.order_id}</small>
-                  )}
+                  <div>
+                    {row.reference !== row.order_id && row.reference}
+                    <OrderLink id={row.order_id} open={openOrder} />
+                  </div>
                 </td>
                 <td data-label={t("Balance")}>
                   {held.length ? (
@@ -180,42 +195,30 @@ export function Addresses({
                   />
                 </td>
                 <td>
-                  {!!items.length && (
-                    <Menu
-                      trigger={
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={t("More")}
-                        >
-                          <Ellipsis />
-                        </Button>
-                      }
-                      items={items}
-                    />
-                  )}
+                  <Menu
+                    trigger={
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={t("More")}
+                      >
+                        <Ellipsis />
+                      </Button>
+                    }
+                    items={actions(row)}
+                  />
                 </td>
               </tr>
             );
           })}
         </Table>
       )}
-      <div className="actions">
-        {cursor && (
-          <Button variant="outline" onClick={() => navigate(search)}>
-            {t("Latest")}
-          </Button>
-        )}
-        {query.data?.next && (
-          <Button
-            variant="outline"
-            disabled={query.isPlaceholderData}
-            onClick={() => navigate(search, query.data.next ?? "")}
-          >
-            {t("Next")}
-          </Button>
-        )}
-      </div>
+      <Pager
+        cursor={cursor}
+        next={query.data?.next}
+        busy={query.isPlaceholderData}
+        paginate={(next) => navigate(search, next)}
+      />
     </>
   );
 }

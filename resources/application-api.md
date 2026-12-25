@@ -79,6 +79,10 @@ Retry `429`, `500` and `503` with increasing delays. Follow `Retry-After` on `42
 
 Payments open at `/pay/{token}`. Send the customer the returned `url` or add `?embed=1` for an iframe. Anyone with a payment link can see that payment.
 
+To set a checkout deadline, include `"expires_at":"2030-01-01T12:15:00Z"` in `POST /api/v1/payments`. Use a future RFC 3339 timestamp with a time zone. Invalid or past values return `400 INVALID_EXPIRES_AT`. The creation response and signed order query return `expires_at` in UTC, or `null` for payments without a deadline.
+
+At the deadline, hosted checkout and the iframe show an expiry notice and keep tracking transfers. They hide payment instructions until a transfer is detected. Customers who started paying can still pay the balance, including when the first transfer is pending or below the token minimum. Once pending funds cover the balance, checkout shows confirmation progress. The order stays `open` until paid or explicitly closed. Late transfers count toward the same amount and trigger `payment.paid` when the payment qualifies. Custom checkouts can use `expires_at` to display the same notice. The rate lock has its own deadline.
+
 For hosted checkout, you can include an optional `redirect_url` in the signed `POST /api/v1/payments` body. Supply an absolute HTTPS URL of at most 2048 bytes without embedded credentials. Build it on your server using your application origin and an order reference, for example `{store_origin}/orders/cart-105`. Invalid destinations return `400 INVALID_REDIRECT_URL`.
 
 Once the payment is `paid`, the success page shows a return button with the application name and redirects after three seconds. The gateway preserves the query and fragment and adds no payment parameters. Without a destination the success page stays open. Embedded checkout leaves navigation to the host via `onStatus`. Verify payment on the server before fulfillment.
@@ -91,7 +95,7 @@ Keep your signing key on the server. Map each business order to a payment ID. Yo
 2. Read `GET /api/v1/orders/{id}`. Offer its `assets` while the order is `open`. These reflect the enabled networks, your `payment_options` and any single-token restriction after partial payment. Look up network names and confirmation policies with `GET /api/v1/networks`.
 3. Sign `POST /api/v1/addresses` with the payment ID, selected asset and slot. For example, `{"id":"pay_3Rx7Km9Nq2Vb5Lc8Yw4Ht6Za","chain_id":8453,"token":"USDC","slot":1}`. Include `contract` for ambiguous symbols. Show the address, network, token, QR code and `amount_to_send`. Display positive `excess` in the order currency before the customer sends funds. Keep monetary values as decimal strings.
 4. Poll the order while the customer waits. Refresh the address quote when pending or confirmed payments change. `amount_due` reflects confirmed funds. `amount_to_send` also subtracts transfers still confirming at that address on the same chain and contract. At zero, hide the QR code and wait for confirmation. When `other_pending` is true, another transfer may lower the balance. Wait for it to settle before asking for more money.
-5. On `payment.partial`, refresh the order and quote. Confirm fulfillment once per order from the verified `payment.paid` webhook or signed `status: "paid"`. Payment links stay valid until paid or explicitly closed. See the [address and history details](#addresses-and-transactions) for rate expiry and manual checks.
+5. On `payment.partial`, refresh the order and quote. Confirm fulfillment once per order from the verified `payment.paid` webhook or signed `status: "paid"`. See the [address and history details](#addresses-and-transactions) for rate expiry and manual checks.
 
 To close an open payment, sign `POST /api/v1/payment-cancellations` with `{"id":"pay_3Rx7Km9Nq2Vb5Lc8Yw4Ht6Za"}`. The response contains the ID and `status: "closed"`. Retry with the original idempotency key. Paid and closed payments return `400 CLOSED` for a new attempt. Cancellation is final. Transfers that have yet to settle, including those already mined, go to review.
 
@@ -162,7 +166,7 @@ In **Settings → Deposits**, set the credit currency, decimal places (0–48) a
 
 Sign `POST /api/v1/deposits` with a stable idempotency key per customer and a body such as `{"order_id":"user-105"}`. Store the returned `id` with the authenticated customer and reuse it. The only optional field is `payment_options`, an array of allowed assets in the same format as payments. Remove `currency`, `amount` and `mixed` from new requests. Unknown fields return `400 INVALID_INPUT`.
 
-On `GET /api/v1/orders/{id}`, branch on `kind`. A `payment` exposes `amount`, `paid`, `tolerance`, `mixed` and `url`. A `deposit` exposes these fields in addition to the shared order ID, status, currency, assets, addresses and pending transactions.
+On `GET /api/v1/orders/{id}`, branch on `kind`. A `payment` exposes `amount`, `paid`, `tolerance`, `mixed`, `expires_at` and `url`. A `deposit` exposes these fields in addition to the shared order ID, status, currency, assets, addresses and pending transactions.
 
 | Deposit field | Meaning |
 | --- | --- |

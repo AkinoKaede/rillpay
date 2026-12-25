@@ -2,6 +2,7 @@ use crate::storage::bytes::Address;
 use crate::storage::entity::{applications, assets, orders};
 use crate::{field, hosted, id, key, rates};
 use anyhow::{Context, Result, ensure};
+use chrono::{DateTime, Utc};
 use rates::{code, decimal};
 use sea_orm::ConnectionTrait;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set, sea_query::OnConflict};
@@ -29,6 +30,19 @@ fn redirect_url(value: &Value) -> Result<Option<String>> {
         "INVALID_REDIRECT_URL"
     );
     Ok(Some(url.into()))
+}
+
+fn payment_expiry(value: &Value) -> Result<Option<DateTime<Utc>>> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let raw = value.as_str().context("INVALID_EXPIRES_AT")?;
+    let end = DateTime::parse_from_rfc3339(raw).context("INVALID_EXPIRES_AT")?;
+    // Store and return the same precision as PostgreSQL.
+    let end =
+        DateTime::from_timestamp_micros(end.timestamp_micros()).context("INVALID_EXPIRES_AT")?;
+    ensure!(end > Utc::now(), "INVALID_EXPIRES_AT");
+    Ok(Some(end))
 }
 
 async fn payment_options(db: &impl ConnectionTrait, request: &Value) -> Result<Option<Value>> {
@@ -137,7 +151,10 @@ pub async fn create(
     ensure!(reference.len() <= 128, "INVALID_REFERENCE");
     let (currency, mixed, precision) = if deposit {
         ensure!(
-            d.get("fiat").is_none() && d.get("mixed").is_none() && d.get("amount").is_none(),
+            d.get("fiat").is_none()
+                && d.get("mixed").is_none()
+                && d.get("amount").is_none()
+                && d.get("expires_at").is_none(),
             "INVALID_INPUT"
         );
         (
@@ -165,7 +182,9 @@ pub async fn create(
         require_token(db, &currency, options.as_ref()).await?;
     }
     let token = (!deposit).then(key);
+    let expires_at = payment_expiry(&d["expires_at"])?;
     let model = orders::ActiveModel {
+        expires_at: Set(expires_at.map(|end| end.fixed_offset())),
         payment_options: Set(options),
         redirect_url: Set(if deposit {
             None
@@ -198,7 +217,9 @@ pub async fn create(
     )
     .await?;
     Ok(match token {
-        Some(token) => json!({"id":number,"token":token,"url":link(origin, &token)}),
+        Some(token) => {
+            json!({"id":number,"token":token,"url":link(origin, &token),"expires_at":expires_at})
+        }
         None => json!({"id":number}),
     })
 }

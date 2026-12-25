@@ -3,8 +3,11 @@ import { Menu } from "@/components/menu";
 import { Table, Badge } from "@/components/table";
 import { amount, date, received, t } from "@/i18n";
 import { copy } from "@/lib/clipboard";
-import type { Dashboard as Data } from "@/lib/types";
+import type { Dashboard as Data, Order } from "@/lib/types";
+import { useOrderExpiry } from "@/lib/use-order-expiry";
+import { Pager } from "./pager";
 import {
+  ArrowLeftRight,
   ArrowUpRight,
   CircleX,
   Ellipsis,
@@ -12,6 +15,15 @@ import {
   QrCode,
   Webhook,
 } from "lucide-react";
+
+export function OrderBadge({
+  order,
+}: {
+  order: Pick<Order, "status" | "expires_at">;
+}) {
+  const expired = useOrderExpiry(order);
+  return <Badge status={expired ? "expired" : order.status} />;
+}
 
 export function Orders({
   data,
@@ -23,6 +35,7 @@ export function Orders({
   show,
   setResult,
   openAddresses,
+  openPayments,
   openDeliveries,
 }: {
   data: Data;
@@ -35,6 +48,7 @@ export function Orders({
   setResult: (value: Record<string, string>) => void;
   openDeliveries?: (id: string) => void;
   openAddresses: (account: string) => void;
+  openPayments: (id: string) => void;
 }) {
   const orders = data.orders.filter(
     (order) => order.kind === (deposit ? "deposit" : "payment"),
@@ -84,6 +98,7 @@ export function Orders({
                   </button>
                 )}
                 {o.reference !== o.id && <small>{o.reference}</small>}
+                {deposit && o.status === "closed" && <Badge status="closed" />}
               </td>
               <td data-label={t(deposit ? "Minimum Deposit" : "Amount")}>
                 {deposit ? t("Per Token") : amount(o.amount, o.fiat)}
@@ -95,7 +110,7 @@ export function Orders({
                 {deposit ? (
                   amount(o.credited, o.fiat)
                 ) : (
-                  <Badge status={o.status} />
+                  <OrderBadge order={o} />
                 )}
               </td>
               <td data-label={t("Created")}>{date(o.created)}</td>
@@ -126,6 +141,15 @@ export function Orders({
                           ),
                           action: () => openAddresses(o.id),
                         },
+                    {
+                      label: (
+                        <>
+                          <ArrowLeftRight />
+                          {t("View Payments")}
+                        </>
+                      ),
+                      action: () => openPayments(o.id),
+                    },
                     ...(openDeliveries
                       ? [
                           {
@@ -162,21 +186,7 @@ export function Orders({
           );
         })}
       </Table>
-      <div className="actions">
-        {cursor && (
-          <Button variant="outline" onClick={() => paginate("")}>
-            {t("Latest")}
-          </Button>
-        )}
-        {data.orders.length === 50 && (
-          <Button
-            variant="outline"
-            onClick={() => paginate(data.orders.at(-1)!.id)}
-          >
-            {t("Next")}
-          </Button>
-        )}
-      </div>
+      <Pager {...{ cursor, paginate }} next={data.next} />
     </>
   );
 }

@@ -35,7 +35,7 @@ export function Endpoints({
   const rows = nodes.filter((n) => {
     const values: Record<string, string[]> = {
       Protocol: [protocol(n)],
-      Status: [title(health(n))],
+      Status: [title(health(n, network.monitoring))],
       Source: [n.source],
       Purpose: [title(n.purpose)],
       Capability: n.capabilities.map(title),
@@ -54,7 +54,7 @@ export function Endpoints({
       "Degraded",
       "Down",
       "Stale",
-      "Unknown",
+      "Untested",
       "Disabled",
       "Testing",
     ],
@@ -122,7 +122,7 @@ export function Endpoints({
       </div>
       <Table
         label="Endpoint"
-        emptyText={search ? "No Matches" : "No Endpoints Yet"}
+        emptyText={nodes.length ? "No Matches" : "No Endpoints Yet"}
         headers={[
           "",
           "Endpoint",
@@ -169,7 +169,7 @@ export function Endpoints({
               </small>
             </td>
             <td>
-              <Badge status={health(n)} />
+              <Badge status={health(n, network.monitoring)} />
               {n.error && <small>{n.error}</small>}
             </td>
             <td>{n.height ?? "—"}</td>

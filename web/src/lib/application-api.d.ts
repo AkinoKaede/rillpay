@@ -429,6 +429,14 @@ export interface components {
        */
       currency: string;
       /**
+       * Format: date-time
+       * @description Optional future RFC 3339 checkout deadline. Omit for no deadline.
+       *     After expiry customers with partial payments can still pay the balance.
+       *     Transfers can still settle and trigger `payment.paid`.
+       * @example 2030-01-01T12:15:00Z
+       */
+      expires_at?: string | null;
+      /**
        * @description Whether the customer may combine different tokens. If false, one token must cover the payment.
        * @default true
        */
@@ -508,6 +516,11 @@ export interface components {
       | (components["schemas"]["OrderDetails"] & {
           /** @description Amount requested in the order currency. */
           amount: string;
+          /**
+           * Format: date-time
+           * @description Checkout deadline. Expiry leaves the payment open for settlement.
+           */
+          expires_at: string | null;
           /** @description Whether the customer can combine tokens. */
           mixed: boolean;
           /** @description Confirmed total from groups that reached their token minimum. */
@@ -658,6 +671,11 @@ export interface components {
       token: string;
     };
     PaymentLink: {
+      /**
+       * Format: date-time
+       * @description Checkout deadline, or null when the payment has no deadline.
+       */
+      expires_at?: string | null;
       /**
        * @description `RillPay` ID. Use it to read the order.
        * @example pay_3Rx7Km9Nq2Vb5Lc8Yw4Ht6Za
@@ -2179,6 +2197,7 @@ export interface operations {
          * @example {
          *       "amount": "100.00",
          *       "currency": "USD",
+         *       "expires_at": "2030-01-01T12:15:00Z",
          *       "order_id": "20261224-001",
          *       "payment_options": [
          *         {
@@ -2226,7 +2245,8 @@ export interface operations {
               | "INVALID_CHAIN"
               | "ASSET_DISABLED"
               | "AMBIGUOUS_ASSET"
-              | "INVALID_REDIRECT_URL";
+              | "INVALID_REDIRECT_URL"
+              | "INVALID_EXPIRES_AT";
           };
         };
       };

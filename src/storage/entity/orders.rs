@@ -45,6 +45,7 @@ pub struct Model {
     pub selected: Option<String>,
     pub paid_at: Option<DateTimeWithTimeZone>,
     pub created: DateTimeWithTimeZone,
+    pub expires_at: Option<DateTimeWithTimeZone>,
     pub closes: Option<DateTimeWithTimeZone>,
 }
 

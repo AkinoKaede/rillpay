@@ -1,15 +1,14 @@
 use super::confirmations::{self, Policy};
-use super::rpc::{BLOCK_UNAVAILABLE, Swept, Transfer, block_number, blocks, corroborate, rpc};
+use super::rpc::{
+    BLOCK_UNAVAILABLE, batch_logs, block_number, blocks, corroborate, log_filter, rpc,
+};
 use super::{
     decoder::{Direction, Movement, native_event, number, token_events},
     ingestion::{self, Matched},
     receiver_filter::BatchFilter,
 };
 use crate::{App, field, storage};
-use alloy::{
-    providers::{Provider, ProviderBuilder, WsConnect},
-    sol_types::SolEvent,
-};
+use alloy::providers::{Provider, ProviderBuilder, WsConnect};
 use anyhow::{Context, Result, bail, ensure};
 use sea_orm::{
     ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect, Set,
@@ -46,15 +45,7 @@ async fn collect_logs(
         return Ok(());
     }
     // Include unregistered ERC-20 contracts in backfills as well as live receipts.
-    let logs = rpc(
-        app,
-        chain,
-        "eth_getLogs",
-        json!([{
- "blockHash":block["hash"],
- "topics":[[Transfer::SIGNATURE_HASH,Swept::SIGNATURE_HASH]]}]),
-    )
-    .await?;
+    let logs = rpc(app, chain, "eth_getLogs", log_filter(block)).await?;
     let deployment = &app.networks.get(chain)?.deployment;
     token_events(field(deployment, "deployer")?, &logs, events)
 }
@@ -83,6 +74,7 @@ async fn match_events(
     chain: i32,
     block: &Value,
     receipts: Option<&Value>,
+    logs: Option<&Value>,
 ) -> Result<Vec<Matched>> {
     let mut events = Vec::new();
     let transactions = block["transactions"].as_array().context("RPC_ERROR")?;
@@ -108,7 +100,15 @@ async fn match_events(
         for tx in transactions {
             native_event(tx, &mut events)?;
         }
-        collect_logs(app, chain, block, &mut events).await?;
+        if let Some(logs) = logs {
+            token_events(
+                field(&app.networks.get(chain)?.deployment, "deployer")?,
+                logs,
+                &mut events,
+            )?;
+        } else {
+            collect_logs(app, chain, block, &mut events).await?;
+        }
     }
     app.receiver_filter
         .retain(&app.db, filter, &mut events)
@@ -217,9 +217,23 @@ async fn scan_batch(
     let width = if app.networks.live { 8 } else { 1 };
     let mut matched = Vec::with_capacity(batch.len());
     for group in batch.chunks(width) {
-        let reads = group
-            .iter()
-            .map(|block| match_events(app, &filter, chain, block, receipts.as_ref()));
+        // Preserve one blockHash filter per block. A rejected or incomplete
+        // batch falls back to the single-request path for the entire group.
+        let logs = if app.networks.get(chain)?.public_rpc && group.len() > 1 {
+            batch_logs(app, chain, group).await.ok()
+        } else {
+            None
+        };
+        let reads = group.iter().enumerate().map(|(index, block)| {
+            match_events(
+                app,
+                &filter,
+                chain,
+                block,
+                receipts.as_ref(),
+                logs.as_ref().map(|rows| &rows[index]),
+            )
+        });
         matched.extend(futures_util::future::try_join_all(reads).await?);
     }
     let mut observations: Vec<_> = headers
@@ -370,39 +384,68 @@ async fn listen(app: &App, chain: i32, heads: watch::Sender<Option<i64>>) {
     }
 }
 
-async fn follow(app: &App, chain: i32, heads: &mut watch::Receiver<Option<i64>>) -> Result<()> {
-    let mut cursor = cursor_state::Entity::find_by_id(chain).one(&app.db).await?;
-    let lag = metrics::gauge!("rillpay_block_lag","chain"=>chain.to_string());
+// Sampling must continue while a backfill is busy. Only fresh observations
+// wake the scanner. Redis retains the last sample for diagnostics only.
+async fn sample_heads(
+    app: &App,
+    chain: i32,
+    mut hints: watch::Receiver<Option<i64>>,
+    heads: watch::Sender<i64>,
+) {
+    let interval = if app.networks.live {
+        LIVE_INTERVAL
+    } else {
+        POLL_INTERVAL
+    };
     let mut hint = None;
     let mut last_report = None;
+    loop {
+        let result = match hint {
+            Some(height) => Ok(height),
+            None => block_number(app, chain).await,
+        };
+        match result {
+            Ok(head) => {
+                heads.send_replace(head);
+                if last_report.is_none_or(|(height, at): (i64, std::time::Instant)| {
+                    height != head || at.elapsed() >= Duration::from_secs(5)
+                }) {
+                    last_report = Some((head, std::time::Instant::now()));
+                    let sample = json!({"height":head,"updated":chrono::Utc::now()});
+                    let _ = tokio::time::timeout(
+                        Duration::from_millis(100),
+                        redis::AsyncCommands::set_ex::<_, _, ()>(
+                            &mut app.cache.clone(),
+                            format!("chain:head:{chain}"),
+                            sample.to_string(),
+                            300,
+                        ),
+                    )
+                    .await;
+                }
+            }
+            Err(e) => {
+                tracing::warn!(chain, %e, "Head sample unavailable");
+                metrics::counter!("rillpay_scan_errors_total").increment(1);
+            }
+        }
+        hint = match tokio::time::timeout(interval, hints.changed()).await {
+            Ok(Ok(())) => *hints.borrow_and_update(),
+            _ => None,
+        };
+    }
+}
+
+async fn follow(app: &App, chain: i32, heads: &mut watch::Receiver<i64>) -> Result<()> {
+    let mut cursor = cursor_state::Entity::find_by_id(chain).one(&app.db).await?;
+    let lag = metrics::gauge!("rillpay_block_lag","chain"=>chain.to_string());
     let mut last_mined = std::time::Instant::now();
     let live = app.networks.live;
     let mine = !live && std::env::var("RILLPAY_MINE_PENDING").as_deref() == Ok("1");
-    // Height before the first block to scan, for a network without a cursor.
     let origin = app.networks.get(chain)?.start_block - 1;
     loop {
-        let head = match hint {
-            Some(height) => height,
-            None => block_number(app, chain).await?,
-        };
-        // Publish progress separately from the slower gas wallet samples.
-        if last_report.is_none_or(|(height, at): (i64, std::time::Instant)| {
-            height != head || at.elapsed() >= Duration::from_secs(5)
-        }) {
-            last_report = Some((head, std::time::Instant::now()));
-            let mut cache = app.cache.clone();
-            let sample = json!({"height":head,"updated":chrono::Utc::now()});
-            let _ = tokio::time::timeout(
-                Duration::from_millis(100),
-                redis::AsyncCommands::set_ex::<_, _, ()>(
-                    &mut cache,
-                    format!("chain:head:{chain}"),
-                    sample.to_string(),
-                    20,
-                ),
-            )
-            .await;
-        }
+        heads.changed().await?;
+        let head = *heads.borrow_and_update();
         let policy = Policy::load(&app.db, chain).await?;
         let settled = cursor.as_ref().map_or(0, |c| c.height);
         let mut seen = policy.seen.clone().filter(|c| c.height > settled);
@@ -463,16 +506,12 @@ async fn follow(app: &App, chain: i32, heads: &mut watch::Receiver<Option<i64>>)
             );
             rpc(app, chain, "anvil_mine", json!(["0x1"])).await?;
         }
-        let interval = if live { LIVE_INTERVAL } else { POLL_INTERVAL };
-        hint = match tokio::time::timeout(interval, heads.changed()).await {
-            Ok(Ok(())) => *heads.borrow_and_update(),
-            _ => None,
-        };
     }
 }
 
 pub async fn watch(app: App, chain: i32) {
-    let (heads, mut updates) = watch::channel(None);
+    let (hints, wakeups) = watch::channel(None);
+    let (heads, mut updates) = watch::channel(0);
     let scanner = async {
         loop {
             match follow(&app, chain, &mut updates).await {
@@ -488,7 +527,11 @@ pub async fn watch(app: App, chain: i32) {
             tokio::time::sleep(POLL_INTERVAL).await;
         }
     };
-    tokio::join!(listen(&app, chain, heads), scanner);
+    tokio::join!(
+        listen(&app, chain, hints),
+        sample_heads(&app, chain, wakeups, heads),
+        scanner
+    );
 }
 
 #[cfg(test)]

@@ -39,6 +39,11 @@ struct CreatePayment {
     /// Amount to collect. Greater than zero.
     #[schema(example = "100.00", pattern = r"^[0-9]+(\.[0-9]+)?$", max_length = 60)]
     amount: String,
+    /// Optional future RFC 3339 checkout deadline. Omit for no deadline.
+    /// After expiry customers with partial payments can still pay the balance.
+    /// Transfers can still settle and trigger `payment.paid`.
+    #[schema(value_type = Option<String>, format = DateTime, example = "2030-01-01T12:15:00Z")]
+    expires_at: Option<chrono::DateTime<chrono::Utc>>,
     /// Optional HTTPS destination for hosted checkout after payment. Customers can
     /// return immediately or wait three seconds. Embedded payments use onStatus.
     #[schema(format = "uri", max_length = 2048)]
@@ -87,6 +92,9 @@ struct DepositSession {
 
 #[derive(ToSchema, Serialize)]
 struct PaymentLink {
+    /// Checkout deadline, or null when the payment has no deadline.
+    #[schema(value_type = Option<String>, format = DateTime)]
+    expires_at: Option<chrono::DateTime<chrono::Utc>>,
     /// `RillPay` ID. Use it to read the order.
     #[schema(example = "pay_3Rx7Km9Nq2Vb5Lc8Yw4Ht6Za")]
     id: String,
@@ -247,6 +255,9 @@ pub enum Order {
     Payment {
         #[serde(flatten)]
         common: OrderDetails,
+        /// Checkout deadline. Expiry leaves the payment open for settlement.
+        #[schema(required, value_type = Option<String>, format = DateTime)]
+        expires_at: Option<chrono::DateTime<chrono::Utc>>,
         /// Amount requested in the order currency.
         amount: String,
         /// Confirmed total from groups that reached their token minimum.
@@ -521,9 +532,10 @@ fn paths(spec: &mut Value) {
         "CreatePayment",
         &json!({
             "order_id":"20261224-001","currency":"USD","amount":"100.00","tolerance":"0.50",
+            "expires_at":"2030-01-01T12:15:00Z",
             "payment_options":[{"chain_id":8453,"token":"USDC"}]
         }),
-        &[CREATE_ERRORS, &["INVALID_REDIRECT_URL"]].concat(),
+        &[CREATE_ERRORS, &["INVALID_REDIRECT_URL", "INVALID_EXPIRES_AT"]].concat(),
     );
     Operation {
         path: "/api/v1/deposits",

@@ -52,7 +52,11 @@ export function Settings({
                 {t("Enabled")}
                 <Switch
                   checked={current.enabled}
-                  onCheckedChange={(enabled) => act("settings", { enabled })}
+                  onCheckedChange={(enabled) =>
+                    enabled
+                      ? act("settings", { enabled })
+                      : show("Disable Application")
+                  }
                 />
               </label>
               <small>

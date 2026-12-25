@@ -148,10 +148,16 @@ export function SweepSettings({
             <Switch checked={enabled} onCheckedChange={setEnabled} />
           </label>
           <Field
-            label="Threshold (USD)"
+            label="Batch Threshold (USD)"
             name="threshold"
             initial={config.threshold}
+            aria-describedby="batch-threshold-hint"
           />
+          <small id="batch-threshold-hint">
+            {t(
+              "Balances on the same network count together. A batch can also trigger at 16 balances, a single $1,000 balance, or 24 hours.",
+            )}
+          </small>
           <div className="split">
             <Field
               label="Gas Cap (Gwei)"

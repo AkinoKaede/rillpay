@@ -51,6 +51,8 @@ For multiple destinations repeat `--wallet`, for example `--wallet "$FIRST" --wa
 
 `assets sync` checks the decimals of the built-in tokens and allows missing entries for sweeping. Choose the assets to accept in **Treasury → Assets**. Fund the executor on each chain and enable automatic sweeps in **Sweep Settings** if desired.
 
+**Batch Threshold (USD)** applies to the combined eligible balances on each network, including previously saved threshold values. For example, five $10 balances on one network meet a $50 threshold. The worker also checks full batches, large balances and balances waiting 24 hours. Every automatic transaction must meet both fee limits. See [sweep timing and batching](architecture.md#sweeps).
+
 For a stablecoin-only approval batch use `rillpay contracts assets sync --chain optimism --tokens USDC,USDT,USDT0,USDS,DAI --export-safe`. The Node CLI accepts the same filter. Each chain selects matching presets, and a chain with no matches returns an error. Existing permissions are additive. Include `USDC.e` explicitly to authorize that bridged token on networks where it is listed.
 
 The asset catalog identifies tokens by chain and contract. Arbitrum and Polygon list the migrated Tether contract once as USDT0. Base lists the Stargate-bridged USDT0 separately from its standard bridged USDT. On OP Mainnet and X Layer, USDT and USDT0 also have different contracts. Rates use a direct feed quote when available. Missing USDT0 or USDC.e quotes fall back to the market price of USDT or USDC respectively. Each variant can have its own fixed rate. X Layer needs an OKB/USD rate for automatic sweep cost estimates.

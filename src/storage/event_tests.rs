@@ -143,10 +143,12 @@ async fn recovery() -> Result<()> {
     assert_eq!(domain_events::Entity::find().count(&db).await?, 0);
     db.execute_unprepared("UPDATE assets SET min_deposit=10")
         .await?;
-    // After the quote grace period, use the current rate even on a scanner retry.
+    // After both the checkout deadline and quote grace period, use the current
+    // rate and emit payment.paid exactly once, even on a scanner retry.
     let tx = db.begin().await?;
     tx.execute_unprepared(
-        "UPDATE quotes SET rate=2, source='auto', locked_until=to_timestamp(99),
+        "UPDATE orders SET expires_at=to_timestamp(100) WHERE id='order';
+         UPDATE quotes SET rate=2, source='auto', locked_until=to_timestamp(99),
             accept_until=to_timestamp(100)",
     )
     .await?;
@@ -179,6 +181,7 @@ async fn recovery() -> Result<()> {
         1
     );
     tx.rollback().await?;
+    check_sweep_batches(&db).await?;
     check_settlement(&db).await?;
     // An application's explicit close still stops subsequent transfers.
     let tx = db.begin().await?;
@@ -591,6 +594,52 @@ async fn recovery() -> Result<()> {
         .context("restored job")?;
     jobs::finish(&db, worker, &recovered, ResultState::Success(Some(200))).await?;
     inbox.ack(message).await?;
+    Ok(())
+}
+
+async fn check_sweep_batches(db: &DatabaseConnection) -> Result<()> {
+    use crate::sweeps::candidates::due;
+
+    let tx = db.begin().await?;
+    let threshold = 50.into();
+    tx.execute_unprepared(
+        "INSERT INTO receivers(address,salt,order_id,slot)
+            SELECT decode(lpad(to_hex(n),40,'0'),'hex'),decode(lpad(to_hex(n),64,'0'),'hex'),'order',n
+            FROM generate_series(2,16) n;
+         INSERT INTO quotes(id,order_id,asset,address,rate,source)
+            SELECT 'extra-'||slot,'order','asset-1',address,1,'fixed' FROM receivers WHERE slot>1;
+         UPDATE quotes SET balance=10,pending_since=now()-interval '6 minutes'
+            WHERE id LIKE 'quote-%' OR id IN ('extra-2','extra-3','extra-4');",
+    ).await?;
+    // $40 on chain 1 plus $10 on chain 2 cannot trigger a sweep together.
+    assert!(due(&tx, 300, &threshold).await?.is_empty());
+    tx.execute_unprepared("UPDATE quotes SET balance=10,pending_since=now() WHERE id='extra-5'")
+        .await?;
+    let batch = due(&tx, 300, &threshold).await?;
+    assert_eq!(batch.len(), 5);
+    assert!(batch.iter().all(|row| row.item.chain == 1));
+    tx.execute_unprepared("UPDATE quotes SET pending_since=now()")
+        .await?;
+    assert!(due(&tx, 300, &threshold).await?.is_empty());
+    tx.execute_unprepared("UPDATE quotes SET balance=1 WHERE asset='asset-1'")
+        .await?;
+    assert_eq!(due(&tx, 300, &threshold).await?.len(), 16);
+    tx.execute_unprepared(
+        "UPDATE quotes SET sweep_retry_at=now()+interval '1 minute' WHERE id='extra-2'",
+    )
+    .await?;
+    assert!(due(&tx, 300, &threshold).await?.is_empty());
+    tx.execute_unprepared(
+        "UPDATE quotes SET pending_since=now()-interval '24 hours' WHERE id='quote-2'",
+    )
+    .await?;
+    let aged = due(&tx, 300, &threshold).await?;
+    assert_eq!(aged.len(), 1);
+    assert_eq!(aged[0].item.chain, 2);
+    tx.execute_unprepared("UPDATE quotes SET balance=1000,pending_since=now() WHERE id='quote-2'")
+        .await?;
+    assert_eq!(due(&tx, 300, &2000.into()).await?.len(), 1);
+    tx.rollback().await?;
     Ok(())
 }
 

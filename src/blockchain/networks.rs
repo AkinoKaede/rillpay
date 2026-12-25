@@ -53,6 +53,7 @@ pub fn active(id: i32) -> bool {
 /// or Display form and must never reach a log line or an API response.
 pub struct Endpoint {
     pub url: Url,
+    pub(super) health: super::providers::Health,
     /// Set after the endpoint has proved that it serves the expected chain.
     pub verified: AtomicBool,
 }
@@ -65,8 +66,7 @@ pub struct Chain {
     /// First block that can contain a payment.
     pub start_block: i64,
     pub http: Vec<Endpoint>,
-    /// Last public endpoint that served a block-hash log query.
-    pub(super) log_provider: AtomicUsize,
+    pub(super) next_provider: AtomicUsize,
     pub ws: Option<Url>,
     pub deployment: Value,
 }
@@ -171,10 +171,13 @@ fn endpoints(urls: impl IntoIterator<Item = Url>) -> (Vec<Endpoint>, Option<Url>
     let (http, ws): (Vec<_>, Vec<_>) = urls
         .into_iter()
         .partition(|url| url.scheme().starts_with("http"));
+    let mut seen = BTreeSet::new();
     let http = http
         .into_iter()
+        .filter(|url| seen.insert(url.clone()))
         .map(|url| Endpoint {
             url,
+            health: super::providers::Health::default(),
             verified: AtomicBool::new(false),
         })
         .collect();
@@ -211,7 +214,7 @@ pub fn load_local(dir: &FsPath) -> Result<Networks> {
             evm_id: LOCAL_CHAIN_ID,
             start_block: 1,
             http,
-            log_provider: AtomicUsize::new(0),
+            next_provider: AtomicUsize::new(0),
             ws,
             deployment,
         })?;
@@ -278,7 +281,7 @@ pub(crate) fn from_manifests(
             evm_id: net.chain_id.into(),
             start_block,
             http,
-            log_provider: AtomicUsize::new(0),
+            next_provider: AtomicUsize::new(0),
             ws,
             deployment,
         })?;
@@ -349,6 +352,16 @@ mod tests {
         assert!(networks.live && chain.evm_id == 1 && chain.start_block == 100);
         assert_eq!((chain.http.len(), chain.ws.is_some()), (2, true));
         assert!(networks.get(56).is_err());
+    }
+
+    #[test]
+    fn duplicate_endpoint_cannot_supply_a_second_vote() {
+        let mut manifest = deployment(1);
+        manifest["public_rpc"] = json!(true);
+        let urls = vec!["https://a.example".into(), "https://A.example:443/".into()];
+        assert!(
+            from_manifests(BTreeMap::from([(1, manifest)]), BTreeMap::from([(1, urls)])).is_err()
+        );
     }
 
     #[test]

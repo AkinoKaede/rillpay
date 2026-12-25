@@ -21,6 +21,66 @@ fn contains_pattern(search: &str) -> String {
     format!("%{escaped}%")
 }
 
+/// Rows per page of orders or payments.
+const PAGE: usize = 50;
+
+/// Position in the merged payment list, newest first. Transfers sort before
+/// observations of the same time because their keys are independent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct PaymentCursor {
+    observed: std::cmp::Reverse<chrono::DateTime<chrono::Utc>>,
+    observation: bool,
+    chain: i32,
+    tx: Bytes32,
+    idx: i32,
+}
+
+impl PaymentCursor {
+    fn encode(&self) -> String {
+        let time = self.observed.0.timestamp_micros();
+        let source = u8::from(self.observation);
+        format!("{time}.{source}.{}.{}.{}", self.chain, self.tx, self.idx)
+    }
+
+    fn decode(text: &str) -> Option<Self> {
+        let mut parts = text.split('.');
+        let cursor = Self {
+            observed: std::cmp::Reverse(chrono::DateTime::from_timestamp_micros(
+                parts.next()?.parse().ok()?,
+            )?),
+            observation: match parts.next()? {
+                "0" => false,
+                "1" => true,
+                _ => return None,
+            },
+            chain: parts.next()?.parse().ok()?,
+            tx: parts.next()?.parse().ok()?,
+            idx: parts.next()?.parse().ok()?,
+        };
+        parts.next().is_none().then_some(cursor)
+    }
+
+    /// Rows of one source that come after this position.
+    fn after<C: ColumnTrait>(&self, observation: bool, time: C, key: [C; 3]) -> Condition {
+        let older = Condition::any().add(time.lt(self.observed.0));
+        match observation.cmp(&self.observation) {
+            std::cmp::Ordering::Less => older,
+            std::cmp::Ordering::Greater => older.add(time.eq(self.observed.0)),
+            std::cmp::Ordering::Equal => {
+                older.add(Condition::all().add(time.eq(self.observed.0)).add(
+                    Expr::tuple(key.map(|column| Expr::col(column.as_column_ref()))).gt(
+                        Expr::tuple([
+                            Expr::val(self.chain),
+                            Expr::val(self.tx),
+                            Expr::val(self.idx),
+                        ]),
+                    ),
+                ))
+            }
+        }
+    }
+}
+
 pub(super) fn order_matches(search: &str) -> Condition {
     let pattern = contains_pattern(search);
     Condition::any()
@@ -64,6 +124,8 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
         .filter(orders::Column::ApplicationId.eq(application_id))
         .filter(orders::Column::Kind.eq(kind));
     let filter = &d["filter"];
+    // Orders and payments page separately because their cursors differ.
+    let paging_payments = d["search_payments"] == true;
     use receiver_observations::Column as Observation;
     let mut observations =
         receiver_observations::Entity::find().filter(Observation::ApplicationId.eq(application_id));
@@ -72,7 +134,7 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
     let search = d["search"].as_str().unwrap_or("").trim();
     ensure!(search.len() <= 128, "INVALID_INPUT");
     if !search.is_empty() {
-        if d["search_payments"] == true {
+        if paging_payments {
             if let Ok(tx) = search.parse::<Bytes32>() {
                 payments = payments.filter(transfers::Column::Tx.eq(tx));
                 observations = observations.filter(Observation::Tx.eq(tx));
@@ -93,6 +155,8 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
     if let Some(id) = filter["id"].as_str() {
         ensure!(crate::shared::is_order_id(id), "NOT_FOUND");
         feed = feed.filter(orders::Column::Id.eq(id));
+        payments = payments.filter(quotes::Column::OrderId.eq(id));
+        observations = observations.filter(Observation::OrderId.eq(id));
     }
     if let (Some(start), Some(end)) = (filter["start"].as_str(), filter["end"].as_str()) {
         let start = chrono::DateTime::parse_from_rfc3339(start).context("INVALID_RANGE")?;
@@ -108,7 +172,22 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
             .filter(transfers::Column::Observed.lt(end));
     }
     match filter["status"].as_str() {
-        Some("paid") => feed = feed.filter(orders::Column::Status.eq("paid")),
+        Some(status @ ("paid" | "closed")) => {
+            feed = feed.filter(orders::Column::Status.eq(status));
+        }
+        // An order stays open in storage after it expires, so split it here.
+        Some("open") => {
+            feed = feed.filter(orders::Column::Status.eq("open")).filter(
+                Condition::any()
+                    .add(orders::Column::ExpiresAt.is_null())
+                    .add(orders::Column::ExpiresAt.gt(chrono::Utc::now())),
+            );
+        }
+        Some("expired") => {
+            feed = feed
+                .filter(orders::Column::Status.eq("open"))
+                .filter(orders::Column::ExpiresAt.lte(chrono::Utc::now()));
+        }
         Some("accumulating") => {
             feed = feed
                 .filter(Expr::col(orders::Column::Paid).gt(Expr::col(orders::Column::Credited)));
@@ -116,9 +195,24 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
         Some(status @ ("review" | "confirmed")) => {
             payments = payments.filter(transfers::Column::Status.eq(status));
         }
-        _ => {}
+        Some(_) => anyhow::bail!("INVALID_INPUT"),
+        None => {}
     }
-    if let Some(cursor) = d["cursor"].as_str().filter(|s| !s.is_empty()) {
+    let cursor = d["cursor"].as_str().filter(|s| !s.is_empty());
+    if let Some(cursor) = cursor.filter(|_| paging_payments) {
+        use transfers::Column as Transfer;
+        let last = PaymentCursor::decode(cursor).context("INVALID_CURSOR")?;
+        payments = payments.filter(last.after(
+            false,
+            Transfer::Observed,
+            [Transfer::Chain, Transfer::Tx, Transfer::Idx],
+        ));
+        observations = observations.filter(last.after(
+            true,
+            Observation::Observed,
+            [Observation::Chain, Observation::Tx, Observation::Idx],
+        ));
+    } else if let Some(cursor) = cursor {
         let last = orders::Entity::find_by_id(cursor)
             .filter(orders::Column::ApplicationId.eq(application_id))
             .one(db)
@@ -132,26 +226,44 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
             .lt(Expr::tuple([Expr::val(last.created), Expr::val(last.id)])),
         );
     }
-    let orders=feed.order_by_desc(orders::Column::Created).order_by_desc(orders::Column::Id)
- .limit(50).all(db).await?.into_iter().map(|order|{
+    let mut rows = feed
+        .order_by_desc(orders::Column::Created)
+        .order_by_desc(orders::Column::Id)
+        .limit(PAGE as u64 + 1)
+        .all(db)
+        .await?;
+    let more_orders = rows.len() > PAGE;
+    rows.truncate(PAGE);
+    let next_order = rows
+        .last()
+        .filter(|_| more_orders)
+        .map(|order| order.id.clone());
+    let orders=rows.into_iter().map(|order|{
  json!({
  "id":order.id,"reference":order.reference,"token":order.token,"kind":order.kind,
  "deposit_precision":order.deposit_precision,"fiat":order.fiat,"amount":order.amount.to_plain_string(),"paid":order.paid.normalized().to_plain_string(),
- "credited":order.credited.normalized().to_plain_string(),"status":order.status,"created":order.created})
+ "credited":order.credited.normalized().to_plain_string(),"status":order.status,"created":order.created,"expires_at":order.expires_at})
  }).collect::<Vec<_>>();
     let mut receipts = Vec::new();
     let rows = payments
         .order_by_desc(transfers::Column::Observed)
+        .order_by_asc(transfers::Column::Chain)
         .order_by_asc(transfers::Column::Tx)
         .order_by_asc(transfers::Column::Idx)
-        .limit(50)
+        .limit(PAGE as u64 + 1)
         .find_also_related(quotes::Entity)
         .all(db)
         .await?;
     for (transfer, quote) in rows {
         let quote = quote.context("NOT_FOUND")?;
         receipts.push((
-            transfer.observed,
+            PaymentCursor {
+                observed: std::cmp::Reverse(transfer.observed.to_utc()),
+                observation: false,
+                chain: transfer.chain,
+                tx: transfer.tx,
+                idx: transfer.idx,
+            },
             json!({
                 "chain":transfer.chain,"tx":transfer.tx,"idx":transfer.idx,
                 "amount":transfer.amount.normalized().to_plain_string(),
@@ -164,14 +276,21 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
     if filter["status"] != "confirmed" {
         for row in observations
             .order_by_desc(Observation::Observed)
+            .order_by_asc(Observation::Chain)
             .order_by_asc(Observation::Tx)
             .order_by_asc(Observation::Idx)
-            .limit(50)
+            .limit(PAGE as u64 + 1)
             .all(db)
             .await?
         {
             receipts.push((
-                row.observed,
+                PaymentCursor {
+                    observed: std::cmp::Reverse(row.observed.to_utc()),
+                    observation: true,
+                    chain: row.chain,
+                    tx: row.tx,
+                    idx: row.idx,
+                },
                 json!({
                     "chain":row.chain,"tx":row.tx,"idx":row.idx,"observed":row.observed,
                     "amount":row.amount.map(|n|n.normalized().to_plain_string()),
@@ -182,8 +301,18 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
             ));
         }
     }
-    receipts.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
-    let transfers: Vec<_> = receipts.into_iter().take(50).map(|(_, row)| row).collect();
+    receipts.sort_by_key(|(position, _)| *position);
+    let more_payments = receipts.len() > PAGE;
+    receipts.truncate(PAGE);
+    let next = if paging_payments {
+        receipts
+            .last()
+            .filter(|_| more_payments)
+            .map(|(position, _)| position.encode())
+    } else {
+        next_order
+    };
+    let transfers: Vec<_> = receipts.into_iter().map(|(_, row)| row).collect();
     let assets = assets::Entity::find()
         .filter(assets::Column::Archived.eq(false))
         .order_by_asc(assets::Column::Chain)
@@ -224,7 +353,7 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
         .all(db)
         .await?;
     Ok(
-        json!({"applications":applications,"orders":orders,"transfers":transfers,"assets":assets,"rates":rates,"config":config,"market":market,"balances":balances,"chains":chains,"networks":app.networks.iter().map(|n|n.id).collect::<Vec<_>>(),"network":{"deployer":network["deployer"],"factory":network["factory"],"registry":network["registry"]}}),
+        json!({"applications":applications,"orders":orders,"transfers":transfers,"next":next,"assets":assets,"rates":rates,"config":config,"market":market,"balances":balances,"chains":chains,"networks":app.networks.iter().map(|n|n.id).collect::<Vec<_>>(),"network":{"deployer":network["deployer"],"factory":network["factory"],"registry":network["registry"]}}),
     )
 }
 
@@ -273,4 +402,40 @@ async fn market_summary(
         }));
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn payment_cursors_round_trip_and_reject_other_text() {
+        let cursor = PaymentCursor {
+            observed: std::cmp::Reverse(
+                chrono::DateTime::from_timestamp_micros(1_766_653_200_123_456).unwrap(),
+            ),
+            observation: true,
+            chain: 8453,
+            tx: Bytes32(alloy::primitives::B256::repeat_byte(7)),
+            idx: 3,
+        };
+        let text = cursor.encode();
+        assert_eq!(PaymentCursor::decode(&text), Some(cursor));
+        assert_eq!(PaymentCursor::decode(&format!("{text}.1")), None);
+        assert_eq!(PaymentCursor::decode("pay_123"), None);
+    }
+
+    #[test]
+    fn payments_sort_newest_first_with_transfers_before_observations() {
+        let at = |seconds, observation| PaymentCursor {
+            observed: std::cmp::Reverse(chrono::DateTime::from_timestamp(seconds, 0).unwrap()),
+            observation,
+            chain: 1,
+            tx: Bytes32(alloy::primitives::B256::ZERO),
+            idx: 0,
+        };
+        let mut rows = [at(1, false), at(2, true), at(2, false)];
+        rows.sort();
+        assert_eq!(rows, [at(2, false), at(2, true), at(1, false)]);
+    }
 }

@@ -22,10 +22,25 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { defaultApplication, savedApplication } from "@/lib/application";
 import { explain, report } from "@/lib/errors";
+import { supportedStatus } from "./list-status";
+import { outcome } from "./outcome";
+import { StatusFilter } from "./status-filter";
 import type { Dashboard as Data, User } from "@/lib/types";
 import { Overview } from "./overview/overview";
 import { RpcManager } from "./rpc/rpc";
 import { Sidebar } from "./sidebar";
+// Pages that stop doing anything while the application is disabled.
+const scoped = [
+  "Dashboard",
+  "Orders",
+  "Deposits",
+  "Deposit Addresses",
+  "Payments",
+  "Webhook Deliveries",
+  "Sweeps",
+];
+const shared = ["Assets", "Exchange Rates", "RPC"];
+
 export function Dashboard({ user, live }: { user: User; live: boolean }) {
   const owner = user.role === "owner";
   const canWrite = user.role !== "viewer";
@@ -34,11 +49,13 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
     user.application_id || savedApplication(),
   );
   const [route, navigate] = useRoute();
-  const { filter, cursor, tab: sweepTab } = route;
+  const { cursor, tab: sweepTab, chain } = route;
   const page =
     ["RPC", "Webhook Deliveries"].includes(route.page) && !owner
       ? "Dashboard"
       : route.page;
+  const status = supportedStatus(page, route.filter.status);
+  const filter = { ...route.filter, status };
   // Addresses and deliveries have independent queries and cursors.
   const addresses = page === "Deposit Addresses";
   const deliveries = page === "Webhook Deliveries";
@@ -48,7 +65,7 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
     Payments: "Transaction ID, Address or Order ID",
   }[page];
   const search = searchHint ? route.search : "";
-  const feed = addresses || deliveries ? {} : filter;
+  const feed: DetailFilter = addresses || deliveries ? {} : filter;
   const from = addresses || deliveries ? "" : cursor;
   useEffect(() => {
     document.title = t(page) + " | RillPay";
@@ -80,13 +97,18 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
     navigate({ page: target, filter: details, tab });
     setDrawer(false);
   };
-  const filtered = Object.keys(feed).length > 0;
+  const filtered = Object.values(feed).some(Boolean);
+  const narrowed = !!(feed.id || feed.start || feed.end);
   const paginate = (next: string) =>
     navigate({ page, filter, search, cursor: next });
-  function select(id: string) {
+  // The prefix says which list holds the ID.
+  const openOrder = (id: string) =>
+    go(id.startsWith("dep") ? "Deposits" : "Orders", { id });
+  const openPayments = (id: string) => go("Payments", { id });
+  function select(id: string, target = page) {
     localStorage.setItem("application_id", id);
     setApplicationId(id);
-    navigate({ page, tab: sweepTab });
+    navigate({ page: target, tab: sweepTab, chain });
   }
   async function act(
     op: string,
@@ -99,12 +121,15 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
         ...payload,
       });
       show("");
-      if (op === "applications") select(answer.id);
+      if (op === "applications") select(answer.id, "Settings");
       if (op === "rate") setFiat(String(payload.fiat).toUpperCase());
       if (display) {
         setResult(answer);
         show(op === "invite" ? "Invite Link" : "Credentials");
-      } else toast.success(t(op === "sweep" ? "Submitted" : "Saved"));
+      } else if (answer?.deferred) {
+        // Accepted, but nothing was sent.
+        toast.error(explain(new Error(answer.reason)));
+      } else toast.success(t(outcome(op, payload)));
       await query.refetch();
     } catch (e) {
       report(e);
@@ -115,6 +140,11 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
       <main className="empty">
         <span role="alert">{explain(query.error)}</span>
         <Button onClick={() => query.refetch()}>{t("Retry")}</Button>
+        {(filtered || search || cursor) && (
+          <Button variant="outline" onClick={() => navigate({ page })}>
+            {t("Clear Filter")}
+          </Button>
+        )}
         {applicationId !== home && (
           <Button variant="outline" onClick={() => select(home)}>
             {t("Switch to Default Application")}
@@ -203,23 +233,43 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
               {explain(query.error)}
             </div>
           )}
-          {filtered && (
+          {!current.enabled && scoped.includes(page) && (
+            <div className="notice mb-4" role="status">
+              <span>
+                {t(
+                  "This application is disabled. Its API, payment pages and the actions here are stopped.",
+                )}
+              </span>
+              {owner && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="ml-auto"
+                  onClick={() => act("settings", { enabled: true })}
+                >
+                  {t("Enable")}
+                </Button>
+              )}
+            </div>
+          )}
+          {shared.includes(page) && data.applications.length > 1 && (
+            <p className="footnote">{t("Shared by all applications.")}</p>
+          )}
+          {narrowed && (
             <Button
               variant="outline"
               className="mb-3"
               title={t("Clear Filter")}
-              onClick={() => navigate({ page, search })}
+              onClick={() => navigate({ page, search, filter: { status } })}
             >
               {filter.id ||
                 [
-                  filter.status &&
-                    t(filter.status[0].toUpperCase() + filter.status.slice(1)),
                   filter.start && new Date(filter.start).toLocaleDateString(),
                   filter.end &&
                     new Date(Date.parse(filter.end) - 1).toLocaleDateString(),
                 ]
                   .filter(Boolean)
-                  .join(", ")}
+                  .join(" – ")}
               <X aria-label={t("Clear Filter")} />
             </Button>
           )}
@@ -235,7 +285,19 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
                   search: value,
                 })
               }
-            />
+            >
+              <StatusFilter
+                page={page}
+                status={status}
+                onChange={(value) =>
+                  navigate({
+                    page,
+                    filter: { ...filter, status: value },
+                    search,
+                  })
+                }
+              />
+            </ListSearch>
           )}
           {page === "Dashboard" && (
             <Overview
@@ -244,9 +306,16 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
               owner={owner}
               go={go}
               openFees={() => go("Sweeps", {}, "fees")}
+              openNetwork={(chain) => navigate({ page: "RPC", chain })}
             />
           )}
-          {owner && page === "RPC" && <RpcManager />}
+          {owner && page === "RPC" && (
+            <RpcManager
+              key={chain}
+              chain={chain}
+              open={(chain) => navigate({ page, chain })}
+            />
+          )}
           {(page === "Orders" || deposit) && (
             <Orders
               {...{
@@ -258,6 +327,7 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
                 paginate,
                 show,
                 setResult,
+                openPayments,
                 openDeliveries: owner
                   ? (id: string) => go("Webhook Deliveries", { id })
                   : undefined,
@@ -272,14 +342,14 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
               canWrite={canAct}
               cursor={cursor}
               search={filter.id ?? ""}
-              navigate={(id, next) =>
-                navigate({ page, filter: { id }, cursor: next })
-              }
+              status={status}
+              openOrder={openOrder}
+              navigate={(filter, cursor) => navigate({ page, filter, cursor })}
             />
           )}
           {addresses && (
             <Addresses
-              {...{ data, applicationId, cursor, act }}
+              {...{ data, applicationId, cursor, act, openOrder, openPayments }}
               canWrite={canAct}
               search={filter.id ?? ""}
               navigate={(id, next) =>
@@ -288,11 +358,14 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
             />
           )}
           {page === "Payments" && (
-            <Payments data={data} filtered={filtered || !!search} />
+            <Payments
+              {...{ data, cursor, paginate, openOrder }}
+              filtered={filtered || !!search}
+            />
           )}
           {page === "Sweeps" && (
             <Sweeps
-              {...{ data, owner, act }}
+              {...{ data, owner, act, openOrder }}
               canWrite={canAct}
               tab={sweepTab}
               setTab={(tab) => navigate({ page, tab })}
@@ -317,6 +390,7 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
           key={modal}
           {...{ modal, result, act, show }}
           networks={data.networks}
+          application={current.name}
         />
       )}
     </main>

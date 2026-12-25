@@ -61,6 +61,9 @@
       &:last-child {
         border-bottom: 0;
       }
+      &:has([aria-haspopup="menu"]) > td:first-child {
+        padding-inline-end: 40px;
+      }
     }
     td {
       display: flex;
@@ -82,8 +85,8 @@
       &[data-label] > small {
         text-align: end;
       }
-      &:first-child {
-        padding-inline-end: 40px;
+      &:empty {
+        display: none;
       }
       // The row menu sits beside the order ID.
       &:has([aria-haspopup="menu"]) {

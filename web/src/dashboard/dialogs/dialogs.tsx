@@ -16,9 +16,17 @@ type Props = {
   result: Record<string, string>;
   act: Act;
   networks: number[];
+  application: string;
   show: (v: string) => void;
 };
-export function AdminDialog({ modal, result, act, networks, show }: Props) {
+export function AdminDialog({
+  modal,
+  result,
+  act,
+  networks,
+  application,
+  show,
+}: Props) {
   return (
     <Modal title={modal} close={() => show("")}>
       {modal === "Add Application" && (
@@ -35,7 +43,7 @@ export function AdminDialog({ modal, result, act, networks, show }: Props) {
           }
         >
           <div className="pair">
-            <span>{result.id}</span>
+            <span>{result.label}</span>
             <span>{result.unit}</span>
           </div>
           <Field
@@ -58,6 +66,35 @@ export function AdminDialog({ modal, result, act, networks, show }: Props) {
           <p>
             {t(
               "Customers can no longer pay with this asset. Transfers to addresses already issued are held for review.",
+            )}
+          </p>
+        </Confirm>
+      )}
+      {modal === "Disable Application" && (
+        <Confirm
+          destructive
+          label="Disable"
+          action={() => act("settings", { enabled: false })}
+          close={() => show("")}
+        >
+          <b>{application}</b>
+          <p>
+            {t(
+              "The API, payment pages and dashboard actions stop at once. Customers with an open order can no longer pay. Funds already sent are still credited.",
+            )}
+          </p>
+        </Confirm>
+      )}
+      {modal === "Switch to Fixed Rates" && (
+        <Confirm
+          destructive
+          label="Switch"
+          action={() => act("mode", { mode: "fixed", ttl: Number(result.ttl) })}
+          close={() => show("")}
+        >
+          <p>
+            {t(
+              "Every application then uses only the rates you set for fixed mode. Customers cannot pay with an asset that has none.",
             )}
           </p>
         </Confirm>
@@ -175,7 +212,7 @@ export function AdminDialog({ modal, result, act, networks, show }: Props) {
             </div>
           </div>
         ))}
-      {modal === "Invite" && <InviteForm act={act} />}
+      {modal === "Invite" && <InviteForm act={act} application={application} />}
     </Modal>
   );
 }

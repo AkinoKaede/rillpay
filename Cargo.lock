@@ -3744,6 +3744,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "indoc"
+version = "2.0.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76e7217d10630ccd0e2f599fb4093264334839c620648a103ac60b863438b05d"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "inout"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5523,7 +5532,7 @@ dependencies = [
 
 [[package]]
 name = "rillpay"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "alloy",
  "anyhow",
@@ -5550,6 +5559,7 @@ dependencies = [
  "ring",
  "rustls",
  "sea-orm",
+ "sea-orm-migration",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5930,6 +5940,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "sea-orm-cli"
+version = "2.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "04469c4a54e7271fe3fe2b8140102a2cd2eb7e48129a3afcd013b9909ddebc3c"
+dependencies = [
+ "chrono",
+ "glob",
+ "indoc",
+ "regex",
+ "sea-schema",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
 name = "sea-orm-macros"
 version = "2.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5946,6 +5974,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "sea-orm-migration"
+version = "2.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "07970137dbbed6daf56a2429db349abfb68ed1c79206957c30d4a0e9ea808c08"
+dependencies = [
+ "async-trait",
+ "sea-orm",
+ "sea-orm-cli",
+ "sea-schema",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "sea-query"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5954,8 +5996,10 @@ dependencies = [
  "bigdecimal",
  "chrono",
  "ordered-float",
+ "rust_decimal",
  "sea-query-derive",
  "serde_json",
+ "time",
  "uuid",
 ]
 
@@ -6525,12 +6569,14 @@ dependencies = [
  "log",
  "memchr",
  "percent-encoding",
+ "rust_decimal",
  "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "smallvec",
  "thiserror 2.0.24",
+ "time",
  "tokio",
  "tokio-stream",
  "tracing",
@@ -6597,11 +6643,13 @@ dependencies = [
  "generic-array",
  "log",
  "percent-encoding",
+ "rust_decimal",
  "serde",
  "sha1 0.11.0",
  "sha2 0.11.3",
  "sqlx-core",
  "thiserror 2.0.24",
+ "time",
  "tracing",
  "uuid",
 ]
@@ -6633,6 +6681,7 @@ dependencies = [
  "memchr",
  "num-bigint 0.4.8",
  "rand 0.10.5",
+ "rust_decimal",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -6640,6 +6689,7 @@ dependencies = [
  "sqlx-core",
  "stringprep",
  "thiserror 2.0.24",
+ "time",
  "tracing",
  "uuid",
  "whoami",
@@ -6666,6 +6716,7 @@ dependencies = [
  "serde",
  "sqlx-core",
  "thiserror 2.0.24",
+ "time",
  "tracing",
  "url",
  "uuid",

@@ -16,17 +16,38 @@ import { EndpointForm } from "./endpoint-form";
 import { Endpoints } from "./endpoints";
 import { Lookup } from "./lookup";
 import { Networks } from "./networks";
+import { chainState, lag, successRate } from "../network-status";
 import {
   health,
   modeLabels,
   protocol,
+  title,
   type Inventory,
   type Node,
   type Payload,
 } from "./node";
 
-export function RpcManager() {
-  const [chain, select] = useState<number>();
+// These answer with how many endpoints they reached.
+const counted: Record<string, string> = {
+  test: "Testing",
+  discover: "Endpoints Added",
+  import: "Endpoints Added",
+};
+function done(op: string, payload: Payload, count: number) {
+  if (counted[op]) return t(counted[op]) + ": " + count;
+  if (op === "remove") return t("Deleted");
+  if (op === "toggle" || op === "monitor")
+    return t(payload.enabled ? "Enabled" : "Disabled");
+  return t("Saved");
+}
+
+export function RpcManager({
+  chain: requested,
+  open,
+}: {
+  chain?: number;
+  open: (chain?: number) => void;
+}) {
   const [search, setSearch] = useState("");
   const [modal, show] = useState("");
   const [selected, edit] = useState<Node>();
@@ -40,17 +61,17 @@ export function RpcManager() {
   const data = query.data;
   if (!data)
     return query.error ? (
-      <p role="status">{explain(query.error)}</p>
+      <div className="empty">
+        <span role="alert">{explain(query.error)}</span>
+        <Button onClick={() => query.refetch()}>{t("Retry")}</Button>
+      </div>
     ) : (
       <LoadingRows />
     );
-  const network = data.networks.find((n) => n.chain === chain);
+  const network = data.networks.find((n) => n.chain === requested);
+  const chain = network?.chain;
   const hint = t(network ? "Provider or URL" : "Network or Chain ID");
   const term = search.trim().toLowerCase();
-  function change(id?: number) {
-    select(id);
-    setSearch("");
-  }
   async function act(op: string, payload: Payload = {}) {
     setBusy(true);
     try {
@@ -58,9 +79,7 @@ export function RpcManager() {
         chain,
         ...payload,
       });
-      toast.success(
-        t(op === "test" ? "Testing" : "Saved") + ": " + response.count,
-      );
+      toast.success(done(op, payload, response.count));
       show("");
       await query.refetch();
       return true;
@@ -72,23 +91,21 @@ export function RpcManager() {
     }
   }
   const all = data.nodes.filter((n) => !chain || n.chain === chain);
-  const good = all.filter((n) => health(n) === "healthy");
-  const stats = [
-    ["Candidates", all.length],
-    ["Healthy", good.length],
-    ["Providers", new Set(all.map((n) => n.provider)).size],
+  const local = data.local.find((n) => n.chain === chain);
+  const stats = local && [
+    ["Status", t(title(chainState(local)))],
+    ["Lag", lag(local)],
     [
-      "HTTPS / WSS",
-      all.filter((n) => protocol(n) === "HTTPS").length +
-        " / " +
-        all.filter((n) => protocol(n) === "WSS").length,
+      "Healthy Endpoints",
+      all.filter((n) => health(n) === "healthy").length + " / " + all.length,
     ],
+    ["Success Rate", successRate(local)],
   ];
   return (
     <>
       <div className="toolbar">
         {chain && (
-          <Button variant="ghost" onClick={() => change()}>
+          <Button variant="ghost" onClick={() => open()}>
             <ArrowLeft />
             {chainName(chain)}
           </Button>
@@ -143,14 +160,16 @@ export function RpcManager() {
           </>
         )}
       </div>
-      <div className="metrics">
-        {stats.map(([k, v]) => (
-          <div className="panel" key={k}>
-            <span>{t(String(k))}</span>
-            <strong>{v}</strong>
-          </div>
-        ))}
-      </div>
+      {stats && (
+        <div className="metrics">
+          {stats.map(([k, v]) => (
+            <div className="panel" key={k}>
+              <span>{t(k)}</span>
+              <strong>{v}</strong>
+            </div>
+          ))}
+        </div>
+      )}
       {network ? (
         <Endpoints
           key={network.chain}
@@ -163,7 +182,7 @@ export function RpcManager() {
           }}
         />
       ) : (
-        <Networks data={data} search={term.replace(/^#/, "")} open={change} />
+        <Networks data={data} search={term.replace(/^#/, "")} open={open} />
       )}
       {modal && (
         <Modal title={modal} close={() => show("")}>

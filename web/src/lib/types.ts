@@ -28,6 +28,7 @@ export type Order = {
   mixed: boolean;
   tolerance: string;
   created: string;
+  expires_at: string | null;
 };
 export type Quote = {
   id: string;
@@ -78,6 +79,7 @@ export type Checkout = {
   pending_transactions: PendingTransaction[];
   recent_transactions: Transaction[];
   order: Order & {
+    expired: boolean;
     redirect_url?: string;
     pending: string;
   };
@@ -101,6 +103,8 @@ export type Application = {
 export type Dashboard = {
   applications: Application[];
   orders: Order[];
+  /** Cursor of the next page of orders, or of payments when those are searched. */
+  next: string | null;
   assets: (Asset & { preset: boolean })[];
   balances: {
     id: string;

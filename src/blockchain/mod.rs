@@ -3,6 +3,7 @@ pub mod decoder;
 pub mod ingestion;
 pub mod networks;
 pub mod pool;
+mod providers;
 pub(crate) mod receiver_filter;
 pub mod rpc;
 pub mod scanner;

@@ -1,0 +1,291 @@
+//! Scheduling for the public providers verified at deployment import.
+use super::networks::{Chain, Endpoint};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+struct Method {
+    failures: u32,
+    retry: Option<Instant>,
+    penalized_until: Option<Instant>,
+    latency_ms: Option<u64>,
+}
+
+impl Method {
+    fn record(&mut self, success: bool, elapsed: Duration, now: Instant) {
+        if success {
+            self.failures = 0;
+            self.retry = None;
+            self.penalized_until = None;
+            let ms = elapsed.as_millis() as u64;
+            self.latency_ms = Some((self.latency_ms.unwrap_or(ms) * 3 + ms) / 4);
+        } else if self.retry.is_none_or(|until| now >= until) {
+            self.failures = self.failures.saturating_add(1);
+            self.penalized_until = Some(now + Duration::from_secs(10));
+            if self.failures.is_multiple_of(3) {
+                // Like GMPay, penalize consecutive failures for this operation
+                // for 1, 3, 6, ... minutes. A successful read resets the streak.
+                let level = (self.failures / 3).min(11);
+                let minutes = (level * (level + 1) / 2).min(60);
+                self.retry = Some(now + Duration::from_secs(u64::from(minutes) * 60));
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Observations {
+    methods: BTreeMap<String, Method>,
+    limited_until: Option<Instant>,
+    tip: Option<(i64, Instant)>,
+}
+
+#[derive(Default)]
+pub(super) struct Health {
+    observations: Mutex<Observations>,
+    busy: AtomicUsize,
+}
+
+pub(super) const SPARE_DELAY: Duration = Duration::from_millis(200);
+
+pub(super) struct InFlight<'a> {
+    health: &'a Health,
+    method: &'a str,
+    start: Instant,
+    complete: bool,
+}
+
+impl InFlight<'_> {
+    pub(super) fn finish(mut self, ok: bool, tip: Option<i64>) -> Duration {
+        let elapsed = self.start.elapsed();
+        self.health.record(self.method, ok, elapsed, tip);
+        self.complete = true;
+        elapsed
+    }
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.health.busy.fetch_sub(1, Ordering::Relaxed);
+        // The losing read of a quorum is cancelled. Temporarily move a
+        // straggler back without counting the cancellation as a failure.
+        if !self.complete && self.start.elapsed() >= SPARE_DELAY {
+            let mut state = self.health.observations();
+            let method = state.methods.entry(self.method.to_owned()).or_default();
+            method.penalized_until = Some(Instant::now() + Duration::from_secs(10));
+        }
+    }
+}
+
+impl Health {
+    pub(super) fn start<'a>(&'a self, method: &'a str) -> InFlight<'a> {
+        self.busy.fetch_add(1, Ordering::Relaxed);
+        InFlight {
+            health: self,
+            method,
+            start: Instant::now(),
+            complete: false,
+        }
+    }
+
+    fn observations(&self) -> std::sync::MutexGuard<'_, Observations> {
+        self.observations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn limited(&self, seconds: u64) {
+        let mut state = self.observations();
+        let until = Instant::now() + Duration::from_secs(seconds.clamp(1, 3600));
+        state.limited_until = Some(state.limited_until.map_or(until, |old| old.max(until)));
+    }
+
+    fn record(&self, method: &str, ok: bool, elapsed: Duration, tip: Option<i64>) {
+        let mut state = self.observations();
+        let now = Instant::now();
+        if let Some(height) = tip {
+            state.tip = Some((height, now));
+        }
+        state
+            .methods
+            .entry(method.to_owned())
+            .or_default()
+            .record(ok, elapsed, now);
+    }
+
+    fn priority(
+        &self,
+        method: &str,
+        height: Option<i64>,
+        now: Instant,
+    ) -> Option<(bool, bool, usize, u64)> {
+        let state = self.observations();
+        let stats = state.methods.get(method);
+        if state.limited_until.is_some_and(|until| now < until)
+            || stats.and_then(|s| s.retry).is_some_and(|until| now < until)
+        {
+            return None;
+        }
+        let behind = state.tip.is_some_and(|(tip, at)| {
+            now.duration_since(at) < Duration::from_secs(2) && height.is_some_and(|h| h > tip)
+        });
+        let penalized = stats
+            .and_then(|s| s.penalized_until)
+            .is_some_and(|until| now < until);
+        let busy = self.busy.load(Ordering::Relaxed);
+        let latency = stats
+            .filter(|s| s.failures == 0)
+            .and_then(|s| s.latency_ms)
+            .unwrap_or(0);
+        Some((behind, penalized, busy, latency / 100))
+    }
+}
+
+pub(super) fn operation(payload: &Value) -> &str {
+    if payload.is_array() && payload[0]["method"] == "eth_getLogs" {
+        "log_batch"
+    } else if payload.is_array() {
+        "block_batch"
+    } else {
+        payload["method"].as_str().unwrap_or_default()
+    }
+}
+
+pub(super) fn candidates<'a>(chain: &'a Chain, payload: &Value) -> Vec<&'a Endpoint> {
+    let method = operation(payload);
+    // Preserve operator order and the original broadcast path. Monitoring
+    // endpoints cannot vote, submit a transaction or join the scanner here.
+    if !chain.public_rpc
+        || !(method.starts_with("eth_get")
+            || matches!(
+                method,
+                "block_batch"
+                    | "log_batch"
+                    | "eth_blockNumber"
+                    | "eth_call"
+                    | "eth_estimateGas"
+                    | "eth_gasPrice"
+            ))
+    {
+        return chain.http.iter().collect();
+    }
+    let height = match method {
+        "block_batch" => payload
+            .as_array()
+            .and_then(|batch| batch.last())
+            .and_then(|last| last["id"].as_i64()),
+        "eth_getBlockByNumber" | "eth_getBlockReceipts" => {
+            super::decoder::number(&payload["params"][0]).ok()
+        }
+        _ => None,
+    };
+    let now = Instant::now();
+    let turn = chain.next_provider.fetch_add(1, Ordering::Relaxed);
+    let start = turn % chain.http.len();
+    let mut ranked = chain.http[start..]
+        .iter()
+        .chain(&chain.http[..start])
+        .filter_map(|node| {
+            node.health
+                .priority(method, height, now)
+                .map(|priority| (priority, node))
+        })
+        .collect::<Vec<_>>();
+    // Occasionally explore equally available providers so an old slow
+    // response cannot leave a recovered endpoint idle indefinitely.
+    if turn.is_multiple_of(16) {
+        ranked.sort_by_key(|((behind, penalized, busy, _), _)| (*behind, *penalized, *busy));
+    } else {
+        ranked.sort_by_key(|(priority, _)| *priority);
+    }
+    ranked.into_iter().map(|(_, node)| node).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn cooldown_escalates_only_after_consecutive_failures() {
+        let mut method = Method::default();
+        let mut now = Instant::now();
+        for seconds in [
+            60, 180, 360, 600, 900, 1260, 1680, 2160, 2700, 3300, 3600, 3600,
+        ] {
+            for _ in 0..3 {
+                method.record(false, Duration::ZERO, now);
+            }
+            let next = now + Duration::from_secs(seconds);
+            assert_eq!(method.retry, Some(next));
+            method.record(false, Duration::ZERO, now);
+            now = next;
+        }
+        method.record(true, Duration::from_millis(42), now);
+        assert_eq!(method.failures, 0);
+        assert_eq!(method.retry, None);
+        assert_eq!(method.latency_ms, Some(42));
+    }
+
+    #[test]
+    fn scheduling_respects_method_load_tip_and_rate_limits() {
+        let mut chain = Chain {
+            id: 1,
+            evm_id: 1,
+            public_rpc: true,
+            start_block: 1,
+            http: ["https://first.example", "https://second.example"]
+                .map(|url| Endpoint {
+                    url: url.parse().unwrap(),
+                    verified: AtomicBool::new(true),
+                    health: Health::default(),
+                })
+                .into(),
+            next_provider: AtomicUsize::new(0),
+            ws: None,
+            deployment: Value::Null,
+        };
+        let first = &chain.http[0].health;
+        let logs = json!({"method":"eth_getLogs"});
+        let block = json!({"method":"eth_getBlockByNumber","params":["0x10",true]});
+        let mut guard = first.start("eth_getLogs");
+        assert_eq!(candidates(&chain, &logs)[0].url, chain.http[1].url);
+        guard.start -= SPARE_DELAY;
+        drop(guard);
+        assert_eq!(first.busy.load(Ordering::Relaxed), 0);
+        assert_eq!(first.observations().methods["eth_getLogs"].failures, 0);
+        assert_eq!(candidates(&chain, &logs)[0].url, chain.http[1].url);
+        first.record("eth_blockNumber", true, Duration::ZERO, Some(15));
+        assert_eq!(candidates(&chain, &block)[0].url, chain.http[1].url);
+        for _ in 0..3 {
+            first.record("eth_getLogs", false, Duration::ZERO, None);
+        }
+        assert_eq!(candidates(&chain, &logs).len(), 1);
+        assert_eq!(candidates(&chain, &block).len(), 2);
+        assert!(
+            first
+                .priority(
+                    "eth_getLogs",
+                    None,
+                    Instant::now() + Duration::from_secs(61)
+                )
+                .is_some()
+        );
+        first.limited(5);
+        assert_eq!(candidates(&chain, &block).len(), 1);
+        assert_eq!(
+            candidates(&chain, &json!({"method":"eth_sendRawTransaction"}))[0].url,
+            chain.http[0].url
+        );
+        chain.public_rpc = false;
+        assert_eq!(candidates(&chain, &logs)[0].url, chain.http[0].url);
+    }
+}

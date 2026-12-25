@@ -292,7 +292,7 @@ test("A shared receiver credits each transfer once across network and address ch
     });
     await expect(walletPanel.locator("code.full-address")).toHaveCount(2);
     await page.getByRole("tab", { name: "Sweep Settings" }).click();
-    await expect(page.getByLabel("Threshold (USD)")).toHaveValue("50");
+    await expect(page.getByLabel("Batch Threshold (USD)")).toHaveValue("50");
   });
   const dashboard = await post("/api/admin/v1/overview");
   expect(
@@ -478,6 +478,23 @@ test("A shared receiver credits each transfer once across network and address ch
       expect(await invalidRedirect.json()).toEqual({
         error: "INVALID_REDIRECT_URL",
       });
+      for (const expires_at of ["invalid", "2000-01-01T00:00:00Z"]) {
+        const invalidExpiry = await signedPayment(
+          "192.0.2.7",
+          backend,
+          "/api/v1/payments",
+          JSON.stringify({
+            order_id: "bad-expiry",
+            currency: "USD",
+            amount: "10",
+            expires_at,
+          }),
+          "bad-expiry",
+        );
+        expect(await invalidExpiry.json()).toEqual({
+          error: "INVALID_EXPIRES_AT",
+        });
+      }
       await test.step("Mined payments stay pending through confirmation 11 of 12", async () => {
         const payment = await permitted.json();
         const path = "/api/checkout/v1/" + payment.token;
@@ -833,6 +850,10 @@ test("A shared receiver credits each transfer once across network and address ch
     expect((await post(path, { asset: "8453-USDC" })).quote.due).toBe("100");
     await button("Automatic").click();
     await page.getByRole("menuitem", { name: "Fixed" }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Switch", exact: true })
+      .click();
     await expect(button("Fixed")).toBeVisible();
     for (const id of stablecoins)
       await post("/api/admin/v1/asset", { id, enabled: false });
@@ -1257,6 +1278,131 @@ test("A shared receiver credits each transfer once across network and address ch
       .toBeLessThanOrEqual(360);
     await page.setViewportSize({ width: 1440, height: 900 });
   });
+  await test.step("Lists page, filter and link to each other", async () => {
+    type Payment = {
+      chain: number;
+      tx: string;
+      idx: number;
+      contract?: string;
+      observed: string;
+      order_id: string;
+      status: string;
+    };
+    const payments: Payment[] = [];
+    let cursor = "";
+    do {
+      const reply = await post("/api/admin/v1/overview", {
+        search_payments: true,
+        cursor,
+      });
+      expect(reply.transfers.length).toBeLessThanOrEqual(50);
+      payments.push(...reply.transfers);
+      cursor = reply.next ?? "";
+    } while (cursor);
+    expect(payments.length).toBeGreaterThan(50);
+    const keys = payments.map((p) =>
+      [p.contract ?? "", p.chain, p.tx, p.idx].join(":"),
+    );
+    expect(new Set(keys).size).toBe(keys.length);
+    const times = payments.map((p) => Date.parse(p.observed));
+    expect(times).toEqual(times.toSorted((a, b) => b - a));
+
+    // One order holds more payments than a page, so pick the one with the fewest.
+    const counts = new Map<string, number>();
+    for (const { order_id } of payments)
+      if (order_id.startsWith("pay"))
+        counts.set(order_id, (counts.get(order_id) ?? 0) + 1);
+    const [[id, count]] = [...counts].sort(([, a], [, b]) => a - b);
+    const own = await post("/api/admin/v1/overview", {
+      search_payments: true,
+      filter: { id },
+    });
+    expect(own.transfers).toHaveLength(count);
+    for (const [path, data] of [
+      ["overview", { filter: { status: "unknown" } }],
+      ["webhooks", { state: "unknown" }],
+    ] as const) {
+      const reply = await page.request.post("/api/admin/v1/" + path, {
+        headers: { origin },
+        data,
+      });
+      expect(await reply.json()).toEqual({ error: "INVALID_INPUT" });
+    }
+
+    await page.goto("/?page=payments");
+    await button("Next").click();
+    await expect(page).toHaveURL(/cursor=/);
+    await button("Latest").click();
+    await expect(page).not.toHaveURL(/cursor=/);
+    await button("Status: Any Status").click();
+    await page.getByRole("menuitem", { name: "Review" }).click();
+    await expect(page).toHaveURL(/status=review/);
+    await page.reload();
+    await expect(button("Status: Review")).toBeVisible();
+    const statuses = page.locator("tbody .badge");
+    await expect(statuses.first()).toHaveText("Review");
+    await expect(statuses.filter({ hasNotText: "Review" })).toHaveCount(0);
+
+    // An order and its payments open each other.
+    await page.goto("/?page=payments&id=" + id);
+    await button(id).first().click();
+    await expect(page).toHaveURL("/?page=orders&id=" + id);
+    await expect(page.locator("tbody tr")).toHaveCount(1);
+    await page.locator("tbody [aria-haspopup=menu]").click();
+    await page.getByRole("menuitem", { name: "View Payments" }).click();
+    await expect(page).toHaveURL("/?page=payments&id=" + id);
+    // Clearing the order keeps the status.
+    await page.goto("/?page=payments&status=confirmed&id=" + id);
+    await page.getByTitle("Clear Filter").click();
+    await expect(page).toHaveURL("/?page=payments&status=confirmed");
+    // A status from another list is ignored.
+    await page.goto("/?page=orders&status=review");
+    await expect(button("Status: Any Status")).toBeVisible();
+
+    // The selected network survives a reload, and Back returns to the list.
+    await page.goto("/?page=rpc");
+    await page.getByRole("button", { name: /BNB Smart Chain/ }).click();
+    await expect(page).toHaveURL("/?page=rpc&chain=56");
+    await page.reload();
+    await expect(button("Add")).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL("/?page=rpc");
+    await expect(
+      page.getByRole("button", { name: /BNB Smart Chain/ }),
+    ).toBeVisible();
+
+    // Phones show every row action without sideways scrolling.
+    await page.setViewportSize({ width: 390, height: 900 });
+    await expect(button("Manage").first()).toBeInViewport({ ratio: 1 });
+    await page.goto("/?page=assets");
+    await expect(
+      page.locator("tbody").getByRole("switch").first(),
+    ).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Overview alerts open the list or network that needs attention.
+    await page.route("**/api/admin/v1/dashboard", async (route) => {
+      const response = await route.fetch();
+      const summary = await response.json();
+      expect(summary.failed_webhooks).toEqual(expect.any(Number));
+      summary.failed_webhooks = 2;
+      Object.assign(
+        summary.networks.find((n: { chain: number }) => n.chain === 56),
+        { success: 0, failure: 3 },
+      );
+      await route.fulfill({ response, json: summary });
+    });
+    await page.goto("/");
+    const failing = page.getByRole("button", { name: /BNB Smart Chain.*Down/ });
+    await expect(failing).toBeVisible();
+    await page.getByRole("button", { name: "Undelivered Webhooks: 2" }).click();
+    await expect(page).toHaveURL("/?page=webhook-deliveries&status=dead");
+    await expect(button("Status: Attempts Exhausted")).toBeVisible();
+    await page.goBack();
+    await failing.click();
+    await expect(page).toHaveURL("/?page=rpc&chain=56");
+    await page.unroute("**/api/admin/v1/dashboard");
+  });
   await page.goto("about:blank");
   await post("/api/admin/v1/settings", {
     deposit_currency: "USDC",
@@ -1492,7 +1638,22 @@ test("A shared receiver credits each transfer once across network and address ch
         await button("Settings").click();
         const toggle = page.getByRole("switch", { name: "Enabled" });
         await expect(toggle).toBeChecked();
+        const confirm = page.getByRole("dialog");
         await toggle.click();
+        await expect(confirm).toContainText("Second application");
+        await confirm.getByRole("button", { name: "Cancel" }).click();
+        await expect(confirm).toHaveCount(0);
+        await expect(toggle).toBeChecked();
+        await toggle.click();
+        await confirm
+          .getByRole("button", { name: "Disable", exact: true })
+          .click();
+        await expect(toggle).not.toBeChecked();
+        await button("Orders").click();
+        await expect(
+          page.getByText(/^This application is disabled\./),
+        ).toBeVisible();
+        await button("Settings").click();
         await expect(toggle).not.toBeChecked();
         await button("Second application").click();
         await expect(
@@ -1557,7 +1718,8 @@ test("A shared receiver credits each transfer once across network and address ch
       },
       { timeout: 40000, intervals: [3000] },
     )
-    .toEqual([b.id]);
+    // The $3 Base deposit joins the other Base balances despite the $5 threshold.
+    .toEqual([]);
   await test.step("A single sweep transaction collects both applications on Optimism", async () => {
     await expect
       .poll(
@@ -1758,6 +1920,48 @@ test("A shared receiver credits each transfer once across network and address ch
         (row: { id: string }) => row.id === account.id,
       ),
     ).toMatchObject({ deposit_precision: 3 });
+  });
+  await test.step("An expired checkout reopens for a partial transfer and settles once paid", async () => {
+    const end = Date.now() + 4000;
+    const payment = await signedPost("payments", {
+      order_id: "checkout-expiry",
+      currency: "USD",
+      amount: "100",
+      expires_at: new Date(end).toISOString(),
+      payment_options: [{ chain_id: 8453, token: "USDC" }],
+    });
+    expect(Date.parse(payment.expires_at)).toBe(end);
+    expect(Date.parse((await readOrder(payment.id)).expires_at)).toBe(end);
+    const path = "/api/checkout/v1/" + payment.token;
+    const snapshot = () => post(path, { auto_select: true });
+    const { quote } = await snapshot();
+    const customer = await page.context().newPage();
+    await customer.goto(payment.url);
+    await expect(customer.getByText("Time Left to Pay")).toBeVisible();
+    const expired = customer.getByText("Order Expired");
+    await expect(expired).toBeVisible({ timeout: 8000 });
+    await expect(customer.locator(".qr")).toHaveCount(0);
+    expect((await snapshot()).order).toMatchObject({
+      status: "open",
+      expired: true,
+    });
+    const send = (amount: string) =>
+      post("/api/admin/v1/simulate", { id: quote.id, amount });
+    await send("40");
+    await expect(customer.getByText("Remaining to Pay")).toBeVisible();
+    await expect(customer.locator(".address code")).toHaveText(quote.address);
+    await expect(expired).toBeVisible();
+    await expect
+      .poll(async () => Number((await readOrder(payment.id)).paid))
+      .toBeGreaterThan(0);
+    await customer.reload();
+    await expect(customer.locator(".qr")).toBeVisible();
+    await expect(expired).toBeVisible();
+    await send((await snapshot()).quote.amount_to_send);
+    await expect(customer.getByText("Payment Received")).toBeVisible();
+    await expect(expired).toHaveCount(0);
+    expect((await readOrder(payment.id)).status).toBe("paid");
+    await customer.close();
   });
   await test.step("Payments settle automatically after the quote grace period", async () => {
     const order = await post("/api/admin/v1/create", {

@@ -4,10 +4,14 @@ pub mod bytes;
 pub mod entity;
 #[cfg(test)]
 mod event_tests;
+mod migration;
+#[cfg(test)]
+mod rpc_tests;
 use crate::{field, networks};
 use anyhow::{Result, ensure};
 use bytes::Address;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, TransactionTrait};
+use sea_orm_migration::MigratorTrait;
 use std::time::Duration;
 
 /// Database time plus `seconds`. Leases and retries never trust a worker's own clock.
@@ -61,13 +65,7 @@ async fn create_schema(db: &DatabaseConnection) -> Result<()> {
     let tx = db.begin().await?;
     tx.execute_unprepared("SELECT pg_advisory_xact_lock(17290, 1)")
         .await?;
-    let exists = Query::select()
-        .expr(Expr::cust("1"))
-        .and_where(Expr::cust("to_regclass('orders') IS NOT NULL"))
-        .to_owned();
-    if tx.query_one(&exists).await?.is_none() {
-        tx.execute_unprepared(include_str!("schema.sql")).await?;
-    }
+    migration::Migrator::up(&tx, None).await?;
     tx.commit().await?;
     Ok(())
 }

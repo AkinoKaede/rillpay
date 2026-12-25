@@ -15,8 +15,7 @@ use sea_orm::{
 
 /// Balances worth this much are collected without waiting for more payments.
 const LARGE_USD: i32 = 1000;
-/// Enough balances on one chain to share the cost of a transaction.
-const FULL_BATCH: i64 = 8;
+const MAX_WAIT_SECS: i64 = 24 * 60 * 60;
 const MAX_ROWS: u64 = 256;
 
 const PRICE: &str = "price";
@@ -81,7 +80,7 @@ pub async fn find(
         .await?)
 }
 
-/// A large or aged balance can share a transaction with other applications on the same chain.
+/// Apply the threshold to all eligible balances on a chain, before limiting worker load.
 pub async fn due(
     db: &impl ConnectionTrait,
     wait_secs: u32,
@@ -98,6 +97,7 @@ pub async fn due(
         Condition::any()
             .add(usd().gte(LARGE_USD))
             .add(quotes::Column::PendingSince.is_null())
+            .add(waited(quotes::Column::PendingSince, MAX_WAIT_SECS))
     };
 
     let select = balances()
@@ -106,7 +106,7 @@ pub async fn due(
                 .add(quotes::Column::SweepRetryAt.is_null())
                 .add(waited(quotes::Column::SweepRetryAt, 0)),
         )
-        .column(quotes::Column::Asset)
+        .column(quotes::Column::PendingSince)
         // A deposit account that is still receiving waits for a quiet moment, but not forever.
         .filter(
             urgent()
@@ -143,28 +143,45 @@ pub async fn due(
             GAS,
             Expr::col((GAS, usd_rates::Column::Coin)).equals((NATIVE, assets::Column::Symbol)),
         )
-        .and_where(balance().gte(Expr::val(threshold.clone()).mul(price())))
         .expr_as(usd(), "usd")
         .expr_as(Expr::col((GAS, usd_rates::Column::Rate)), "gas_rate")
-        .expr_as(
-            usd()
-                .gte(LARGE_USD)
-                .or(quotes::Column::PendingSince.is_null())
-                .or(waited(quotes::Column::PendingSince, wait)),
-            "due",
-        );
+        .expr_as(urgent(), "urgent");
 
     let together = WindowStatement::partition_by("chain");
     let columns = [
-        "id", "chain", "salt", "contract", "usd", "gas_rate", "asset",
+        "id",
+        "chain",
+        "salt",
+        "contract",
+        "usd",
+        "gas_rate",
+        "pending_since",
     ];
+    // Share the bounded page across chains and include both old and high-value balances.
+    let mut largest = together.clone();
+    largest
+        .order_by("usd", Order::Desc)
+        .order_by("pending_since", Order::Asc)
+        .order_by("id", Order::Asc);
+    let mut oldest = together.clone();
+    oldest
+        .order_by("pending_since", Order::Asc)
+        .order_by("id", Order::Asc);
     let batches = Query::select()
         .columns(columns)
+        .expr_window_as(Func::cust("row_number"), largest, "value_rank")
+        .expr_window_as(Func::cust("row_number"), oldest, "age_rank")
         .expr_window_as(Func::count(Expr::col("id")), together.clone(), "batch_size")
+        .expr_window_as(Func::sum(Expr::col("usd")), together.clone(), "total_usd")
         .expr_window_as(
-            Func::cust("bool_or").arg(Expr::col("due")),
+            Func::min(Expr::col("pending_since")),
+            together.clone(),
+            "oldest",
+        )
+        .expr_window_as(
+            Func::cust("bool_or").arg(Expr::col("urgent")),
             together,
-            "batch_due",
+            "urgent",
         )
         .from_subquery(eligible, "eligible")
         .to_owned();
@@ -173,11 +190,16 @@ pub async fn due(
         .from_subquery(batches, "batches")
         .cond_where(
             Condition::any()
-                .add(Expr::col("batch_size").gte(FULL_BATCH))
-                .add(Expr::col("batch_due")),
+                .add(Expr::col("batch_size").gte(super::BATCH_SIZE as i64))
+                .add(Expr::col("urgent"))
+                .add(
+                    Expr::col("total_usd")
+                        .gte(threshold.clone())
+                        .and(Expr::col("oldest").lte(from_now(-wait))),
+                ),
         )
-        .order_by("asset", Order::Asc)
-        .order_by("usd", Order::Desc)
+        .order_by_expr(Expr::cust("LEAST(value_rank, age_rank)"), Order::Asc)
+        .order_by("pending_since", Order::Asc)
         .order_by("id", Order::Asc)
         .limit(MAX_ROWS)
         .to_owned();

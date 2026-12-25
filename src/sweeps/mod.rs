@@ -69,6 +69,53 @@ fn batch_len(rows: &[Candidate]) -> usize {
         .unwrap_or(target)
 }
 
+fn plan_batches(rows: &mut [Candidate]) -> Vec<Vec<&Candidate>> {
+    rows.sort_by(|a, b| {
+        a.item
+            .contract
+            .cmp(&b.item.contract)
+            .then_with(|| b.usd.cmp(&a.usd))
+    });
+    // Reserve contiguous slots for each asset, then deal its largest balances
+    // across the batches that hold it before filling their second slots.
+    let mut slots = Vec::with_capacity(rows.len());
+    let mut batches = Vec::new();
+    let mut remaining = &rows[..];
+    while !remaining.is_empty() {
+        let (chunk, rest) = remaining.split_at(batch_len(remaining));
+        for asset in chunk.chunk_by(|a, b| a.item.contract == b.item.contract) {
+            for index in 0..asset.len() {
+                slots.push((asset[0].item.contract, index, batches.len()));
+            }
+        }
+        batches.push(Vec::with_capacity(chunk.len()));
+        remaining = rest;
+    }
+    slots.sort_unstable();
+    for (row, (_, _, batch)) in rows.iter().zip(slots) {
+        batches[batch].push(row);
+    }
+    batches
+}
+
+// Use the last estimate's average cost to choose a smaller trial batch.
+// Only a fresh estimate for the exact transaction can authorize submission.
+fn trim_for_fee(group: &mut Vec<&Candidate>, cost: &BigDecimal, fee_bps: i32) {
+    let count = group.len();
+    let scaled_cost = cost * 10_000;
+    group.sort_by(|a, b| b.usd.cmp(&a.usd));
+    let mut total = BigDecimal::from(0);
+    let mut keep = 0;
+    for (index, entry) in group.iter().take(count - 1).enumerate() {
+        total += &entry.usd;
+        if &total * fee_bps * count as u32 >= &scaled_cost * (index + 1) as u32 {
+            keep = index + 1;
+        }
+    }
+    group.truncate(keep);
+    group.sort_by_key(|entry| entry.item.contract);
+}
+
 async fn submit(
     app: &App,
     items: &[Item],
@@ -121,13 +168,9 @@ async fn sweep_chain(
         let mut enabled = flags.into_iter();
         batch.retain(|_| enabled.next() == Some(true));
     }
-    let mut rows = batch.as_slice();
-    let mut pending = Vec::new();
-    while !rows.is_empty() {
-        let (chunk, rest) = rows.split_at(batch_len(rows));
-        rows = rest;
-        pending.push(chunk);
-        while let Some(group) = pending.pop() {
+    for chunk in plan_batches(&mut batch) {
+        let mut pending = vec![chunk];
+        while let Some(mut group) = pending.pop() {
             let items: Vec<_> = group.iter().map(|entry| entry.item.clone()).collect();
             let mut tx = transaction(network, &items)?;
             match chain::rpc(app, chain, "eth_estimateGas", json!([tx])).await {
@@ -135,9 +178,9 @@ async fn sweep_chain(
                 Err(error) if error.is::<chain::EstimateReverted>() => {
                     // Split only before signing. A network outage must not trigger a retry tree.
                     if group.len() > 1 {
-                        let (left, right) = group.split_at(group.len() / 2);
+                        let right = group.split_off(group.len() / 2);
                         pending.push(right);
-                        pending.push(left);
+                        pending.push(group);
                     } else {
                         let id = &group[0].item.id;
                         candidates::defer(&app.db, &[id]).await?;
@@ -152,7 +195,11 @@ async fn sweep_chain(
                 / BigDecimal::from(10u64.pow(18))
                 / &group[0].gas_rate;
             let usd: BigDecimal = group.iter().map(|entry| &entry.usd).sum();
-            if cost * 10_000 > usd * config.fee_bps {
+            if &cost * 10_000 > usd * config.fee_bps {
+                trim_for_fee(&mut group, &cost, config.fee_bps);
+                if !group.is_empty() {
+                    pending.push(group);
+                }
                 continue;
             }
             if let Err(error) = submit(app, &items, tx, &fees, true).await {
@@ -219,34 +266,64 @@ mod tests {
     use alloy::primitives::{Address, B256};
     use storage::bytes::Bytes32;
 
-    #[test]
-    fn prefer_whole_assets_without_adding_transactions() {
-        let make = |i: usize| Candidate {
+    fn candidate(i: usize, asset: u8, usd: i32) -> Candidate {
+        Candidate {
             item: Item {
                 id: i.to_string(),
                 chain: 1,
                 salt: Bytes32(B256::ZERO),
-                contract: storage::bytes::Address(Address::repeat_byte(u8::from(i >= 8))),
+                contract: storage::bytes::Address(Address::repeat_byte(asset)),
             },
-            usd: 1.into(),
+            usd: usd.into(),
             gas_rate: 1.into(),
-        };
-        let rows: Vec<_> = (0..=32).map(make).collect();
+        }
+    }
+
+    #[test]
+    fn prefer_whole_assets_without_adding_transactions() {
+        let mut rows: Vec<_> = (0..=32)
+            .map(|i| candidate(i, u8::from(i >= 8), 1))
+            .collect();
         assert_eq!(batch_len(&rows[..16]), 16);
         assert_eq!(batch_len(&rows[..24]), 8);
         assert_eq!(batch_len(&rows[8..25]), 9);
         assert_eq!(batch_len(&rows[..32]), 16);
         for size in 1..=rows.len() {
-            let mut remaining = &rows[..size];
-            let mut batches = 0;
-            while !remaining.is_empty() {
-                let len = batch_len(remaining);
-                assert!((1..=16).contains(&len));
-                remaining = &remaining[len..];
-                batches += 1;
-            }
-            assert_eq!(batches, size.div_ceil(16));
+            let batches = plan_batches(&mut rows[..size]);
+            assert_eq!(batches.len(), size.div_ceil(16));
+            assert!(batches.iter().all(|group| (1..=16).contains(&group.len())));
+            let ids: std::collections::HashSet<_> =
+                batches.iter().flatten().map(|row| &row.item.id).collect();
+            assert_eq!(ids.len(), size);
         }
+    }
+
+    #[test]
+    fn share_larger_balances_across_batches_of_the_same_asset() {
+        let mut rows: Vec<_> = (0..32)
+            .map(|i| candidate(i, 1, if i < 4 { 100 } else { 2 }))
+            .collect();
+        let batches = plan_batches(&mut rows);
+        assert_eq!(batches.len(), 2);
+        for group in batches {
+            assert_eq!(group.iter().map(|row| &row.usd).sum::<BigDecimal>(), 228);
+        }
+    }
+
+    #[test]
+    fn over_budget_batch_retries_a_strictly_smaller_subset() {
+        let rows = [
+            candidate(0, 1, 1),
+            candidate(1, 2, 100),
+            candidate(2, 1, 10),
+        ];
+        let mut group: Vec<_> = rows.iter().collect();
+        // $1.20 over three balances projects $0.80 for two and $0.40 for one.
+        trim_for_fee(&mut group, &BigDecimal::new(120.into(), 2), 50);
+        assert_eq!(group.len(), 1);
+        assert_eq!(group[0].usd, 100);
+        trim_for_fee(&mut group, &1.into(), 50);
+        assert!(group.is_empty());
     }
 
     #[test]

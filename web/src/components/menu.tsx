@@ -68,7 +68,9 @@ export function Choice({
       items={options.map((v) => ({
         label: t(v),
         active: value === v,
-        action: () => onChange(v),
+        action: () => {
+          if (v !== value) onChange(v);
+        },
       }))}
     />
   );

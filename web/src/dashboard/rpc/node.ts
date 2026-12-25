@@ -37,8 +37,12 @@ export type Inventory = {
 export type Network = Inventory["networks"][number];
 export type Payload = Record<string, unknown>;
 
-export const health = (n: Node) =>
-  !n.enabled ? "disabled" : n.requested ? "testing" : n.health;
+export function health(n: Node, monitoring = false) {
+  if (!n.enabled) return "disabled";
+  if (n.requested) return "testing";
+  if (n.health === "unknown") return monitoring ? "testing" : "untested";
+  return n.health;
+}
 export const protocol = (n: Node) =>
   n.url.startsWith("wss:") ? "WSS" : "HTTPS";
 export const title = (v: string) => v[0].toUpperCase() + v.slice(1);

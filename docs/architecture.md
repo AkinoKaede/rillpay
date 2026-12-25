@@ -27,7 +27,7 @@ flowchart LR
 | [src/blockchain](../src/blockchain) | Scanning, confirmations, RPC pool |
 | [src/sweeps](../src/sweeps) | Collecting funds, fee wallets |
 | [src/events](../src/events), [src/jobs](../src/jobs), [src/webhooks](../src/webhooks) | Events, durable jobs, deliveries |
-| [src/storage](../src/storage) | SeaORM entities and the [PostgreSQL schema](../src/storage/schema.sql) |
+| [src/storage](../src/storage) | SeaORM entities and [versioned PostgreSQL migrations](../src/storage/migration) |
 | [contracts](../contracts), [src/contracts](../src/contracts) | Solidity releases, standalone deployment CLI and verified database import |
 | [web/src](../web/src) | Payment checkout, embedded deposit widget and dashboard |
 
@@ -71,13 +71,18 @@ Jobs are stored in PostgreSQL. Redis only announces them, so a Redis outage dela
 
 ## Sweeps
 
-An operator can sweep a balance at any time. With automatic sweeps on, RillPay checks every 30 seconds and after new payments. A balance above the instance threshold is due when one of these is true:
+An operator can sweep an available balance at any time. With automatic sweeps on, RillPay checks every 30 seconds and when balances, rates or sweep settings change. Each network pools eligible balances across applications and assets. The worker attempts a sweep when any of these conditions holds.
 
-- It is worth at least 1,000 USD.
-- It has waited 5 minutes. A deposit account waits for 5 quiet minutes, 15 at most.
-- At least 8 balances on the same network are ready.
+- The network total reaches **Batch Threshold (USD)** and the oldest eligible balance has waited 5 minutes by default.
+- At least 16 balances are ready on the network.
+- A single balance is worth at least 1,000 USD.
+- A balance has waited 24 hours.
 
-Up to 16 balances from any applications on the same chain share one transaction. The worker groups identical assets where possible while minimizing transaction count. If estimation reverts, it splits the unsigned batch and retries each half. Isolated failures and disabled assets use exponential backoff from 1 to 64 minutes. Operators can retry manually. A sweep is postponed while gas is above the instance gas cap or the fee is too large a share of the value.
+A balance starts waiting when its first transfer arrives after the balance was zero. A deposit account becomes eligible after 5 quiet minutes or 15 minutes of continuous receipts by default. Large balances and balances waiting 24 hours bypass this quiet period. Pending confirmations, reservations and retry delays still apply.
+
+Each transaction carries up to 16 balances. The worker groups identical assets where possible and spreads larger balances of each asset across its batches. The gas price must meet the gas cap. For each transaction, the worker compares the estimated fee with the fee cap as a percentage of that transaction's total value. If the estimate is too high, the worker uses the average estimated cost per balance to select a smaller group of higher-value balances and estimates it again. Other balances stay pending. The 24-hour trigger also respects both caps.
+
+If estimation reverts, the worker splits the unsigned batch and retries each half. Isolated failures and disabled assets use exponential backoff from 1 to 64 minutes. Operators can retry manually.
 
 ## Contracts
 

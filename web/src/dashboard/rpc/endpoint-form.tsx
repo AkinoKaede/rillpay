@@ -75,7 +75,7 @@ export function EndpointForm({
       {selected?.keyed && (
         <label className="flex-row">
           <input type="checkbox" name="clear_key" />
-          {t("Delete")} API Key
+          {t("Delete API Key")}
         </label>
       )}
       <label className="flex-row">

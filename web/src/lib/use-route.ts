@@ -29,6 +29,8 @@ export type Route = {
   filter: DetailFilter;
   search: string;
   cursor: string;
+  /** The network open on the RPC page. */
+  chain?: number;
 };
 
 function read(): Route {
@@ -47,6 +49,7 @@ function read(): Route {
     filter,
     search: query.get("search")?.trim() ?? "",
     cursor: query.get("cursor") ?? "",
+    chain: Number(query.get("chain")) || undefined,
   };
 }
 
@@ -65,6 +68,7 @@ export function useRoute() {
       filter,
       search,
       cursor,
+      chain,
     }: Pick<Route, "page"> & Partial<Omit<Route, "page">>) => {
       const query = new URLSearchParams();
       if (page !== "Dashboard") query.set("page", slug(page));
@@ -73,6 +77,7 @@ export function useRoute() {
         if (value) query.set(key, value);
       if (search) query.set("search", search);
       if (cursor) query.set("cursor", cursor);
+      if (chain) query.set("chain", String(chain));
       history.pushState(null, "", query.size ? `/?${query.toString()}` : "/");
       setRoute(read());
       scrollTo(0, 0);

@@ -6,8 +6,8 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use sea_orm::{
     ActiveValue::Set,
-    ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, SelectExt, TransactionTrait,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, SelectExt, TransactionTrait,
     prelude::DateTimeWithTimeZone,
     sea_query::{Expr, ExprTrait, Func, OnConflict},
 };
@@ -148,6 +148,16 @@ pub async fn complete(
     Ok(())
 }
 
+/// How many deliveries used up their attempts. Redelivering one takes it off the count.
+pub async fn exhausted(db: &impl ConnectionTrait, application_id: &str) -> Result<u64> {
+    let failed = queue::Entity::find()
+        .inner_join(outbox::Entity)
+        .filter(queue::Column::Consumer.eq("webhooks"))
+        .filter(queue::Column::State.eq("dead"))
+        .filter(outbox::Column::ApplicationId.eq(application_id));
+    Ok(sea_orm::PaginatorTrait::count(failed, db).await?)
+}
+
 /// Page through an application's deliveries, including older events of one order.
 pub async fn history(db: &DatabaseConnection, application_id: &str, data: &Value) -> Result<Value> {
     use sea_orm::{Condition, sea_query::extension::postgres::PgExpr};
@@ -167,6 +177,13 @@ pub async fn history(db: &DatabaseConnection, application_id: &str, data: &Value
             );
         }
         query = query.filter(matches);
+    }
+    if let Some(state) = data["state"].as_str().filter(|s| !s.is_empty()) {
+        ensure!(
+            ["pending", "running", "retry", "succeeded", "dead"].contains(&state),
+            "INVALID_INPUT"
+        );
+        query = query.filter(queue::Column::State.eq(state));
     }
     if let Some(cursor) = data["cursor"].as_str().filter(|s| !s.is_empty()) {
         let before: i64 = cursor.parse().context("INVALID_CURSOR")?;

@@ -241,6 +241,7 @@ async fn find(app: &App, application_id: &str, id: &str) -> Result<Order> {
     Ok(match order.kind.as_str() {
         "payment" => Order::Payment {
             common,
+            expires_at: order.expires_at.map(|end| end.to_utc()),
             amount: order.amount.normalized().to_plain_string(),
             paid,
             tolerance: order.tolerance.normalized().to_plain_string(),

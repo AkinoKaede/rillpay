@@ -1,7 +1,10 @@
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Address } from "@/components/address";
 import { chainName } from "@/components/asset-icon";
+import { Choice } from "@/components/menu";
 import { Table } from "@/components/table";
 import { t } from "@/i18n";
 import type { Dashboard as Data } from "@/lib/types";
@@ -25,85 +28,106 @@ export function Assets({
   show: (label: string) => void;
   setResult: (value: Record<string, string>) => void;
 }) {
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("Any Status");
+  const term = search.trim().toLowerCase();
+  const assets = data.assets.filter(
+    (a) =>
+      `${plainLabel(a)} ${a.contract}`.toLowerCase().includes(term) &&
+      (status === "Any Status" ||
+        (status === "Enabled") === (a.connected && a.enabled)),
+  );
   return (
-    <Table
-      label="Assets"
-      headers={[
-        "Asset",
-        "Network",
-        "Contract Address",
-        "Minimum Deposit",
-        "Status",
-        "",
-      ]}
-      empty={!data.assets.length}
-      emptyText="No Assets Yet"
-    >
-      {data.assets.map((a) => (
-        <tr key={a.id}>
-          <td>{assetLabel(data, a.id)}</td>
-          <td>{chainName(a.chain)}</td>
-          <td>
-            {/^0x0+$/.test(a.contract) ? (
-              t("Native")
-            ) : (
-              <Address value={a.contract} />
-            )}
-          </td>
-          <td>
-            <span className="flex items-center gap-1">
-              {a.min_deposit} {a.symbol}
-              {owner && (
+    <>
+      <div className="toolbar">
+        <Input
+          type="search"
+          aria-label={t("Asset, Network or Contract Address")}
+          placeholder={t("Asset, Network or Contract Address")}
+          spellCheck={false}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <Choice
+          label="Status"
+          value={status}
+          options={["Any Status", "Enabled", "Disabled"]}
+          onChange={setStatus}
+        />
+      </div>
+      <Table
+        stacked
+        label="Assets"
+        headers={["Asset", "Contract Address", "Minimum Deposit", "Status", ""]}
+        empty={!assets.length}
+        emptyText={data.assets.length ? "No Matches" : "No Assets Yet"}
+      >
+        {assets.map((a) => (
+          <tr key={a.id}>
+            <td>{assetLabel(data, a.id)}</td>
+            <td data-label={t("Contract Address")}>
+              {/^0x0+$/.test(a.contract) ? (
+                t("Native")
+              ) : (
+                <Address value={a.contract} />
+              )}
+            </td>
+            <td data-label={t("Minimum Deposit")}>
+              <span className="flex items-center gap-1">
+                {a.min_deposit} {a.symbol}
+                {owner && (
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={t("Edit Minimum Deposit") + " " + plainLabel(a)}
+                    onClick={() => {
+                      setResult({
+                        id: a.id,
+                        label: plainLabel(a),
+                        amount: a.min_deposit,
+                        unit: a.symbol,
+                      });
+                      show("Edit Minimum Deposit");
+                    }}
+                  >
+                    <Pencil />
+                  </Button>
+                )}
+              </span>
+            </td>
+            <td data-label={t("Status")}>
+              {a.connected ? (
+                <Switch
+                  aria-label={plainLabel(a)}
+                  disabled={!owner}
+                  checked={a.enabled}
+                  onCheckedChange={(enabled) =>
+                    act("asset", { id: a.id, enabled })
+                  }
+                />
+              ) : (
+                <small>{t("Offline")}</small>
+              )}
+            </td>
+            <td>
+              {owner && !a.preset && (
                 <Button
-                  size="icon-sm"
+                  size="icon"
                   variant="ghost"
-                  aria-label={t("Edit Minimum Deposit") + " " + a.id}
+                  aria-label={t("Remove Asset") + " " + plainLabel(a)}
+                  title={t("Remove Asset")}
                   onClick={() => {
-                    setResult({
-                      id: a.id,
-                      amount: a.min_deposit,
-                      unit: a.symbol,
-                    });
-                    show("Edit Minimum Deposit");
+                    setResult({ id: a.id, label: plainLabel(a) });
+                    show("Remove Asset");
                   }}
                 >
-                  <Pencil />
+                  <Trash2 />
                 </Button>
               )}
-            </span>
-          </td>
-          <td>
-            {a.connected ? (
-              <Switch
-                aria-label={plainLabel(a)}
-                disabled={!owner}
-                checked={a.enabled}
-                onCheckedChange={(enabled) =>
-                  act("asset", { id: a.id, enabled })
-                }
-              />
-            ) : (
-              <small>{t("Offline")}</small>
-            )}
-          </td>
-          <td>
-            {owner && !a.preset && (
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label={t("Remove Asset") + " " + plainLabel(a)}
-                title={t("Remove Asset")}
-                onClick={() => {
-                  setResult({ id: a.id, label: plainLabel(a) });
-                  show("Remove Asset");
-                }}
-              >
-                <Trash2 />
-              </Button>
-            )}
-          </td>
-        </tr>
-      ))}
-    </Table>
+            </td>
+          </tr>
+        ))}
+      </Table>
+    </>
   );
 }

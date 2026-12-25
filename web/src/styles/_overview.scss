@@ -13,10 +13,10 @@
 }
 form.toolbar {
   flex-direction: row;
-  > input {
-    flex: 0 1 340px;
-    min-width: 0;
-  }
+}
+.toolbar > input {
+  flex: 0 1 340px;
+  min-width: 0;
 }
 .toolbar > input,
 .toolbar > select,

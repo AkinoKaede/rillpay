@@ -13,6 +13,8 @@ export type Summary = {
   previous: Stats;
   review: number;
   accumulating: number;
+  /** Webhook deliveries that used up their attempts, over all time. */
+  failed_webhooks: number;
   pending: {
     usd: string;
     missing: number;
@@ -38,6 +40,7 @@ export type Summary = {
     fiat: string;
     amount: string;
     created: string;
+    expires_at: string | null;
     status: string;
   }[];
   networks: NetworkStatus[];

@@ -1,5 +1,6 @@
 import { ArrowUpRight, ChevronRight } from "lucide-react";
-import { Badge, Table } from "@/components/table";
+import { Table } from "@/components/table";
+import { OrderBadge } from "../orders";
 import { Button } from "@/components/ui/button";
 import { amount, date, t } from "@/i18n";
 import type { Summary } from "./types";
@@ -44,7 +45,7 @@ export function RecentOrders({
             </td>
             <td data-label={t("Amount")}>{amount(o.amount, o.fiat)}</td>
             <td data-label={t("Status")}>
-              <Badge status={o.status} />
+              <OrderBadge order={o} />
             </td>
             <td data-label={t("Created")}>{date(o.created)}</td>
           </tr>

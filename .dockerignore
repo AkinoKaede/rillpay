@@ -15,7 +15,6 @@
 !resources/application-api.md
 !scripts/local-ports.ts
 !src/**/*.rs
-!src/storage/schema.sql
 !web/package.json
 !web/index.html
 !web/tsconfig.json

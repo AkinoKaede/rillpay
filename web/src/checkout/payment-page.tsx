@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { embeddedPayment } from "@/lib/embed";
-import { CheckCircle2, CircleSlash, Clock } from "lucide-react";
+import { CheckCircle2, CircleSlash, Clock, ClockAlert } from "lucide-react";
 import { Copy } from "@/components/address";
 import { Button } from "@/components/ui/button";
 import { amount, locale, msg, received, t } from "@/i18n";
 import type { Checkout, User } from "@/lib/types";
+import { useOrderExpiry } from "@/lib/use-order-expiry";
 import { AddressPanel } from "./address-panel";
 import { AssetPicker } from "./asset-picker";
 import { Countdown } from "./countdown";
@@ -87,11 +88,17 @@ export function PaymentPage({
   const { order, quote, assets, slots } = data;
   const pending = data.pending_transactions;
   const settled = data.recent_transactions;
-  const open = order.status === "open";
+  const elapsed = useOrderExpiry(order);
+  const expired = order.status === "open" && (elapsed || order.expired);
+  const started = Number(order.paid) > 0;
+  const inProgress =
+    started ||
+    pending.length > 0 ||
+    settled.some((entry) => entry.accumulating);
+  const open = order.status === "open" && (!expired || inProgress);
   const due = quote?.amount_to_send ?? "0";
   const covered = !!quote && pending.length > 0 && due === "0";
   const paying = open && !covered;
-  const started = Number(order.paid) > 0;
   const total = amount(order.amount, order.fiat);
   const headline = open && started ? received(order.paid, order.fiat) : total;
   return (
@@ -109,8 +116,30 @@ export function PaymentPage({
             )}
           </strong>
           <p>{order.id}</p>
+          {paying && order.expires_at && !expired && (
+            <div className="payment-deadline">
+              <Clock size={15} aria-hidden="true" />
+              {t("Time Left to Pay")}
+              <Countdown until={order.expires_at} done={refresh} />
+            </div>
+          )}
+          {expired && inProgress && (
+            <div className="notice payment-expiry" role="status">
+              <ClockAlert size={18} aria-hidden="true" />
+              <div>
+                <b>{t("Order Expired")}</b>
+                <p>
+                  {covered
+                    ? t("Late payments may require merchant review.")
+                    : t(
+                        "You can still complete this payment. Late payments may require merchant review.",
+                      )}
+                </p>
+              </div>
+            </div>
+          )}
         </Head>
-        {!!assets.length && (
+        {open && !!assets.length && (
           <div className="funding-options">
             <AssetPicker
               assets={assets}
@@ -133,7 +162,18 @@ export function PaymentPage({
             </p>
           </div>
         )}
-        {!open && <Outcome order={order} />}
+        {expired && !inProgress && (
+          <div className="outcome" data-status="expired">
+            <ClockAlert size={44} aria-hidden="true" />
+            <h2 role="status">{t("Order Expired")}</h2>
+            <p>
+              {t(
+                "Get a new payment link. If you already sent funds, wait for confirmation.",
+              )}
+            </p>
+          </div>
+        )}
+        {order.status !== "open" && <Outcome order={order} />}
         {paying && !assets.length && <p>{t("No Payment Options")}</p>}
         {paying && !switching && !asset && !!assets.length && (
           <p className="choose">

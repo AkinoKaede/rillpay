@@ -212,6 +212,7 @@ pub async fn status(app: &App) -> Result<Vec<Value>> {
     let mut heights = policies::Entity::find()
         .select_only()
         .columns([policies::Column::Chain, policies::Column::Seen])
+        .filter(policies::Column::SeenHash.is_not_null())
         .into_tuple::<(i32, i64)>()
         .all(&app.db)
         .await?
@@ -242,8 +243,13 @@ pub async fn status(app: &App) -> Result<Vec<Value>> {
             .and_then(|value| serde_json::from_str::<Value>(value).ok())
             .unwrap_or_default();
         let height = heights.get(&net.id);
+        let stale = sample["updated"]
+            .as_str()
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .is_some_and(|at| at < Utc::now() - chrono::Duration::seconds(20));
         result.push(json!({
             "chain":net.id,"updated":sample["updated"],"head":sample["height"],"height":height,
+            "stale":stale,
             "success":counts.success,"failure":counts.failure,
             "latency":counts.ms.checked_div(counts.success+counts.failure)
         }));

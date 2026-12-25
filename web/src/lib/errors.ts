@@ -12,6 +12,7 @@ const explanations: Record<string, string> = {
   CONFLICT: "This conflicts with an existing record.",
   APPLICATION_DISABLED:
     "Payments are turned off for this application. Do not send funds.",
+  INVALID_CURSOR: "This page of the list is not available. Clear the filter.",
   CLOSED: "This order is already closed.",
   TOO_MANY_REQUESTS: "Too many requests. Wait a minute and try again.",
   LOGIN_FAILED: "Sign-in failed. Check your username, password and code.",

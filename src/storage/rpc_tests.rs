@@ -1,0 +1,53 @@
+use super::{create_schema, entity::rpc_nodes, migration::Migrator};
+use crate::blockchain::pool;
+use anyhow::{Result, ensure};
+use sea_orm::{ConnectionTrait, Database, EntityTrait, PaginatorTrait, QueryOrder};
+use sea_orm_migration::MigratorTrait;
+
+#[tokio::test]
+#[ignore = "requires the isolated pnpm test:local environment"]
+async fn upgrade_unversioned_nodes_and_reseed_concurrently() -> Result<()> {
+    ensure!(std::env::var("RILLPAY_TEST_INSTANCE")? == "1");
+    let mut url = url::Url::parse(&std::env::var("DATABASE_URL")?)?;
+    let admin = Database::connect(url.as_str()).await?;
+    admin
+        .execute_unprepared("CREATE DATABASE rpc_tests")
+        .await?;
+    url.set_path("/rpc_tests");
+    let db = Database::connect(url.as_str()).await?;
+    Migrator::up(&db, Some(1)).await?;
+    db.execute_unprepared(
+        "DROP TABLE seaql_migrations;
+         INSERT INTO rpc_networks (chain, monitoring, warning_runs, min_balance)
+            VALUES (56, true, 20, 0), (8453, true, 20, 0);
+         INSERT INTO rpc_nodes (chain,url,source,provider,purpose,weight,pinned,enabled,
+            requested,removed,health,capabilities,failures,revision)
+         SELECT chain,'https://node.test',source,'node.test','read',weight,false,true,
+            false,removed,'unknown','[]',0,0
+         FROM (VALUES (56,'seed',1,false), (56,'seed',1,true),
+                      (8453,'manual',8,false), (8453,'seed',1,false))
+         AS old(chain,source,weight,removed);",
+    )
+    .await?;
+    db.execute_unprepared("UPDATE rpc_nodes SET credential = 'fixture' WHERE chain = 8453")
+        .await?;
+    assert!(create_schema(&db).await.is_err());
+    assert_eq!(rpc_nodes::Entity::find().count(&db).await?, 4);
+    db.execute_unprepared("UPDATE rpc_nodes SET credential = NULL WHERE source = 'seed'")
+        .await?;
+    tokio::try_join!(create_schema(&db), create_schema(&db))?;
+    let rows = rpc_nodes::Entity::find()
+        .order_by_asc(rpc_nodes::Column::Chain)
+        .all(&db)
+        .await?;
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].removed);
+    assert_eq!(rows[1].weight, 8);
+    assert!(rows[1].credential.is_some());
+    pool::seed(&db).await?;
+    let count = rpc_nodes::Entity::find().count(&db).await?;
+    tokio::try_join!(pool::seed(&db), pool::seed(&db))?;
+    assert_eq!(rpc_nodes::Entity::find().count(&db).await?, count);
+    assert!(Migrator::get_pending_migrations(&db).await?.is_empty());
+    Ok(())
+}

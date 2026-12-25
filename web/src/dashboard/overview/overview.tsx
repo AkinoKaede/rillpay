@@ -38,11 +38,13 @@ export function Overview({
   applicationId,
   owner,
   openFees,
+  openNetwork,
   go,
 }: {
   applicationId: string;
   owner: boolean;
   openFees: () => void;
+  openNetwork: (chain?: number) => void;
   go: Go;
 }) {
   const choice = usePeriod();
@@ -76,10 +78,13 @@ export function Overview({
         {tools}
         {valid && !query.error ? (
           <LoadingOverview />
+        ) : valid ? (
+          <div className="empty">
+            <span role="alert">{explain(query.error)}</span>
+            <Button onClick={() => query.refetch()}>{t("Retry")}</Button>
+          </div>
         ) : (
-          <p role="status">
-            {valid ? explain(query.error) : t("Invalid Range")}
-          </p>
+          <p role="status">{t("Invalid Range")}</p>
         )}
       </>
     );
@@ -135,6 +140,19 @@ export function Overview({
           <TriangleAlert size={18} />
           <b>
             {t("Payments to Review")}: {data.review.toLocaleString(locale)}
+          </b>
+          <ChevronRight size={16} />
+        </button>
+      )}
+      {owner && data.failed_webhooks > 0 && (
+        <button
+          className="notice attention"
+          onClick={() => go("Webhook Deliveries", { status: "dead" })}
+        >
+          <TriangleAlert size={18} />
+          <b>
+            {t("Undelivered Webhooks")}:{" "}
+            {data.failed_webhooks.toLocaleString(locale)}
           </b>
           <ChevronRight size={16} />
         </button>
@@ -223,7 +241,7 @@ export function Overview({
           <OrderStatistics {...{ data, series, go }} />
           <NetworkHealth
             networks={data.networks}
-            open={owner ? () => go("RPC") : undefined}
+            open={owner ? openNetwork : undefined}
           />
           {owner && <Wallets open={openFees} />}
         </div>

@@ -46,6 +46,22 @@ html:has(.checkout.embedded, .deposit-widget) {
 .pay-head {
   padding: 23px 24px 22px;
   text-align: center;
+  .payment-deadline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 14px;
+    font-size: 13px;
+    color: var(--color-muted-foreground);
+    time {
+      color: var(--color-foreground);
+      font-weight: 600;
+    }
+  }
+  .payment-expiry {
+    margin-top: 16px;
+    text-align: start;
+  }
   .eyebrow {
     width: fit-content;
     margin: 0 auto 10px;
@@ -207,6 +223,9 @@ html:has(.checkout.embedded, .deposit-widget) {
   &[data-status="confirming"] > svg {
     color: #737373;
   }
+  &[data-status="expired"] > svg {
+    color: var(--color-warning);
+  }
   &[data-status="paid"] {
     overflow-wrap: anywhere;
     > svg {
@@ -365,6 +384,9 @@ body:has(.deposit-widget, .checkout.embedded) {
     }
     .pay-main {
       min-height: 565px;
+      &:has(> [data-status="expired"]) {
+        min-height: 300px;
+      }
       > :first-child {
         border-top: 0;
       }

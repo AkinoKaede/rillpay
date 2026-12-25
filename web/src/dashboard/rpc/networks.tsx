@@ -2,9 +2,10 @@ import { chainName, NetworkIcon } from "@/components/asset-icon";
 import { Badge, Table } from "@/components/table";
 import { Button } from "@/components/ui/button";
 import { date, t } from "@/i18n";
-import { chainState } from "../network-status";
-import { health, latency, modeLabels, protocol, type Inventory } from "./node";
+import { chainState, lag, successRate, urgency } from "../network-status";
+import { health, latency, modeLabels, type Inventory } from "./node";
 
+/** Every network with its health, the ones that need attention first. */
 export function Networks({
   data,
   search,
@@ -14,103 +15,80 @@ export function Networks({
   search: string;
   open: (chain: number) => void;
 }) {
-  const networks = data.networks.filter((n) =>
-    (chainName(n.chain) + " " + n.chain).toLowerCase().includes(search),
-  );
+  const local = new Map(data.local.map((row) => [row.chain, row]));
+  const rank = (chain: number) => {
+    const row = local.get(chain);
+    return row ? urgency(row) : Infinity;
+  };
+  const networks = data.networks
+    .filter((n) =>
+      (chainName(n.chain) + " " + n.chain).toLowerCase().includes(search),
+    )
+    .sort((a, b) => rank(a.chain) - rank(b.chain) || a.chain - b.chain);
   return (
-    <>
-      <h3>{t("Networks")}</h3>
-      <Table
-        label="Networks"
-        emptyText="No Matches"
-        headers={[
-          "Network",
-          "Candidates",
-          "Healthy",
-          "Providers",
-          "HTTPS / WSS",
-          "Confirmations",
-          "Monitoring",
-          "",
-        ]}
-        empty={!networks.length}
-      >
-        {networks.map((n) => {
-          const candidates = data.nodes.filter((v) => v.chain === n.chain);
-          const http = candidates.filter((v) => protocol(v) === "HTTPS").length;
-          return (
-            <tr key={n.chain}>
-              <td>
-                <button className="net-label" onClick={() => open(n.chain)}>
-                  <NetworkIcon chain={n.chain} />
-                  {chainName(n.chain)} <small>#{n.chain}</small>
-                </button>
-              </td>
-              <td>{candidates.length}</td>
-              <td>
-                {candidates.filter((v) => health(v) === "healthy").length}
-              </td>
-              <td>{new Set(candidates.map((v) => v.provider)).size}</td>
-              <td>
-                {http} / {candidates.length - http}
-              </td>
-              <td>
-                {n.mode === "confirmations" ? n.depth : t(modeLabels[n.mode])}
-              </td>
-              <td>{t(n.monitoring ? "Enabled" : "Disabled")}</td>
-              <td>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => open(n.chain)}
-                >
-                  {t("Manage")}
-                </Button>
-              </td>
-            </tr>
-          );
-        })}
-      </Table>
-      <h3>{t("RPC Health")}</h3>
-      <Table
-        label="RPC Health"
-        headers={[
-          "Network",
-          "Status",
-          "Head",
-          "Scanned",
-          "Lag",
-          "Latency",
-          "Success Rate",
-          "Updated",
-        ]}
-        empty={!data.local.length}
-        emptyText="No Networks Yet"
-      >
-        {data.local.map((n) => (
+    <Table
+      stacked
+      label="Networks"
+      emptyText={data.networks.length ? "No Matches" : "No Networks Yet"}
+      headers={[
+        "Network",
+        "Status",
+        "Healthy Endpoints",
+        "Lag",
+        "Success Rate",
+        "Confirmations",
+        "Monitoring",
+        "",
+      ]}
+      empty={!networks.length}
+    >
+      {networks.map((n) => {
+        const nodes = data.nodes.filter((v) => v.chain === n.chain);
+        const row = local.get(n.chain);
+        return (
           <tr key={n.chain}>
-            <td>{chainName(n.chain)}</td>
             <td>
-              <Badge status={chainState(n)} />
+              <button className="net-label" onClick={() => open(n.chain)}>
+                <NetworkIcon chain={n.chain} />
+                {chainName(n.chain)} <small>#{n.chain}</small>
+              </button>
             </td>
-            <td>{n.head ?? "—"}</td>
-            <td>{n.height ?? "—"}</td>
+            <td data-label={t("Status")}>
+              {row ? <Badge status={chainState(row)} /> : "—"}
+              {row?.updated && chainState(row) !== "healthy" && (
+                <small>{date(row.updated)}</small>
+              )}
+            </td>
+            <td data-label={t("Healthy Endpoints")}>
+              {nodes.filter((v) => health(v) === "healthy").length} /{" "}
+              {nodes.length}
+            </td>
+            <td data-label={t("Lag")}>
+              {row ? lag(row) : "—"}
+              {row && (
+                <small>
+                  {row.height ?? "—"} / {row.head ?? "—"}
+                </small>
+              )}
+            </td>
+            <td data-label={t("Success Rate")}>
+              {row ? successRate(row) : "—"}
+              {row && <small>{latency(row.latency)}</small>}
+            </td>
+            <td data-label={t("Confirmations")}>
+              {n.mode === "confirmations" ? n.depth : t(modeLabels[n.mode])}
+            </td>
+            <td data-label={t("Monitoring")}>
+              {t(n.monitoring ? "Enabled" : "Disabled")}
+            </td>
             <td>
-              {n.height != null && n.head != null ? n.head - n.height : "—"}
+              <Button variant="outline" size="sm" onClick={() => open(n.chain)}>
+                {t("Manage")}
+              </Button>
             </td>
-            <td>{latency(n.latency)}</td>
-            <td>
-              {n.success || n.failure
-                ? (
-                    ((n.success ?? 0) * 100) /
-                    ((n.success ?? 0) + (n.failure ?? 0))
-                  ).toFixed(1) + "%"
-                : "—"}
-            </td>
-            <td>{n.updated ? date(n.updated) : "—"}</td>
           </tr>
-        ))}
-      </Table>
-    </>
+        );
+      })}
+    </Table>
   );
 }
