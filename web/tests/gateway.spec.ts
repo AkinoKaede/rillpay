@@ -1579,10 +1579,12 @@ test("A shared receiver credits each transfer once across network and address ch
     await page.unroute("**/api/admin/v1/retry-webhook");
   });
   await test.step("Owners manage networks and endpoints", async () => {
-    const headers = { origin };
-    const path = "/api/admin/v1/networks/56";
+    // Keep the API assertions separate from the browser's request budget.
+    const headers = { origin, "X-Forwarded-For": "203.0.113.42" };
+    const networks = `http://localhost:${apiPort}/api/admin/v1/networks`;
+    const path = networks + "/56";
     const setting = async () =>
-      (await (await page.request.get("/api/admin/v1/networks")).json()).find(
+      (await (await page.request.get(networks, { headers })).json()).find(
         (n: { chain: number }) => n.chain === 56,
       );
     const offered = async () =>
@@ -1947,10 +1949,13 @@ test("A shared receiver credits each transfer once across network and address ch
         });
         const checkout = "/api/checkout/v1/" + open.token;
         const failure = async (path: string, data: object) => {
-          const response = await page.request.post(path, {
-            headers: { origin },
-            data,
-          });
+          const response = await page.request.post(
+            `http://localhost:${apiPort}${path}`,
+            {
+              headers: { origin, "X-Forwarded-For": "203.0.113.43" },
+              data,
+            },
+          );
           expect(response.status()).toBe(403);
           return response.json();
         };
