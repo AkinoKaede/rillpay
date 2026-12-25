@@ -69,6 +69,32 @@ test("The splash holds still for reduced motion", async ({ page }) => {
   );
 });
 
+test("Checkout retries server errors without showing internal codes", async ({
+  page,
+}) => {
+  await closeOrder(page);
+  let attempts = 0;
+  await page.route("**/api/checkout/v1/test", (route) => {
+    attempts++;
+    if (attempts > 3) return route.fallback();
+    return route.fulfill({
+      status: attempts === 1 ? 500 : 503,
+      json: { error: attempts === 1 ? "INTERNAL_ERROR" : "RPC_ERROR" },
+    });
+  });
+  await page.goto("/pay/test");
+  const retry = page.getByRole("button", { name: "Try Again" });
+  await expect(retry).toBeVisible({ timeout: 10000 });
+  expect(attempts).toBe(3);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(
+    /INTERNAL_ERROR|RPC_ERROR/,
+  );
+  await retry.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(attempts).toBe(4);
+});
+
 test("An embedded payment has one loader at a time", async ({ page }) => {
   await closeOrder(page);
   const answer = await hold(page, "**/api/checkout/**");
@@ -96,6 +122,37 @@ test("An embedded payment has one loader at a time", async ({ page }) => {
   await expect(frame.locator(".loading-quote")).toBeVisible();
   answer();
   await expect(frame.getByRole("alert")).toBeVisible();
+});
+
+test("The deposit widget recovers silently after an RPC outage", async ({
+  page,
+}) => {
+  let attempts = 0;
+  await page.route("**/api/widget/v1/deposit", (route) => {
+    attempts++;
+    if (attempts === 1)
+      return route.fulfill({ status: 503, json: { error: "RPC_ERROR" } });
+    return route.fulfill({
+      json: {
+        assets: [],
+        quote: null,
+        currency: "USD",
+        expires_at: new Date(Date.now() + 900000).toISOString(),
+        recent_transactions: [],
+        pending_transactions: [],
+      },
+    });
+  });
+  await openShop(page);
+  await page.evaluate((url) => {
+    const frame = document.createElement("iframe");
+    frame.src = url;
+    document.body.append(frame);
+  }, origin + "/widget/deposit#test");
+  const widget = page.frameLocator("iframe");
+  await expect(widget.getByText("No Payment Options")).toBeVisible();
+  await expect(widget.getByRole("alert")).toHaveCount(0);
+  expect(attempts).toBe(2);
 });
 
 test("The deposit widget loads while its session is created", async ({

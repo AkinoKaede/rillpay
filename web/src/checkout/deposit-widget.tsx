@@ -5,7 +5,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { Address } from "@/components/address";
 import { Button } from "@/components/ui/button";
 import { msg, received, t } from "@/i18n";
-import { api } from "@/lib/api";
+import { api, retryPaymentRead, ServiceError } from "@/lib/api";
 import { copy } from "@/lib/clipboard";
 import { explain, report } from "@/lib/errors";
 import type {
@@ -113,7 +113,7 @@ function Session({
         ? previous
         : { ...previous, quote: null }),
     enabled: !expired,
-    retry: false,
+    retry: retryPaymentRead,
     gcTime: 0,
     refetchInterval: (q) =>
       ["NOT_FOUND", "CLOSED"].includes(q.state.error?.message ?? "")
@@ -148,6 +148,17 @@ function Session({
           "This account no longer accepts deposits. Do not send funds to its addresses.",
         )}
       </p>
+    );
+  if (error instanceof ServiceError)
+    return (
+      <div className="outcome">
+        <Button onClick={() => void refetch()}>{t("Try Again")}</Button>
+        {selected && (
+          <Button variant="outline" onClick={() => select("")}>
+            {msg.paymentOptions}
+          </Button>
+        )}
+      </div>
     );
   if (error)
     return (

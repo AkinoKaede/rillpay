@@ -6,7 +6,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     os::unix::fs::PermissionsExt,
     path::Path as FsPath,
-    sync::{LazyLock, OnceLock, atomic::AtomicBool},
+    sync::{
+        LazyLock, OnceLock,
+        atomic::{AtomicBool, AtomicUsize},
+    },
 };
 use url::{Host, Url};
 
@@ -62,6 +65,8 @@ pub struct Chain {
     /// First block that can contain a payment.
     pub start_block: i64,
     pub http: Vec<Endpoint>,
+    /// Last public endpoint that served a block-hash log query.
+    pub(super) log_provider: AtomicUsize,
     pub ws: Option<Url>,
     pub deployment: Value,
 }
@@ -206,6 +211,7 @@ pub fn load_local(dir: &FsPath) -> Result<Networks> {
             evm_id: LOCAL_CHAIN_ID,
             start_block: 1,
             http,
+            log_provider: AtomicUsize::new(0),
             ws,
             deployment,
         })?;
@@ -272,6 +278,7 @@ pub(crate) fn from_manifests(
             evm_id: net.chain_id.into(),
             start_block,
             http,
+            log_provider: AtomicUsize::new(0),
             ws,
             deployment,
         })?;

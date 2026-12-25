@@ -1,3 +1,9 @@
+export class ServiceError extends Error {}
+
+export function retryPaymentRead(failures: number, error: Error) {
+  return failures < 2 && error instanceof ServiceError;
+}
+
 export async function api<T = Record<string, string>>(
   action: string,
   data: unknown = {},
@@ -15,6 +21,7 @@ export async function api<T = Record<string, string>>(
       error?: string;
     } | null;
     const error = body?.error ?? "Service Unavailable";
+    if (response.status >= 500) throw new ServiceError(error);
     if (error === "UNAUTHORIZED" && action === "overview") location.reload();
     throw Error(error);
   }

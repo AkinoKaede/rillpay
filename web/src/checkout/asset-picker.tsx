@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Check, ChevronRight } from "lucide-react";
 import { Address } from "@/components/address";
 import { chainName, Icon, NetworkIcon } from "@/components/asset-icon";
-import { t } from "@/i18n";
+import { msg, t } from "@/i18n";
 import type { Asset } from "@/lib/types";
 
 type Choice = Pick<Asset, "id" | "chain" | "symbol" | "contract">;
@@ -19,6 +19,66 @@ export function AssetPicker({
   disabled?: boolean;
 }) {
   const [coin, setCoin] = useState("");
+  if (assets.length === 1) {
+    const only = assets[0];
+    return (
+      <div className="options single">
+        <Icon asset={only} />
+        <strong>{only.symbol}</strong>
+        <span>{chainName(only.chain)}</span>
+      </div>
+    );
+  }
+
+  const direct = assets.length <= 4;
+
+  function renderChoices(choices: Choice[]) {
+    return choices.map((asset) => {
+      const duplicate = choices.some(
+        (other) =>
+          other.id !== asset.id &&
+          other.symbol === asset.symbol &&
+          other.chain === asset.chain,
+      );
+      const current = asset.id === selected?.id;
+      const network = chainName(asset.chain);
+      return (
+        <button
+          type="button"
+          key={asset.id}
+          aria-pressed={current}
+          disabled={disabled}
+          onClick={() => choose(asset.id)}
+        >
+          {direct ? (
+            <Icon asset={asset} />
+          ) : (
+            <NetworkIcon chain={asset.chain} />
+          )}
+          <span>
+            {direct ? asset.symbol : network}
+            {direct && <small>{network}</small>}
+            {duplicate && (
+              <small>
+                <Address value={asset.contract} copyable={false} />
+              </small>
+            )}
+          </span>
+          {current ? <Check size={17} /> : <ChevronRight size={17} />}
+        </button>
+      );
+    });
+  }
+
+  if (direct) {
+    return (
+      <div className="options">
+        <h3>{msg.paymentOptions}</h3>
+        <div className="asset-grid direct">{renderChoices(assets)}</div>
+      </div>
+    );
+  }
+
   const groups = new Map<string, Choice[]>();
   for (const asset of assets) {
     const group = groups.get(asset.symbol);
@@ -65,32 +125,7 @@ export function AssetPicker({
             className="asset-grid networks"
             data-count={Math.min(maxNetworks, 4)}
           >
-            {networks.map((asset) => {
-              const duplicate = networks.some(
-                (other) => other.id !== asset.id && other.chain === asset.chain,
-              );
-              const current = asset.id === selected?.id;
-              return (
-                <button
-                  type="button"
-                  key={asset.id}
-                  aria-pressed={current}
-                  disabled={disabled}
-                  onClick={() => choose(asset.id)}
-                >
-                  <NetworkIcon chain={asset.chain} />
-                  <span>
-                    {chainName(asset.chain)}
-                    {duplicate && (
-                      <small>
-                        <Address value={asset.contract} copyable={false} />
-                      </small>
-                    )}
-                  </span>
-                  {current ? <Check size={17} /> : <ChevronRight size={17} />}
-                </button>
-              );
-            })}
+            {renderChoices(networks)}
           </div>
         </>
       )}

@@ -57,8 +57,7 @@ export function explain(error: unknown) {
   if (error instanceof TypeError)
     return t("Could not connect. Check your connection and try again.");
   const known = explanations[error.message];
-  // Keep unknown codes visible so they can be quoted to support.
-  return known ? t(known) : t("Request Failed") + ": " + error.message;
+  return known ? t(known) : t("Request Failed");
 }
 export function report(error: unknown) {
   toast.error(explain(error));

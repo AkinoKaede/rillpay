@@ -847,9 +847,19 @@ test("A shared receiver credits each transfer once across network and address ch
   const checkout = "/api/checkout/v1/" + payment.token;
   await page.goto(payment.url);
   await expect(button("Copy Address")).toBeVisible();
+  const picker = page.locator(".funding-options");
+  await expect(picker.getByText("ETH", { exact: true })).toBeVisible();
+  await expect(picker.getByText("Ethereum", { exact: true })).toBeVisible();
+  await expect(picker.getByRole("button")).toHaveCount(0);
   const original = await page.locator(".address code").innerText();
-  for (const id of ["1-USDT", "1-USDC", "8453-USDC", "8453-ETH"])
+  for (const id of ["1-USDC", "8453-USDC", "8453-ETH"])
     await post("/api/admin/v1/asset", { id, enabled: true });
+  await page.reload();
+  await expect(picker.getByRole("button")).toHaveCount(4);
+  await expect(button("USDC Ethereum")).toBeVisible();
+  await expect(button("USDC Base")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Network" })).toHaveCount(0);
+  await post("/api/admin/v1/asset", { id: "1-USDT", enabled: true });
   await page.reload();
   await expect(button("USDC")).toBeVisible();
   await expect(button("Base")).toHaveCount(0);
@@ -1620,7 +1630,9 @@ test("A shared receiver credits each transfer once across network and address ch
     });
     const host = await paymentWidget(order.url);
     const frame = host.frameLocator("iframe");
-    await frame.getByRole("button", { name: "USDC", exact: true }).click();
+    await frame
+      .getByRole("button", { name: "USDC Ethereum", exact: true })
+      .click();
     await expect(frame.locator(".address code")).toHaveText(a.address);
     await expect(
       frame.locator(".details .minimum-progress [role=status]"),
@@ -1640,7 +1652,9 @@ test("A shared receiver credits each transfer once across network and address ch
       amount_to_send: "1",
     });
     await expect(frame.getByText("Minimum Deposit")).toHaveCount(0);
-    await frame.getByRole("button", { name: "USDT", exact: true }).click();
+    await frame
+      .getByRole("button", { name: "USDT Ethereum", exact: true })
+      .click();
     await expect(frame.locator(".due")).toContainText("2 USDT");
     expect(
       await signedPost("addresses", { ...address, token: "USDT" }),

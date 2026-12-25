@@ -80,6 +80,7 @@ pub async fn admin(app: &App, user: &Value, action: &str, d: &Value) -> Result<V
         "destinations" => {
             let chain = i32::try_from(d["chain"].as_i64().context("INVALID_CHAIN")?)
                 .context("INVALID_CHAIN")?;
+            ensure!(app.networks.contains(chain), "INVALID_CHAIN");
             return chain::destinations(app, chain).await;
         }
         "gas-wallets" => return sweeps::wallets::balances(app, d).await,

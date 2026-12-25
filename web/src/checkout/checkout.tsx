@@ -1,6 +1,7 @@
 import { TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { msg, t } from "@/i18n";
+import { ServiceError } from "@/lib/api";
 import { explain } from "@/lib/errors";
 import type { User } from "@/lib/types";
 import { Head, Layout, LoadingAddress } from "./layout";
@@ -23,8 +24,12 @@ export function Checkout({ token, user }: { token: string; user?: User }) {
           <LoadingAddress />
         ) : (
           <div className="outcome">
-            <TriangleAlert size={44} />
-            <p role="alert">{explain(error)}</p>
+            {!(error instanceof ServiceError) && (
+              <>
+                <TriangleAlert size={44} />
+                <p role="alert">{explain(error)}</p>
+              </>
+            )}
             <div className="actions">
               <Button onClick={refresh}>{t("Try Again")}</Button>
               {reset && (

@@ -9,6 +9,7 @@ use alloy::{
     sol_types::SolCall,
 };
 use anyhow::{Context, Result, bail, ensure};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::atomic::Ordering, time::Duration};
@@ -70,11 +71,25 @@ async fn post_to(app: &App, chain: &Chain, endpoint: &Endpoint, payload: &Value)
 async fn post_rpc(app: &App, chain: i32, payload: &Value) -> Result<Value> {
     let network = app.networks.get(chain)?;
     let mut result = Err(anyhow::anyhow!("NETWORK_UNAVAILABLE"));
-    // Endpoints are tried in the operator's order. Keep the first failure: it comes
-    // from the preferred endpoint, and callers inspect its kind.
-    for (index, endpoint) in network.http.iter().enumerate() {
+    // A public node can support range queries yet reject every blockHash filter.
+    // Prefer the last working log provider, preserving operator order elsewhere.
+    let logs = network.public_rpc && payload["method"] == "eth_getLogs";
+    let first = if logs {
+        network.log_provider.load(Ordering::Relaxed)
+    } else {
+        0
+    };
+    for offset in 0..network.http.len() {
+        let index = (first + offset) % network.http.len();
+        let endpoint = &network.http[index];
         let reply = post_to(app, network, endpoint, payload).await;
-        if reply.as_ref().is_ok_and(|v| v["error"].is_null()) {
+        if reply
+            .as_ref()
+            .is_ok_and(|v| v["error"].is_null() && (!logs || v["result"].is_array()))
+        {
+            if logs && offset > 0 {
+                network.log_provider.store(index, Ordering::Relaxed);
+            }
             return reply;
         }
         if app.networks.live {
@@ -84,7 +99,7 @@ async fn post_rpc(app: &App, chain: i32, payload: &Value) -> Result<Value> {
             };
             tracing::debug!(chain, endpoint = index, error, "RPC request failed");
         }
-        if index == 0 {
+        if offset == 0 {
             result = reply;
         }
     }
@@ -124,13 +139,62 @@ fn reverted(reply: &Value) -> bool {
             .is_some_and(|m| m.to_ascii_lowercase().contains("revert"))
 }
 
+// Each round reads once per provider. A retry starts with an empty vote set,
+// so a single healthy provider cannot confirm its own earlier reply.
+async fn call_quorum(
+    replies: impl IntoIterator<Item = impl Future<Output = Result<Value>>>,
+) -> Result<Value> {
+    let mut pending: FuturesUnordered<_> = replies.into_iter().collect();
+    let mut votes = Vec::new();
+    while let Some(reply) = pending.next().await {
+        let Ok(mut reply) = reply else { continue };
+        if reply["id"] != 1 || !reply["error"].is_null() {
+            continue;
+        }
+        let result = reply["result"].take();
+        let Some(data) = result.as_str().and_then(|s| s.strip_prefix("0x")) else {
+            continue;
+        };
+        // All gateway calls return one or more ABI words.
+        if data.is_empty()
+            || !data.len().is_multiple_of(64)
+            || !data.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            continue;
+        }
+        if votes.contains(&result) {
+            return Ok(result);
+        }
+        votes.push(result);
+    }
+    bail!("RPC_DISAGREEMENT")
+}
+
 pub async fn rpc(app: &App, chain: i32, method: &str, params: Value) -> Result<Value> {
     let network = app.networks.get(chain)?;
+    if network.public_rpc && method == "eth_call" {
+        let payload = request(method, &params);
+        let read = || {
+            call_quorum(
+                network
+                    .http
+                    .iter()
+                    .map(|node| post_to(app, network, node, &payload)),
+            )
+        };
+        // Leave room for a fresh round inside the catalog's two-second deadline.
+        if let Ok(Ok(value)) = tokio::time::timeout(Duration::from_millis(850), read()).await {
+            return Ok(value);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        return read()
+            .await
+            .inspect_err(|e| tracing::warn!(chain, method, %e, "RPC quorum unavailable"));
+    }
     if network.public_rpc
         && (matches!(
             method,
-            "eth_call"
-                | "eth_getTransactionCount"
+            "eth_getTransactionCount"
                 | "eth_gasPrice"
                 | "eth_estimateGas"
                 | "eth_getBalance"
@@ -162,7 +226,9 @@ pub async fn rpc(app: &App, chain: i32, method: &str, params: Value) -> Result<V
             .filter(|v| v["error"].is_null())
             .filter_map(|mut v| v.get_mut("result").map(Value::take))
             .collect();
-        return agree(method, values);
+        return agree(method, values)
+            .inspect_err(|e| tracing::warn!(chain, method, %e, "RPC quorum unavailable"))
+            .context("RPC_DISAGREEMENT");
     }
     let mut data = post_rpc(app, chain, &request(method, &params)).await?;
     if method == "eth_estimateGas" && reverted(&data) {
@@ -370,9 +436,8 @@ async fn call<C: SolCall>(app: &App, chain: i32, to: &str, call: C) -> Result<C:
         json!([{"to":to,"data":hex::encode_prefixed(call.abi_encode())},"latest"]),
     )
     .await?;
-    Ok(C::abi_decode_returns(&hex::decode(
-        data.as_str().context("RPC_ERROR")?,
-    )?)?)
+    let bytes = hex::decode(data.as_str().context("RPC_ERROR")?).context("RPC_ERROR")?;
+    C::abi_decode_returns(&bytes).context("RPC_ERROR")
 }
 pub fn predict(app: &App, salt: Bytes32) -> Result<bytes::Address> {
     let deployer = field(app.networks.shared()?, "deployer")?.parse()?;
@@ -532,6 +597,36 @@ pub async fn simulate(app: &App, application_id: &str, d: &Value) -> Result<Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn contract_reads_require_two_valid_replies_in_one_round() {
+        let word = format!("0x{:064x}", 1);
+        let reply = json!({"id":1, "result":word});
+        let other = json!({"id":1, "result":format!("0x{:064x}", 2)});
+        for invalid in [
+            json!({"id":2, "result":word}),
+            json!({"id":1, "error":{"code":-32000}}),
+            json!({"id":1, "result":null}),
+            json!({"id":1, "result":"0x"}),
+            other,
+        ] {
+            let replies = [reply.clone(), invalid].map(|v| std::future::ready(Ok(v)));
+            let failure = call_quorum(replies).await;
+            assert_eq!(
+                crate::response(failure).status(),
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
+
+        let reads = [Some(reply.clone()), None, Some(reply)].map(|value| async move {
+            match value {
+                Some(v) => Ok(v),
+                None => std::future::pending().await,
+            }
+        });
+        let result = tokio::time::timeout(Duration::from_secs(1), call_quorum(reads)).await;
+        assert_eq!(result.unwrap().unwrap(), word);
+    }
 
     #[test]
     fn public_rpc_needs_correlated_evidence() -> Result<()> {

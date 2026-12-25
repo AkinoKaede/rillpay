@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, retryPaymentRead, ServiceError } from "@/lib/api";
 import { embeddedPayment, notifyApplication } from "@/lib/embed";
 import { report } from "@/lib/errors";
 import type { Checkout } from "@/lib/types";
@@ -44,7 +44,7 @@ export function useCheckout(token: string) {
         : false;
     },
     gcTime: 0,
-    retry: false,
+    retry: retryPaymentRead,
   });
   // Commit a new selection only after the gateway has returned its address.
   const change = useMutation({
@@ -75,7 +75,8 @@ export function useCheckout(token: string) {
         payment: { id, status, paid, amount, currency: fiat, confirming },
       });
   }, [id, status, paid, amount, fiat, confirming]);
-  const error = query.error?.message;
+  const error =
+    query.error instanceof ServiceError ? undefined : query.error?.message;
   useEffect(() => {
     if (error) notifyApplication({ type: "rillpay.error", code: error });
   }, [error]);

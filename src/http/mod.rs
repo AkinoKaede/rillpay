@@ -43,6 +43,7 @@ pub fn response(result: Result<Value>) -> Response {
                 }
                 "NOT_FOUND" => (StatusCode::NOT_FOUND, "NOT_FOUND"),
                 // Temporary conditions: the same request can succeed later.
+                "RPC_DISAGREEMENT" => (StatusCode::SERVICE_UNAVAILABLE, "RPC_ERROR"),
                 "RATE_UNAVAILABLE"
                 | "NETWORK_UNAVAILABLE"
                 | "NO_HEALTHY_RPC"

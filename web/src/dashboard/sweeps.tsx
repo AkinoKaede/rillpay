@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { explain } from "@/lib/errors";
 import { chainName } from "@/components/asset-icon";
-import networks from "../../../resources/networks.json";
 import { SweepSettings } from "./settings/settings-form";
 import { Tabs } from "radix-ui";
 import { Address } from "@/components/address";
@@ -18,13 +17,16 @@ import { Wallets } from "./wallets";
 
 type Props = { data: Dashboard; canWrite: boolean; act: Act };
 
-function Destinations() {
-  const [chain, setChain] = useState(networks[0].chain_id);
+function Destinations({ networks }: Pick<Dashboard, "networks">) {
+  const [selected, setSelected] = useState(networks[0]);
+  const chain = networks.includes(selected) ? selected : networks[0];
   const { data, isPending, error } = useQuery({
     queryKey: ["destinations", chain],
     queryFn: () => api<string[]>("destinations", { chain }),
+    enabled: chain !== undefined,
     refetchInterval: 30000,
   });
+  if (chain === undefined) return null;
   return (
     <section className="panel">
       <div className="pair">
@@ -32,11 +34,11 @@ function Destinations() {
         <select
           aria-label={t("Network")}
           value={chain}
-          onChange={(event) => setChain(Number(event.target.value))}
+          onChange={(event) => setSelected(Number(event.target.value))}
         >
-          {networks.map(({ chain_id }) => (
-            <option key={chain_id} value={chain_id}>
-              {chainName(chain_id)}
+          {networks.map((id) => (
+            <option key={id} value={id}>
+              {chainName(id)}
             </option>
           ))}
         </select>
@@ -55,7 +57,7 @@ function Destinations() {
 function Pending({ data, canWrite, act }: Props) {
   return (
     <>
-      <Destinations />
+      <Destinations networks={data.networks} />
       <Table
         label="Sweeps"
         headers={["Address", "Asset", "Balance", ""]}
