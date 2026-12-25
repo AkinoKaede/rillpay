@@ -165,11 +165,10 @@ async fn load(
     Ok(Some((bundle, networks::from_manifests(manifests, urls)?)))
 }
 
-pub async fn live(db: &DatabaseConnection, dir: &Path) -> Result<networks::Networks> {
-    let (_, networks) = load(db, dir)
+pub async fn live(db: &DatabaseConnection, dir: &Path) -> Result<(Bundle, networks::Networks)> {
+    load(db, dir)
         .await?
-        .context("No live deployment. Import a verified handoff with rillpay contracts import")?;
-    Ok(networks)
+        .context("No live deployment. Import a verified handoff with rillpay contracts import")
 }
 
 // A re-import may refresh public candidates. Keep operator-selected credentials

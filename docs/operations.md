@@ -81,7 +81,9 @@ Back up PostgreSQL and the server state directory together. Existing deposit acc
 
 ### RPC selection
 
-By default, the CLI probes the bundled public HTTPS endpoints and selects up to three distinct domain groups that serve the chain and support log queries. Critical reads need two matching results. Heights and gas estimates allow bounded differences. Public providers can throttle requests or share infrastructure. If fewer than two agree, retry or configure your own providers. Re-import to refresh the public selection.
+By default, the CLI probes the bundled public HTTPS endpoints and selects up to three distinct domain groups that serve the chain and support log queries. For each public network the gateway and workers maintain up to four additional read providers in memory. They select separate domain groups from the same bundled list, check the deployment and compare live heights before admission. The pool refreshes automatically. Re-import to replace the original endpoints used for broadcasting.
+
+Critical reads start with two providers and ask additional providers on delay, failure or disagreement. Balances and nonces require exact agreement. Heights and gas quotes allow bounded differences. If a gas quote is unavailable, the dashboard can still show the executor balance. Sweeps wait for fresh agreement. Public providers can throttle requests or share infrastructure.
 
 Optionally set `RILLPAY_RPC_8453` to a space-separated list of provider URLs for Base, or use the corresponding numeric chain ID for another network. These are trusted operator overrides. A single override gives that provider full trust. Prefer independent providers. Use HTTPS, with optional WSS. Plain HTTP and WS are restricted to loopback or private IPs. Credentials stay on their respective machines. Import saves server overrides encrypted under `rpc.key`.
 

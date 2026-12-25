@@ -14,23 +14,52 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, se
 use serde_json::{Value, json};
 use std::time::Duration;
 
+fn quantity(result: Result<Value>) -> Option<BigDecimal> {
+    let value = result.ok()?.as_str()?.parse::<U256>().ok()?;
+    value.to_string().parse().ok()
+}
+
+// A partial sample can still show the latest balance or the cost per sweep.
+// Only a complete sample can establish that the executor has enough gas.
+fn status(
+    balance: Option<&BigDecimal>,
+    reserved: &BigDecimal,
+    fee: Option<&BigDecimal>,
+    config: &networks::Model,
+) -> (&'static str, Option<i64>) {
+    let Some(balance) = balance else {
+        return ("unknown", None);
+    };
+    let funds = (balance - reserved).max(BigDecimal::default());
+    let runs = fee
+        .filter(|v| *v > &BigDecimal::default())
+        .and_then(|v| (&funds / v).to_i64());
+    let state = if funds == 0 || runs == Some(0) {
+        "empty"
+    } else if runs.is_some_and(|n| n < 5) {
+        "critical"
+    } else if balance < &config.min_balance
+        || runs.is_some_and(|n| n < i64::from(config.warning_runs))
+    {
+        "low"
+    } else if runs.is_none() {
+        "unknown"
+    } else {
+        "healthy"
+    };
+    (state, runs)
+}
+
 async fn sample(app: &App, net: &Network, config: &networks::Model) -> Result<Value> {
     let id = net.chain_id;
     let address = field(&app.networks.get(id)?.deployment, "executor")?;
-    let (balance, price) = tokio::try_join!(
+    let (balance, price) = tokio::join!(
         rpc(app, id, "eth_getBalance", json!([address, "latest"])),
         rpc(app, id, "eth_gasPrice", json!([])),
-    )?;
-    let number = |v: &Value| -> Result<BigDecimal> {
-        Ok(v.as_str()
-            .context("RPC_ERROR")?
-            .parse::<U256>()?
-            .to_string()
-            .parse()?)
-    };
+    );
     let scale = BigDecimal::new(1.into(), 18);
-    let balance = number(&balance)? * &scale;
-    let price = number(&price)?;
+    let balance = quantity(balance).map(|value| value * &scale);
+    let price = quantity(price).filter(|value| value > &BigDecimal::default());
     let active = tx::Entity::find().filter(tx::Column::Chain.eq(id));
     let reserved = active
         .clone()
@@ -70,36 +99,35 @@ async fn sample(app: &App, net: &Network, config: &networks::Model) -> Result<Va
     };
     let single = average(false);
     let measured = single.is_some();
-    let fee = single.unwrap_or_else(|| 150000.into()) * &price * &scale;
-    let batch_fee = average(true).map(|v| (v * &price * &scale).normalized().to_plain_string());
-    let funds = (&balance - &reserved).max(BigDecimal::default());
-    let runs = if fee > 0 {
-        (&funds / &fee).to_i64()
-    } else {
-        None
-    };
-    let state = if funds == 0 || runs == Some(0) {
-        "empty"
-    } else if runs.is_some_and(|n| n < 5) {
-        "critical"
-    } else if balance < config.min_balance
-        || runs.is_some_and(|n| n < i64::from(config.warning_runs))
-    {
-        "low"
-    } else {
-        "healthy"
-    };
+    let fee = price
+        .as_ref()
+        .map(|p| single.unwrap_or_else(|| 150000.into()) * p * &scale);
+    let batch_fee = price
+        .as_ref()
+        .zip(average(true))
+        .map(|(p, units)| units * p * &scale);
+    let (state, runs) = status(balance.as_ref(), &reserved, fee.as_ref(), config);
     let usd = usd_rates::Entity::find_by_id(&net.native)
         .one(&app.db)
         .await?
         .filter(|u| u.rate > 0)
-        .map(|u| (&balance / u.rate).to_plain_string());
-    Ok(
-        json!({"balance":balance.normalized().to_plain_string(),"usd":usd,"reserved":reserved.normalized().to_plain_string(),
-        "gwei":(price*BigDecimal::new(1.into(),9)).normalized().to_plain_string(),"fee":fee.normalized().to_plain_string(),
-        "batch_fee":batch_fee,"measured":measured,"last_sweep":recent.first().map(|r|r.2),"runs":runs,
-        "address":address,"symbol":net.native,"state":state}),
-    )
+        .zip(balance.as_ref())
+        .map(|(u, amount)| (amount / u.rate).to_plain_string());
+    let decimal = |v: BigDecimal| v.normalized().to_plain_string();
+    Ok(json!({
+        "balance": balance.map(decimal),
+        "usd": usd,
+        "reserved": decimal(reserved),
+        "gwei": price.map(|p| decimal(p * BigDecimal::new(1.into(), 9))),
+        "fee": fee.map(decimal),
+        "batch_fee": batch_fee.map(decimal),
+        "measured": measured,
+        "last_sweep": recent.first().map(|r|r.2),
+        "runs": runs,
+        "address": address,
+        "symbol": net.native,
+        "state": state
+    }))
 }
 
 async fn update(app: &App, net: &Network, force: bool) -> Result<()> {
@@ -116,10 +144,7 @@ async fn update(app: &App, net: &Network, force: bool) -> Result<()> {
     {
         return Ok(());
     }
-    let executor = &app.networks.get(id)?.deployment["executor"];
-    let sample = sample(app, net, &previous)
-        .await
-        .unwrap_or_else(|_| json!({"state":"unknown","symbol":net.native,"address":executor}));
+    let sample = sample(app, net, &previous).await?;
     let state = field(&sample, "state")?;
     let unchanged = match previous.gas_checked {
         Some(t) => N::GasChecked.eq(t),
@@ -206,5 +231,44 @@ pub async fn worker(app: App) {
     loop {
         refresh(&app, false).await;
         tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_wallet_samples_do_not_invent_sweep_capacity() {
+        let config = networks::Model {
+            chain: 56,
+            monitoring: false,
+            discovered_at: None,
+            warning_runs: 20,
+            min_balance: 1.into(),
+            gas_snapshot: None,
+            gas_checked: None,
+            gas_state: None,
+        };
+        let balance = quantity(Ok(json!("0x64"))).unwrap();
+        let missing = quantity(Err(anyhow::anyhow!("RPC_DISAGREEMENT")));
+        let reserved = BigDecimal::from(0);
+        let fee = BigDecimal::from(2);
+        assert_eq!(
+            status(Some(&balance), &reserved, missing.as_ref(), &config),
+            ("unknown", None)
+        );
+        assert_eq!(
+            status(None, &reserved, Some(&fee), &config),
+            ("unknown", None)
+        );
+        assert_eq!(
+            status(Some(&balance), &reserved, Some(&fee), &config),
+            ("healthy", Some(50))
+        );
+        assert_eq!(
+            status(Some(&balance), &balance, None, &config),
+            ("empty", None)
+        );
     }
 }

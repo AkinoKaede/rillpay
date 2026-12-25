@@ -7,7 +7,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::Path as FsPath,
     sync::{
-        LazyLock, OnceLock,
+        Arc, LazyLock, OnceLock, RwLock,
         atomic::{AtomicBool, AtomicUsize},
     },
 };
@@ -58,6 +58,26 @@ pub struct Endpoint {
     pub verified: AtomicBool,
 }
 
+impl Endpoint {
+    pub(crate) fn new(url: Url) -> Arc<Self> {
+        Arc::new(Self {
+            url,
+            health: super::providers::Health::default(),
+            verified: AtomicBool::new(false),
+        })
+    }
+}
+
+/// Use the same domain grouping for import and live read quorums.
+pub(crate) fn provider_group(url: &Url) -> Result<&str> {
+    let domain = url
+        .domain()
+        .context("Invalid RPC hostname")?
+        .trim_end_matches('.');
+    let start = domain.rmatch_indices('.').nth(1).map_or(0, |(i, _)| i + 1);
+    Ok(&domain[start..])
+}
+
 pub struct Chain {
     pub id: i32,
     pub public_rpc: bool,
@@ -65,8 +85,10 @@ pub struct Chain {
     pub evm_id: i64,
     /// First block that can contain a payment.
     pub start_block: i64,
-    pub http: Vec<Endpoint>,
-    pub(super) next_provider: AtomicUsize,
+    pub http: Vec<Arc<Endpoint>>,
+    /// Verified public read candidates. Broadcasts use the imported list.
+    pub(crate) reserves: RwLock<Vec<Arc<Endpoint>>>,
+    pub(crate) next_provider: AtomicUsize,
     pub ws: Option<Url>,
     pub deployment: Value,
 }
@@ -167,7 +189,7 @@ pub(crate) fn endpoint(raw: &str) -> Result<Url> {
     Ok(url)
 }
 
-fn endpoints(urls: impl IntoIterator<Item = Url>) -> (Vec<Endpoint>, Option<Url>) {
+fn endpoints(urls: impl IntoIterator<Item = Url>) -> (Vec<Arc<Endpoint>>, Option<Url>) {
     let (http, ws): (Vec<_>, Vec<_>) = urls
         .into_iter()
         .partition(|url| url.scheme().starts_with("http"));
@@ -175,11 +197,7 @@ fn endpoints(urls: impl IntoIterator<Item = Url>) -> (Vec<Endpoint>, Option<Url>
     let http = http
         .into_iter()
         .filter(|url| seen.insert(url.clone()))
-        .map(|url| Endpoint {
-            url,
-            health: super::providers::Health::default(),
-            verified: AtomicBool::new(false),
-        })
+        .map(Endpoint::new)
         .collect();
     (http, ws.into_iter().next())
 }
@@ -214,6 +232,7 @@ pub fn load_local(dir: &FsPath) -> Result<Networks> {
             evm_id: LOCAL_CHAIN_ID,
             start_block: 1,
             http,
+            reserves: RwLock::default(),
             next_provider: AtomicUsize::new(0),
             ws,
             deployment,
@@ -274,13 +293,23 @@ pub(crate) fn from_manifests(
         let (http, ws) = endpoints(urls);
         ensure!(!http.is_empty(), "{} needs an HTTPS endpoint", net.name);
         let public_rpc = deployment["public_rpc"] == true;
-        ensure!(!public_rpc || http.len() >= 2, "Missing public RPC quorum");
+        if public_rpc {
+            let groups = http
+                .iter()
+                .map(|node| provider_group(&node.url))
+                .collect::<Result<BTreeSet<_>>>()?;
+            ensure!(
+                groups.len() >= 2 && groups.len() == http.len(),
+                "Missing independent public RPC providers"
+            );
+        }
         networks.insert(Chain {
             id: net.chain_id,
             public_rpc,
             evm_id: net.chain_id.into(),
             start_block,
             http,
+            reserves: RwLock::default(),
             next_provider: AtomicUsize::new(0),
             ws,
             deployment,

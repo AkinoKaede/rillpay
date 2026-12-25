@@ -21,17 +21,24 @@ type Entry = {
     address: string;
     state: string;
     symbol: string;
-    balance: string;
+    balance: string | null;
     usd: string | null;
-    gwei: string;
+    gwei: string | null;
     reserved: string;
     runs: number | null;
-    fee: string;
+    fee: string | null;
     batch_fee: string | null;
     measured: boolean;
     last_sweep: string | null;
   } | null;
 };
+function walletStatus(wallet: Entry["wallet"]) {
+  if (wallet?.state === "unknown") {
+    if (wallet.balance && !wallet.gwei) return "gas price unavailable";
+    if (!wallet.balance && wallet.gwei) return "balance unavailable";
+  }
+  return wallet?.state ?? "unknown";
+}
 const priority = ["empty", "critical", "low", "unknown", "healthy"];
 function compact(value: string | null) {
   if (!value) return "—";
@@ -111,7 +118,7 @@ export function Wallets({ open }: { open?: () => void }) {
                   </small>
                 )}
               </span>
-              <Badge status={wallet?.state ?? "unknown"} />
+              <Badge status={walletStatus(wallet)} />
             </button>
           ))}
         </>
@@ -148,7 +155,7 @@ export function Wallets({ open }: { open?: () => void }) {
               <td>{w?.gwei ? compact(w.gwei) + " Gwei" : "—"}</td>
               <td>{w?.runs?.toLocaleString(locale) ?? "—"}</td>
               <td>
-                <Badge status={w?.state ?? "unknown"} />
+                <Badge status={walletStatus(w)} />
               </td>
               <td>{gas_checked ? date(gas_checked) : "—"}</td>
               <td>

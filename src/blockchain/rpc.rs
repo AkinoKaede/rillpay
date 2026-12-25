@@ -13,7 +13,11 @@ use anyhow::{Context, Result, bail, ensure};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::atomic::Ordering, time::Duration};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 use storage::bytes::{self, Bytes32};
 
 pub(super) const BLOCK_UNAVAILABLE: &str = "BLOCK_UNAVAILABLE";
@@ -140,10 +144,15 @@ async fn verified_exchange(
     Ok(reply)
 }
 
-async fn post_to(app: &App, chain: &Chain, endpoint: &Endpoint, payload: &Value) -> Result<Value> {
+async fn post_to(
+    app: &App,
+    chain: &Chain,
+    endpoint: Arc<Endpoint>,
+    payload: &Value,
+) -> Result<Value> {
     let method = operation(payload);
     let in_flight = endpoint.health.start(method);
-    let result = verified_exchange(app, chain, endpoint, payload).await;
+    let result = verified_exchange(app, chain, &endpoint, payload).await;
     let ok = result
         .as_ref()
         .is_ok_and(|v| v["error"].is_null() || (method == "eth_estimateGas" && reverted(v)));
@@ -155,6 +164,52 @@ async fn post_to(app: &App, chain: &Chain, endpoint: &Endpoint, payload: &Value)
     let elapsed = in_flight.finish(ok, tip);
     super::pool::record(chain.id, ok, elapsed);
     result
+}
+
+// Compare fresh heights *after* deployment verification. Include new providers
+// together so a pool can recover even when every imported endpoint is down.
+pub(crate) async fn matching_reserves(
+    app: &App,
+    chain: &Chain,
+    reserves: Vec<Arc<Endpoint>>,
+) -> Vec<Arc<Endpoint>> {
+    let payload = request("eth_blockNumber", &json!([]));
+    let nodes = chain.http.iter().chain(&reserves);
+    let reads = nodes.map(|node| async {
+        if !node.health.available("eth_blockNumber") {
+            return None;
+        }
+        let read = post_to(app, chain, node.clone(), &payload);
+        let reply = tokio::time::timeout(Duration::from_secs(3), read)
+            .await
+            .ok()?
+            .ok()?;
+        if !reply["error"].is_null() {
+            return None;
+        }
+        number(&reply["result"])
+            .ok()
+            .filter(|height| *height >= chain.start_block)
+    });
+    let heights = futures_util::future::join_all(reads).await;
+    reserves
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, node)| {
+            let index = index + chain.http.len();
+            corroborated_height(&heights, index).then_some(node)
+        })
+        .collect()
+}
+
+fn corroborated_height(heights: &[Option<i64>], index: usize) -> bool {
+    let Some(height) = heights[index] else {
+        return false;
+    };
+    heights
+        .iter()
+        .enumerate()
+        .any(|(i, other)| i != index && other.is_some_and(|h| h.abs_diff(height) <= 12))
 }
 
 async fn post_rpc(app: &App, chain: i32, payload: &Value) -> Result<Value> {
@@ -239,7 +294,8 @@ async fn fast_quorum(
     let mut pending: FuturesUnordered<_> = spare.by_ref().take(2).collect();
     ensure!(pending.len() >= 2, "RPC_DISAGREEMENT");
     let mut votes = Vec::new();
-    let deadline = tokio::time::Instant::now() + SPARE_DELAY;
+    let mut reverts = 0;
+    let mut deadline = tokio::time::Instant::now() + SPARE_DELAY;
     while !pending.is_empty() {
         let next = if spare.len() == 0 {
             pending.next().await
@@ -250,21 +306,30 @@ async fn fast_quorum(
         };
         if let Some(Ok(mut reply)) = next
             && reply["id"] == 1
-            && reply["error"].is_null()
-            && (method != "eth_call" || valid_call(&reply["result"]))
         {
-            votes.push(reply["result"].take());
-            if votes.len() >= 2
-                && let Ok(value) = agree(method, votes.clone())
+            if method == "eth_estimateGas" && reverted(&reply) {
+                reverts += 1;
+                if reverts == 2 {
+                    return Err(EstimateReverted.into());
+                }
+            } else if reply["error"].is_null()
+                && reply.get("result").is_some()
+                && (method != "eth_call" || valid_call(&reply["result"]))
             {
-                return Ok(value);
-            }
-            if votes.len() == 1 && !pending.is_empty() {
-                continue;
+                votes.push(reply["result"].take());
+                if votes.len() >= 2
+                    && let Ok(value) = agree(method, &votes)
+                {
+                    return Ok(value);
+                }
+                if votes.len() == 1 && !pending.is_empty() {
+                    continue;
+                }
             }
         }
         if let Some(extra) = spare.next() {
             pending.push(extra);
+            deadline = tokio::time::Instant::now() + SPARE_DELAY;
         }
     }
     bail!("RPC_DISAGREEMENT")
@@ -272,7 +337,18 @@ async fn fast_quorum(
 
 pub async fn rpc(app: &App, chain: i32, method: &str, params: Value) -> Result<Value> {
     let network = app.networks.get(chain)?;
-    if network.public_rpc && matches!(method, "eth_call" | "eth_blockNumber") {
+    if network.public_rpc
+        && (matches!(
+            method,
+            "eth_call"
+                | "eth_blockNumber"
+                | "eth_getTransactionCount"
+                | "eth_gasPrice"
+                | "eth_estimateGas"
+                | "eth_getBalance"
+                | "eth_getTransactionReceipt"
+        ) || (method == "eth_getBlockByNumber" && params == json!(["latest", false])))
+    {
         let payload = request(method, &params);
         let read = || {
             fast_quorum(
@@ -283,54 +359,18 @@ pub async fn rpc(app: &App, chain: i32, method: &str, params: Value) -> Result<V
                     .collect(),
             )
         };
-        if method == "eth_blockNumber" {
-            return read().await;
+        if method == "eth_call" {
+            // Leave room for a fresh round inside the catalog's two-second deadline.
+            if let Ok(Ok(value)) = tokio::time::timeout(Duration::from_millis(850), read()).await {
+                return Ok(value);
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        // Leave room for a fresh round inside the catalog's two-second deadline.
-        if let Ok(Ok(value)) = tokio::time::timeout(Duration::from_millis(850), read()).await {
-            return Ok(value);
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        return read()
-            .await
-            .inspect_err(|e| tracing::warn!(chain, method, %e, "RPC quorum unavailable"));
-    }
-    if network.public_rpc
-        && (matches!(
-            method,
-            "eth_getTransactionCount"
-                | "eth_gasPrice"
-                | "eth_estimateGas"
-                | "eth_getBalance"
-                | "eth_getTransactionReceipt"
-        ) || (method == "eth_getBlockByNumber" && params == json!(["latest", false])))
-    {
-        let payload = request(method, &params);
-        let replies = futures_util::future::join_all(
-            candidates(network, &payload)
-                .into_iter()
-                .map(|node| post_to(app, network, node, &payload)),
-        )
-        .await;
-        if method == "eth_estimateGas"
-            && replies
-                .iter()
-                .flatten()
-                .filter(|reply| reverted(reply))
-                .count()
-                >= 2
-        {
-            return Err(EstimateReverted.into());
-        }
-        let values = replies
-            .into_iter()
-            .filter_map(Result::ok)
-            .filter(|v| v["error"].is_null())
-            .filter_map(|mut v| v.get_mut("result").map(Value::take))
-            .collect();
-        return agree(method, values)
-            .inspect_err(|e| tracing::warn!(chain, method, %e, "RPC quorum unavailable"))
-            .context("RPC_DISAGREEMENT");
+        return read().await.inspect_err(|e| {
+            if method != "eth_blockNumber" && !e.is::<EstimateReverted>() {
+                tracing::warn!(chain, method, %e, "RPC quorum unavailable");
+            }
+        });
     }
     let mut data = post_rpc(app, chain, &request(method, &params)).await?;
     if method == "eth_estimateGas" && reverted(&data) {
@@ -342,20 +382,23 @@ pub async fn rpc(app: &App, chain: i32, method: &str, params: Value) -> Result<V
 
 // Prices, height and estimates vary between nodes. Use a lower median only
 // within a bounded cluster. Exact state and receipt evidence need two votes.
-pub(crate) fn agree(method: &str, values: Vec<Value>) -> Result<Value> {
+pub(crate) fn agree(method: &str, values: &[Value]) -> Result<Value> {
     if matches!(
         method,
         "eth_blockNumber" | "eth_estimateGas" | "eth_gasPrice" | "eth_getBlockByNumber"
     ) {
         let mut samples: Vec<_> = values
-            .into_iter()
+            .iter()
             .filter_map(|v| {
                 let quantity = if method == "eth_getBlockByNumber" {
                     &v["baseFeePerGas"]
                 } else {
-                    &v
+                    v
                 };
                 let value = quantity.as_str()?.parse::<U256>().ok()?;
+                if method == "eth_gasPrice" && value.is_zero() {
+                    return None;
+                }
                 Some((value, v))
             })
             .collect();
@@ -411,8 +454,7 @@ pub(crate) fn agree(method: &str, values: Vec<Value>) -> Result<Value> {
     bail!("RPC_DISAGREEMENT on {method}: need two matching providers")
 }
 
-/// Re-read the transactions behind these payments from every endpoint, and require
-/// two of them to report each payment in the same block. One faulty or dishonest
+/// Re-read each transaction until two endpoints report each payment in the same block. One faulty or dishonest
 /// provider can then delay a settlement, but it cannot invent one.
 ///
 /// A network with a single endpoint has nothing to compare with and trusts it.
@@ -435,7 +477,7 @@ pub(super) async fn corroborate(
             .map(|endpoint| async move {
                 let read = async |method: &str| -> Result<Value> {
                     let payload = request(method, &json!([hash]));
-                    let mut reply = post_to(app, network, endpoint, &payload).await?;
+                    let mut reply = post_to(app, network, endpoint.clone(), &payload).await?;
                     ensure!(reply["error"].is_null(), "RPC_ERROR");
                     Ok(reply["result"].take())
                 };
@@ -455,18 +497,27 @@ pub(super) async fn corroborate(
                 super::decoder::token_events(deployer, &receipt["logs"], &mut events)?;
                 Ok::<_, anyhow::Error>(events)
             });
-        let reports: Vec<_> = futures_util::future::join_all(witnesses)
-            .await
-            .into_iter()
-            .filter_map(Result::ok)
+        let mut needed: Vec<_> = payments
+            .iter()
+            .filter(|m| m.tx == hash)
+            .map(|m| (*m, 0))
             .collect();
-        for payment in payments.iter().filter(|m| m.tx == hash) {
-            let agreed = reports
-                .iter()
-                .filter(|events| events.contains(payment))
-                .count();
-            ensure!(agreed >= 2, "RPC_DISAGREEMENT");
+        let mut reports = futures_util::stream::iter(witnesses).buffer_unordered(3);
+        while let Some(report) = reports.next().await {
+            let Ok(events) = report else { continue };
+            for (movement, votes) in &mut needed {
+                if events.contains(movement) {
+                    *votes += 1;
+                }
+            }
+            if needed.iter().all(|(_, votes)| *votes >= 2) {
+                break;
+            }
         }
+        ensure!(
+            needed.iter().all(|(_, votes)| *votes >= 2),
+            "RPC_DISAGREEMENT"
+        );
     }
     Ok(())
 }
@@ -760,36 +811,98 @@ mod tests {
     }
 
     #[test]
+    fn reserve_admission_needs_a_distinct_fresh_height() {
+        let heights = [None, None, Some(100), Some(112), Some(200)];
+        assert!(!corroborated_height(&heights, 0));
+        assert!(corroborated_height(&heights, 2));
+        assert!(corroborated_height(&heights, 3));
+        assert!(!corroborated_height(&heights, 4));
+    }
+
+    #[tokio::test]
+    async fn bsc_price_disagreement_uses_fresh_reserves() {
+        let reads = |prices: &[u64]| {
+            prices
+                .iter()
+                .map(|price| {
+                    std::future::ready(Ok(json!({"id":1, "result":format!("0x{price:x}")})))
+                })
+                .collect()
+        };
+        let prices = [1, 50_000_000, 100_000_000, 50_000_000];
+        assert!(
+            fast_quorum("eth_gasPrice", reads(&prices[..3]))
+                .await
+                .is_err()
+        );
+        assert!(fast_quorum("eth_gasPrice", reads(&[0, 0])).await.is_err());
+        assert_eq!(
+            fast_quorum("eth_gasPrice", reads(&prices)).await.unwrap(),
+            "0x2faf080"
+        );
+        assert!(
+            fast_quorum("eth_getBalance", reads(&[100, 101, 102]))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            fast_quorum("eth_getBalance", reads(&[100, 101, 102, 100]))
+                .await
+                .unwrap(),
+            "0x64"
+        );
+    }
+
+    #[tokio::test]
+    async fn estimate_reverts_still_need_two_votes() {
+        let revert = json!({"id":1, "error":{"code":3}});
+        let ok = json!({"id":1, "result":"0x1234"});
+        let replies =
+            [revert.clone(), ok.clone(), revert.clone()].map(|v| std::future::ready(Ok(v)));
+        let error = fast_quorum("eth_estimateGas", replies.into())
+            .await
+            .unwrap_err();
+        assert!(error.is::<EstimateReverted>());
+        let replies = [revert, ok.clone(), ok].map(|v| std::future::ready(Ok(v)));
+        assert_eq!(
+            fast_quorum("eth_estimateGas", replies.into())
+                .await
+                .unwrap(),
+            "0x1234"
+        );
+    }
+
+    #[test]
     fn public_rpc_needs_correlated_evidence() -> Result<()> {
-        assert!(agree("eth_call", vec![json!("0x01")]).is_err());
-        assert!(agree("eth_getCode", vec![json!("0x01"), json!("0x02")]).is_err());
+        assert!(agree("eth_call", &[json!("0x01")]).is_err());
+        assert!(agree("eth_getCode", &[json!("0x01"), json!("0x02")]).is_err());
         assert_eq!(
             agree(
                 "eth_getTransactionCount",
-                vec![json!("0x3"), json!("0x123"), json!("0x3")]
+                &[json!("0x3"), json!("0x123"), json!("0x3")]
             )?,
             "0x3"
         );
         assert_eq!(
             agree(
                 "eth_gasPrice",
-                vec![json!("0x1"), json!("0x100"), json!("0x102")]
+                &[json!("0x1"), json!("0x100"), json!("0x102")]
             )?,
             "0x100"
         );
-        assert!(agree("eth_blockNumber", vec![json!("0x20"), json!("0x90")]).is_err());
+        assert!(agree("eth_blockNumber", &[json!("0x20"), json!("0x90")]).is_err());
         let receipt = json!({"transactionHash":"0x01","status":"0x1","logs":[]});
         let mut other = receipt.clone();
         other["extra"] = json!(true);
         assert_eq!(
             agree(
                 "eth_getTransactionReceipt",
-                vec![receipt.clone(), other.clone()]
+                &[receipt.clone(), other.clone()]
             )?,
             receipt
         );
         other["status"] = json!("0x0");
-        assert!(agree("eth_getTransactionReceipt", vec![receipt, other]).is_err());
+        assert!(agree("eth_getTransactionReceipt", &[receipt, other]).is_err());
         Ok(())
     }
 

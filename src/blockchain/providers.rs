@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     sync::{
-        Mutex, PoisonError,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -120,6 +120,10 @@ impl Health {
             .record(ok, elapsed, now);
     }
 
+    pub(super) fn available(&self, method: &str) -> bool {
+        self.priority(method, None, Instant::now()).is_some()
+    }
+
     fn priority(
         &self,
         method: &str,
@@ -158,7 +162,7 @@ pub(super) fn operation(payload: &Value) -> &str {
     }
 }
 
-pub(super) fn candidates<'a>(chain: &'a Chain, payload: &Value) -> Vec<&'a Endpoint> {
+pub(super) fn candidates(chain: &Chain, payload: &Value) -> Vec<Arc<Endpoint>> {
     let method = operation(payload);
     // Preserve operator order and the original broadcast path. Monitoring
     // endpoints cannot vote, submit a transaction or join the scanner here.
@@ -174,7 +178,7 @@ pub(super) fn candidates<'a>(chain: &'a Chain, payload: &Value) -> Vec<&'a Endpo
                     | "eth_gasPrice"
             ))
     {
-        return chain.http.iter().collect();
+        return chain.http.clone();
     }
     let height = match method {
         "block_batch" => payload
@@ -188,10 +192,19 @@ pub(super) fn candidates<'a>(chain: &'a Chain, payload: &Value) -> Vec<&'a Endpo
     };
     let now = Instant::now();
     let turn = chain.next_provider.fetch_add(1, Ordering::Relaxed);
-    let start = turn % chain.http.len();
-    let mut ranked = chain.http[start..]
-        .iter()
-        .chain(&chain.http[..start])
+    let mut nodes = chain.http.clone();
+    nodes.extend(
+        chain
+            .reserves
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .cloned(),
+    );
+    let start = turn % nodes.len();
+    nodes.rotate_left(start);
+    let mut ranked = nodes
+        .into_iter()
         .filter_map(|node| {
             node.health
                 .priority(method, height, now)
@@ -212,7 +225,7 @@ pub(super) fn candidates<'a>(chain: &'a Chain, payload: &Value) -> Vec<&'a Endpo
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::sync::atomic::AtomicBool;
+    use std::sync::RwLock;
 
     #[test]
     fn cooldown_escalates_only_after_consecutive_failures() {
@@ -243,12 +256,9 @@ mod tests {
             public_rpc: true,
             start_block: 1,
             http: ["https://first.example", "https://second.example"]
-                .map(|url| Endpoint {
-                    url: url.parse().unwrap(),
-                    verified: AtomicBool::new(true),
-                    health: Health::default(),
-                })
+                .map(|url| Endpoint::new(url.parse().unwrap()))
                 .into(),
+            reserves: RwLock::default(),
             next_provider: AtomicUsize::new(0),
             ws: None,
             deployment: Value::Null,
@@ -284,6 +294,15 @@ mod tests {
         assert_eq!(
             candidates(&chain, &json!({"method":"eth_sendRawTransaction"}))[0].url,
             chain.http[0].url
+        );
+        let reserve = Endpoint::new("https://reserve.example".parse().unwrap());
+        chain.reserves.write().unwrap().push(reserve.clone());
+        let eligible = candidates(&chain, &logs);
+        assert_eq!(eligible.len(), 2);
+        assert!(eligible.iter().any(|node| Arc::ptr_eq(node, &reserve)));
+        assert_eq!(
+            candidates(&chain, &json!({"method":"eth_sendRawTransaction"})).len(),
+            2
         );
         chain.public_rpc = false;
         assert_eq!(candidates(&chain, &logs)[0].url, chain.http[0].url);

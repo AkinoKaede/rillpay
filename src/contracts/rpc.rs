@@ -51,6 +51,20 @@ impl Rpc {
         self.urls.iter().map(ToString::to_string).collect()
     }
 
+    pub(super) async fn probe(id: i32, s: String) -> Result<(Self, i64)> {
+        let rpc = Self::connect(id, &s).await?;
+        let height = rpc.height().await?;
+        let tag = format!("0x{height:x}");
+        let logs = rpc
+            .request(
+                "eth_getLogs",
+                json!([{"fromBlock":tag,"toBlock":tag,"address":CREATE2}]),
+            )
+            .await?;
+        ensure!(logs.is_array(), "Invalid logs on chain {id}");
+        Ok((rpc, height))
+    }
+
     pub async fn select(id: i32, configured: Option<&Vec<String>>) -> Result<Self> {
         if let Some(urls) = configured {
             let mut clients = Vec::new();
@@ -73,24 +87,13 @@ impl Rpc {
                 .into_iter()
                 .filter(|s| s.starts_with("https://")),
         )
-        .map(|s| async move {
-            let rpc = Self::connect(id, &s).await?;
-            let height = rpc.height().await?;
-            let tag = format!("0x{height:x}");
-            rpc.request(
-                "eth_getLogs",
-                json!([{"fromBlock":tag,"toBlock":tag,"address":CREATE2}]),
-            )
-            .await?;
-            Ok::<_, anyhow::Error>((rpc, height))
-        })
+        .map(|s| Self::probe(id, s))
         .buffer_unordered(6);
         let mut chosen = Vec::new();
         let mut providers = std::collections::BTreeSet::new();
         while let Some(result) = nodes.next().await {
             let Ok((rpc, height)) = result else { continue };
-            let domain = rpc.urls[0].domain().context("Invalid RPC hostname")?;
-            let provider = domain.rsplit('.').take(2).collect::<Vec<_>>().join(".");
+            let provider = networks::provider_group(&rpc.urls[0])?.to_owned();
             if providers.insert(provider) {
                 chosen.push((rpc, height));
                 if chosen.len() >= 3 && chosen.iter().all(|(_, h)| h.abs_diff(height) <= 12) {
@@ -128,7 +131,10 @@ impl Rpc {
                     .await;
             return crate::chain::agree(
                 method,
-                results.into_iter().filter_map(Result::ok).collect(),
+                &results
+                    .into_iter()
+                    .filter_map(Result::ok)
+                    .collect::<Vec<_>>(),
             )
             .with_context(|| format!("Chain {}", self.id));
         }

@@ -2,14 +2,15 @@ pub(crate) mod database;
 mod deploy;
 mod governance;
 mod plan;
-pub(crate) use plan::receiver_address;
+pub(crate) use plan::{Bundle, receiver_address};
+pub(crate) mod reserves;
 mod rpc;
 
 use crate::networks;
 use alloy::{primitives::Address, signers::local::PrivateKeySigner};
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
-use plan::{Bundle, Plan};
+use plan::Plan;
 use rpc::Rpc;
 use std::{
     collections::{BTreeMap, BTreeSet},

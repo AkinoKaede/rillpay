@@ -24,6 +24,7 @@ pub struct Services {
     pub rpc_key: ring::aead::LessSafeKey,
     pub http: reqwest::Client,
     pub networks: networks::Networks,
+    pub deployment: Option<crate::contracts::Bundle>,
     /// Signs sweeps on live networks. Local Anvil accounts are unlocked in the node.
     pub executor: Option<PrivateKeySigner>,
     pub opaque: opaque_ke::ServerSetup<auth::Suite>,
@@ -102,10 +103,11 @@ pub async fn build(db: DatabaseConnection) -> Result<App> {
             ensure!(variable(name).is_none(), "{name} needs RILLPAY_MODE=local");
         }
     }
-    let networks = if live {
-        crate::contracts::database::live(&db, &state_dir).await?
+    let (deployment, networks) = if live {
+        let (bundle, networks) = crate::contracts::database::live(&db, &state_dir).await?;
+        (Some(bundle), networks)
     } else {
-        networks::load_local(&state_dir)?
+        (None, networks::load_local(&state_dir)?)
     };
     let executor = if live {
         executor(&state_dir, &networks)?
@@ -125,6 +127,7 @@ pub async fn build(db: DatabaseConnection) -> Result<App> {
         queue: redis.queue.get_connection_manager().await?,
         db,
         networks,
+        deployment,
         executor,
         rpc_key: crate::blockchain::pool::key(&state_dir.join("rpc.key"))?,
         http: reqwest::Client::builder()
