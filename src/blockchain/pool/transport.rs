@@ -218,6 +218,15 @@ enum Client {
 impl Client {
     async fn connect(app: &App, node: &nodes::Model) -> Result<Self> {
         let url = super::address(app, node)?;
+        // Only endpoints in the imported deployment can use private transports.
+        // Dashboard credentials must never be attached to these requests.
+        if app.networks.get(node.chain)?.configured(&url) {
+            if url.scheme().starts_with("ws") {
+                let (ws, _) = tokio_tungstenite::connect_async(url.as_str()).await?;
+                return Ok(Self::Ws(Box::new(ws)));
+            }
+            return Ok(Self::Http(app.http.clone(), url));
+        }
         let host = url.domain().context("INVALID_RPC_URL")?;
         // Pin the validated peer for TLS as well as HTTP. Never follow redirects.
         let peer = lookup_host((host, 443))
@@ -274,9 +283,9 @@ impl Client {
         Ok(reply["result"].take())
     }
 
-    async fn identity(&mut self, id: i32) -> Result<()> {
+    async fn identity(&mut self, id: i64) -> Result<()> {
         ensure!(
-            number(&self.call("eth_chainId", json!([])).await?)? == i64::from(id),
+            number(&self.call("eth_chainId", json!([])).await?)? == id,
             "WRONG_CHAIN"
         );
         Ok(())
@@ -285,7 +294,13 @@ impl Client {
 
 async fn probe(app: &App, node: &nodes::Model) -> Result<(i64, Vec<&'static str>)> {
     let mut client = Client::connect(app, node).await?;
-    client.identity(node.chain).await?;
+    let net = app.networks.get(node.chain)?;
+    let expected = if node.source == "operator" {
+        net.evm_id
+    } else {
+        i64::from(node.chain)
+    };
+    client.identity(expected).await?;
     let block = client
         .call("eth_getBlockByNumber", json!(["latest", false]))
         .await?;
@@ -498,7 +513,7 @@ pub(super) async fn lookup(app: &App, id: i32, hash: &str) -> Result<Value> {
         }
         let result = timeout(Duration::from_secs(4), async {
             let mut client = Client::connect(app, &node).await?;
-            client.identity(id).await?;
+            client.identity(i64::from(id)).await?;
             client
                 .call("eth_getTransactionReceipt", json!([hash]))
                 .await

@@ -89,15 +89,19 @@ Critical reads start with two providers and ask additional providers on delay, f
 
 Optionally set `RILLPAY_RPC_8453` to a space-separated list of provider URLs for Base, or use the corresponding numeric chain ID for another network. These are trusted operator overrides. A single override gives that provider full trust. Prefer independent providers. Use HTTPS, with optional WSS. Plain HTTP and WS are restricted to loopback or private IPs. Credentials stay on their respective machines. Import saves server overrides encrypted under `rpc.key`.
 
-Owners can add more read endpoints under **Treasury → Networks** without a restart. Every process picks up a change within a few seconds. New endpoints are only monitored until you change their role:
+Under **Treasury → Networks → Endpoints**, owners can change an endpoint's role or turn it off. The gateway applies each change on save and other workers pick it up within a few seconds. The source identifies how the address entered the list. **Built-in** addresses ship with RillPay, **Manually Added** addresses come from the operator, and **Auto-discovered** addresses come from public directories. With public RPC monitoring enabled, discovery runs about every 15 minutes. Newly discovered addresses start in Monitoring Only.
 
 | Role            | Use                                                        |
 | --------------- | ---------------------------------------------------------- |
 | Monitoring Only | Health checks                                              |
-| Payments        | Votes in critical reads beside the endpoints on the server |
-| Fallback        | The same, after all others                                 |
+| Payments        | Preferred for payment reads                                |
+| Fallback        | Used after preferred endpoints                             |
 
-The last two need HTTPS, a public address and a provider that the server does not use yet. RillPay checks the chain, the block height and the deployed contracts first. These roles are not available on networks with `RILLPAY_RPC_<chain>` overrides. The checks run again when you turn an endpoint back on. Parts of the address that look like a key are stored encrypted under `rpc.key` and never shown again. The **Host Blocklist** keeps matching hosts out of discovery and new entries.
+**Automatic** marks the deployment defaults and rotating read reserves. Manual role changes, including Monitoring Only, take precedence across restarts and reserve refreshes. Turning an endpoint off stops its checks and removes it from routing. WebSocket subscriptions only wake the scanner and can be switched between Fallback and Monitoring Only.
+
+Transactions are broadcast through imported HTTP endpoints, with Payments first and Fallback next. Keep at least one imported sender enabled for Payments. Networks that require two providers must retain two eligible providers even when temporary reserves rotate out. A rejected batch leaves all selected nodes as they were.
+
+Additional endpoints can vote on payment reads on public RPC networks. They need HTTPS, a public address and a provider independent of the imported endpoints. RillPay checks the chain, block height and deployed contracts before admission and again when re-enabling payment endpoints. Networks with `RILLPAY_RPC_<chain>` overrides use their imported endpoints for payments. Parts of the address that look like a key are stored encrypted under `rpc.key` and never shown again. The **Host Blocklist** keeps matching hosts out of discovery and new entries.
 
 The gateway loads live networks from PostgreSQL. Verification uses the original owner to derive deployment addresses and the current registry owner for authorization. Each active implementation must match a runtime supported by the CLI release. Pin reviewed runtime changes in the verifier before upgrading production. Preserve the original CREATE2 plan for additional networks.
 

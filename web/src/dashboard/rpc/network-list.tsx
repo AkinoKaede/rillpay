@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { t } from "@/i18n";
 import { chainState } from "../network-status";
-import { health, title, type Inventory } from "./node";
+import { health, protocol, title, type Inventory } from "./node";
 
 /** Every network in a fixed order, so a row never moves under the pointer. */
 export function NetworkList({
@@ -44,10 +44,17 @@ export function NetworkList({
       />
       <ul>
         {networks.map(({ chain, accepting, disabled, starting }) => {
-          const nodes = data.nodes.filter((n) => n.chain === chain);
+          const checked = data.nodes.filter(
+            (n) =>
+              n.chain === chain &&
+              n.enabled &&
+              n.role !== "monitor" &&
+              !protocol(n).startsWith("WS") &&
+              ["healthy", "degraded", "down"].includes(health(n)),
+          );
           const row = local.get(chain);
           const state = row ? chainState(row) : "testing";
-          const healthy = nodes.filter((n) => health(n) === "healthy").length;
+          const healthy = checked.filter((n) => n.health === "healthy").length;
           return (
             <li key={chain}>
               <button
@@ -66,10 +73,19 @@ export function NetworkList({
                       <>
                         <i className="state" data-status={state} />
                         {t(title(state))}
-                        <span title={t("Healthy Endpoints")}>
-                          {healthy} / {nodes.length}
-                        </span>
                         {!accepting && <span>{t("Payments Paused")}</span>}
+                        {(checked.length > 0 || state !== "testing") && (
+                          <span
+                            className="ms-auto"
+                            title={t(
+                              "Healthy / checked payment and fallback endpoints",
+                            )}
+                          >
+                            {checked.length
+                              ? `${healthy} / ${checked.length}`
+                              : t("Untested")}
+                          </span>
+                        )}
                       </>
                     )}
                   </small>

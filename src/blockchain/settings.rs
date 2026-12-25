@@ -1,5 +1,8 @@
 //! Per-network settings an owner can change while the gateway runs.
-use super::{networks::Managed, pool, scanner};
+use super::{
+    networks::{Managed, Route, Routing},
+    pool, scanner,
+};
 use crate::{
     App,
     networks::{self, Endpoint},
@@ -8,12 +11,14 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use chains::Column as C;
 use nodes::Column as N;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Set};
+use sea_orm::{
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Set,
+};
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
     hash::{DefaultHasher, Hash, Hasher},
-    sync::{Arc, PoisonError, atomic::Ordering},
+    sync::{PoisonError, atomic::Ordering},
     time::Duration,
 };
 
@@ -114,12 +119,7 @@ pub(crate) async fn refresh(app: &App) -> Result<()> {
     static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = REFRESH.lock().await;
     let settings = chains::Entity::find().all(&app.db).await?;
-    let rows = nodes::Entity::find()
-        .filter(N::Role.is_in(["live", "fallback"]))
-        .filter(N::Enabled.eq(true))
-        .filter(N::Removed.eq(false))
-        .all(&app.db)
-        .await?;
+    let rows = routing_rows().all(&app.db).await?;
     for net in app.networks.iter() {
         let row = settings
             .iter()
@@ -135,52 +135,111 @@ pub(crate) async fn refresh(app: &App) -> Result<()> {
             .and_then(|ms| u64::try_from(ms).ok())
             .unwrap_or(0);
         net.runtime.poll_ms.store(poll, Ordering::Relaxed);
-        if !net.public_rpc {
+        let next = routing(app, net, &rows);
+        let ws_disabled = net
+            .ws
+            .as_ref()
+            .is_some_and(|url| next.choice(url) == Some(Route::Off));
+        *net.runtime
+            .routing
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = next;
+        net.runtime.ws_disabled.send_if_modified(|old| {
+            let changed = *old != ws_disabled;
+            *old = ws_disabled;
+            changed
+        });
+    }
+    Ok(())
+}
+
+fn routing_rows() -> sea_orm::Select<nodes::Entity> {
+    nodes::Entity::find().filter(
+        Condition::any()
+            .add(N::RoleOverride.eq(true))
+            .add(N::Enabled.eq(false))
+            .add(N::Removed.eq(true)),
+    )
+}
+
+fn routing(app: &App, net: &networks::Chain, rows: &[nodes::Model]) -> Routing {
+    let mut next = Routing::default();
+    let current = net.runtime.routing();
+    for row in rows.iter().filter(|row| row.chain == net.id) {
+        let Ok(url) = pool::address(app, row) else {
+            continue;
+        };
+        let deployed = net.configured(&url);
+        // Before role overrides existed the switch on a matching seed only
+        // controlled its probe. Keep those deployments operational on upgrade.
+        if deployed && !row.role_override {
             continue;
         }
-        let current = net.runtime.nodes();
-        let mut next = Vec::new();
-        for row in rows.iter().filter(|row| row.chain == net.id) {
-            let fingerprint = fingerprint(row);
-            // Keep the health history of an unchanged endpoint.
-            let known = current.iter().find(|node| {
-                node.managed
-                    .as_ref()
-                    .is_some_and(|managed| managed.fingerprint == fingerprint)
-            });
-            if let Some(node) = known {
-                next.push(node.clone());
-                continue;
-            }
-            match pool::live_client(app, row) {
-                Ok((client, url)) => next.push(Endpoint::managed(
-                    url,
-                    Managed {
-                        client,
-                        weight: u64::try_from(row.weight).unwrap_or(1),
-                        pinned: row.pinned,
-                        fallback: row.role == "fallback",
-                        fingerprint,
-                    },
-                )),
-                // The error can quote the address, which may hold a key.
-                Err(_) => tracing::warn!(chain = net.id, node = row.id, "Endpoint not usable"),
-            }
+        let route = match row.role.as_str() {
+            _ if row.removed || !row.enabled => Route::Off,
+            "live" => Route::Primary,
+            "fallback" => Route::Fallback,
+            _ => Route::Off,
+        };
+        next.choices
+            .insert(pool::endpoint_key(&url).to_owned(), route);
+        if deployed || !net.public_rpc || route == Route::Off {
+            continue;
         }
-        let same = current.len() == next.len()
-            && current.iter().zip(&next).all(|(a, b)| Arc::ptr_eq(a, b));
-        if !same {
-            tracing::info!(
-                chain = net.id,
-                endpoints = next.len(),
-                "Dashboard endpoints updated"
-            );
-            *net.runtime
-                .nodes
-                .write()
-                .unwrap_or_else(PoisonError::into_inner) = next;
+        let fingerprint = fingerprint(row);
+        if let Some(node) = current.nodes.iter().find(|node| {
+            node.managed
+                .as_ref()
+                .is_some_and(|m| m.fingerprint == fingerprint)
+        }) {
+            next.nodes.push(node.clone());
+            continue;
+        }
+        match pool::live_client(app, row) {
+            Ok((client, url)) => next.nodes.push(Endpoint::managed(
+                url,
+                Managed {
+                    client,
+                    weight: u64::try_from(row.weight).unwrap_or(1),
+                    pinned: row.pinned,
+                    fallback: route == Route::Fallback,
+                    fingerprint,
+                },
+            )),
+            Err(_) => tracing::warn!(chain = net.id, node = row.id, "Endpoint not usable"),
         }
     }
+    next
+}
+
+/// Check the proposed configuration in the same transaction as the change.
+/// Temporary automatic reserves can rotate out and cannot guarantee a quorum.
+pub(super) async fn validate_routes(app: &App, db: &impl ConnectionTrait, id: i32) -> Result<()> {
+    let net = app.networks.get(id)?;
+    let rows = routing_rows().filter(N::Chain.eq(id)).all(db).await?;
+    let routes = routing(app, net, &rows);
+    let senders: Vec<_> = net
+        .http
+        .iter()
+        .filter(|n| routes.choice(&n.url) != Some(Route::Off))
+        .collect();
+    ensure!(
+        senders
+            .iter()
+            .any(|n| routes.choice(&n.url) != Some(Route::Fallback)),
+        "RPC_SENDER_REQUIRED"
+    );
+    let votes = if net.public_rpc {
+        senders
+            .into_iter()
+            .chain(&routes.nodes)
+            .filter_map(|n| networks::provider_group(&n.url).ok())
+            .collect::<BTreeSet<_>>()
+            .len()
+    } else {
+        senders.len()
+    };
+    ensure!(votes >= net.http.len().min(2), "RPC_QUORUM_REQUIRED");
     Ok(())
 }
 

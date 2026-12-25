@@ -6,6 +6,119 @@ use sea_orm_migration::MigratorTrait;
 
 #[tokio::test]
 #[ignore = "requires the isolated pnpm test:local environment"]
+async fn rpc_role_overrides_survive_refresh_and_preserve_payment_routes() -> Result<()> {
+    use crate::blockchain::{networks, settings};
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    ensure!(std::env::var("RILLPAY_TEST_INSTANCE")? == "1");
+    let mut database = url::Url::parse(&std::env::var("DATABASE_URL")?)?;
+    let admin = Database::connect(database.as_str()).await?;
+    admin
+        .execute_unprepared("CREATE DATABASE rpc_roles")
+        .await?;
+    database.set_path("/rpc_roles");
+    let db = Database::connect(database.as_str()).await?;
+    create_schema(&db).await?;
+    let mut app = crate::bootstrap::context::build(db.clone()).await?;
+    let fast = "https://public-bsc-mainnet.fastnode.io";
+    let second = "https://bsc.rpc.sentio.xyz";
+    let third = "https://bsc-rpc.publicnode.com";
+    let spare = "https://bsc.blockrazor.xyz";
+    let mut deployment = app.networks.get(56)?.deployment.clone();
+    deployment["chain_id"] = json!(56);
+    deployment["start_block"] = json!(1);
+    deployment["public_rpc"] = json!(true);
+    Arc::get_mut(&mut app).unwrap().networks = networks::from_manifests(
+        [(56, deployment)].into(),
+        [(56, vec![format!("{fast}/"), second.into(), third.into()])].into(),
+    )?;
+    pool::register(&db, &app.networks).await?;
+    settings::refresh(&app).await?;
+    let chain = app.networks.get(56)?;
+    let reserve = networks::Endpoint::new(spare.parse()?);
+    chain.reserves.write().unwrap().push(reserve.clone());
+    let inventory = pool::admin(&app, "owner", "rpc-nodes", &json!({})).await?;
+    let find = |address: &str| -> Value {
+        let rows: Vec<_> = inventory["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|node| node["url"] == address)
+            .collect();
+        assert_eq!(rows.len(), 1);
+        rows[0].clone()
+    };
+    let first = find(fast);
+    assert_eq!(first["role"], "live");
+    assert_eq!(first["source"], "seed");
+    assert_eq!(find(spare)["role"], "fallback");
+    let change = async |node: Value, role: &str| {
+        pool::admin(
+            &app,
+            "owner",
+            "rpc-role",
+            &json!({"chain":56,"id":node["id"],"role":role}),
+        )
+        .await
+    };
+    change(first.clone(), "fallback").await?;
+    assert_eq!(
+        chain.senders().last().unwrap().url.as_str(),
+        format!("{fast}/")
+    );
+    change(find(spare), "monitor").await?;
+    assert!(!chain.automatic(&reserve.url));
+    let toggle = async |enabled: bool| {
+        pool::admin(
+            &app,
+            "owner",
+            "rpc-toggle",
+            &json!({"chain":56,"ids":[first["id"]],"enabled":enabled}),
+        )
+        .await
+    };
+    toggle(false).await?;
+    assert_eq!(chain.senders().len(), 2);
+    toggle(true).await?;
+    assert_eq!(
+        chain.senders().last().unwrap().url.as_str(),
+        format!("{fast}/")
+    );
+    change(first.clone(), "monitor").await?;
+    assert_eq!(chain.senders().len(), 2);
+    assert_eq!(
+        change(find(second), "monitor")
+            .await
+            .unwrap_err()
+            .to_string(),
+        "RPC_QUORUM_REQUIRED"
+    );
+    let disable = json!({"chain":56,"ids":[find(second)["id"],find(third)["id"]],"enabled":false});
+    assert_eq!(
+        pool::admin(&app, "owner", "rpc-toggle", &disable)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "RPC_SENDER_REQUIRED"
+    );
+    pool::seed(&db).await?;
+    pool::register(&db, &app.networks).await?;
+    settings::refresh(&app).await?;
+    assert_eq!(chain.senders().len(), 2);
+    assert!(!chain.automatic(&reserve.url));
+    let inventory = pool::admin(&app, "owner", "rpc-nodes", &json!({})).await?;
+    for row in inventory["nodes"].as_array().unwrap() {
+        if row["url"] == fast || row["url"] == spare {
+            assert_eq!(row["role"], "monitor");
+            assert_eq!(row["source"], "seed");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated pnpm test:local environment"]
 async fn upgrade_unversioned_nodes_and_reseed_concurrently() -> Result<()> {
     ensure!(std::env::var("RILLPAY_TEST_INSTANCE")? == "1");
     let mut url = url::Url::parse(&std::env::var("DATABASE_URL")?)?;

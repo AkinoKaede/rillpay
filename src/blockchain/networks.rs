@@ -96,11 +96,31 @@ impl Endpoint {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Route {
+    Primary,
+    Fallback,
+    Off,
+}
+
+#[derive(Default)]
+pub(crate) struct Routing {
+    pub choices: BTreeMap<String, Route>,
+    pub nodes: Vec<Arc<Endpoint>>,
+}
+
+impl Routing {
+    pub fn choice(&self, url: &Url) -> Option<Route> {
+        self.choices.get(super::pool::endpoint_key(url)).copied()
+    }
+}
+
 /// Dashboard settings of one network. `settings::worker` refreshes them.
 #[derive(Default)]
 pub(crate) struct Runtime {
     pub(super) disabled: tokio::sync::watch::Sender<bool>,
-    pub(super) nodes: RwLock<Vec<Arc<Endpoint>>>,
+    pub(super) routing: RwLock<Routing>,
+    pub(super) ws_disabled: tokio::sync::watch::Sender<bool>,
     /// Zero means the default interval.
     pub(super) poll_ms: AtomicU64,
 }
@@ -123,11 +143,8 @@ impl Runtime {
         }
     }
 
-    pub(super) fn nodes(&self) -> Vec<Arc<Endpoint>> {
-        self.nodes
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+    pub(crate) fn routing(&self) -> std::sync::RwLockReadGuard<'_, Routing> {
+        self.routing.read().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -155,6 +172,34 @@ pub struct Chain {
     pub(crate) runtime: Runtime,
     pub ws: Option<Url>,
     pub deployment: Value,
+}
+
+impl Chain {
+    pub(crate) fn deployed(&self) -> impl Iterator<Item = &Url> {
+        self.http.iter().map(|node| &node.url).chain(&self.ws)
+    }
+
+    pub(crate) fn configured(&self, url: &Url) -> bool {
+        self.deployed()
+            .any(|other| super::pool::endpoint_key(other) == super::pool::endpoint_key(url))
+    }
+
+    /// Imported senders stay in operator order within each priority tier.
+    pub(crate) fn senders(&self) -> Vec<Arc<Endpoint>> {
+        let routing = self.runtime.routing();
+        let mut active = self
+            .http
+            .iter()
+            .filter(|node| routing.choice(&node.url) != Some(Route::Off))
+            .cloned()
+            .collect::<Vec<_>>();
+        active.sort_by_key(|node| routing.choice(&node.url) == Some(Route::Fallback));
+        active
+    }
+
+    pub(crate) fn automatic(&self, url: &Url) -> bool {
+        self.runtime.routing().choice(url).is_none()
+    }
 }
 
 /// The networks this process may read and sign for.

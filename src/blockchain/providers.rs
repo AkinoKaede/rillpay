@@ -1,5 +1,5 @@
 //! Scheduling for the public providers verified at deployment import.
-use super::networks::{Chain, Endpoint, provider_group};
+use super::networks::{Chain, Endpoint, Route, provider_group};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -45,6 +45,7 @@ struct Observations {
     methods: BTreeMap<String, Method>,
     limited_until: Option<Instant>,
     tip: Option<(i64, Instant)>,
+    last: Option<(Instant, bool, Duration)>,
 }
 
 #[derive(Default)]
@@ -110,6 +111,7 @@ impl Health {
     fn record(&self, method: &str, ok: bool, elapsed: Duration, tip: Option<i64>) {
         let mut state = self.observations();
         let now = Instant::now();
+        state.last = Some((now, ok, elapsed));
         if let Some(height) = tip {
             state.tip = Some((height, now));
         }
@@ -118,6 +120,31 @@ impl Health {
             .entry(method.to_owned())
             .or_default()
             .record(ok, elapsed, now);
+    }
+
+    /// Report completed gateway requests, independently of dashboard probes.
+    pub(super) fn snapshot(&self) -> Value {
+        let state = self.observations();
+        let Some((at, ok, elapsed)) = state.last else {
+            return serde_json::json!({"health": "untested"});
+        };
+        let fresh = Duration::from_secs(180);
+        let health = if at.elapsed() > fresh {
+            "stale"
+        } else if !ok
+            || state
+                .limited_until
+                .is_some_and(|until| until > Instant::now())
+        {
+            "degraded"
+        } else {
+            "healthy"
+        };
+        let height = state
+            .tip
+            .filter(|(_, at)| at.elapsed() <= fresh)
+            .map(|(h, _)| h);
+        serde_json::json!({"health": health, "latency": elapsed.as_millis(), "height": height})
     }
 
     pub(super) fn available(&self, method: &str) -> bool {
@@ -178,7 +205,7 @@ pub(super) fn candidates(chain: &Chain, payload: &Value) -> Vec<Arc<Endpoint>> {
                     | "eth_gasPrice"
             ))
     {
-        return chain.http.clone();
+        return chain.senders();
     }
     let height = match method {
         "block_batch" => payload
@@ -192,15 +219,25 @@ pub(super) fn candidates(chain: &Chain, payload: &Value) -> Vec<Arc<Endpoint>> {
     };
     let now = Instant::now();
     let turn = chain.next_provider.fetch_add(1, Ordering::Relaxed);
-    let mut nodes = chain.http.clone();
+    let routing = chain.runtime.routing();
+    let mut nodes: Vec<_> = chain
+        .http
+        .iter()
+        .filter(|node| routing.choice(&node.url) != Some(Route::Off))
+        .cloned()
+        .collect();
     nodes.extend(
         chain
             .reserves
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
+            .filter(|node| routing.choice(&node.url).is_none())
             .cloned(),
     );
+    if nodes.is_empty() {
+        return nodes;
+    }
     let start = turn % nodes.len();
     nodes.rotate_left(start);
     let mut ranked = nodes
@@ -218,6 +255,11 @@ pub(super) fn candidates(chain: &Chain, payload: &Value) -> Vec<Arc<Endpoint>> {
     } else {
         ranked.sort_by_key(|(priority, _)| *priority);
     }
+    // Explicit backup senders and automatic reserves are tried after primaries.
+    ranked.sort_by_key(|(_, node)| {
+        routing.choice(&node.url) == Some(Route::Fallback)
+            || !chain.http.iter().any(|primary| Arc::ptr_eq(primary, node))
+    });
     ranked.into_iter().map(|(_, node)| node).collect()
 }
 
@@ -225,16 +267,15 @@ pub(super) fn candidates(chain: &Chain, payload: &Value) -> Vec<Arc<Endpoint>> {
 /// because `candidates` also serves reads that accept a single answer.
 pub(super) fn voters(chain: &Chain, payload: &Value) -> Vec<Arc<Endpoint>> {
     let trusted = candidates(chain, payload);
-    let mut managed = chain.runtime.nodes();
+    let managed = chain.runtime.routing().nodes.clone();
     if managed.is_empty() || !chain.public_rpc {
         return trusted;
     }
     // One operator must not vote twice through a second address.
-    let groups: BTreeSet<_> = trusted
+    let mut groups: BTreeSet<_> = trusted
         .iter()
-        .filter_map(|node| provider_group(&node.url).ok())
+        .filter_map(|node| provider_group(&node.url).ok().map(str::to_owned))
         .collect();
-    managed.retain(|node| provider_group(&node.url).is_ok_and(|group| !groups.contains(group)));
     let (method, now) = (operation(payload), Instant::now());
     let (mut ready, mut spare) = (Vec::new(), Vec::new());
     for node in managed {
@@ -267,6 +308,10 @@ pub(super) fn voters(chain: &Chain, payload: &Value) -> Vec<Arc<Endpoint>> {
         nodes.extend(pair.into_iter().flatten());
     }
     nodes.extend(spare.into_iter().map(|(_, node)| node));
+    nodes.retain(|node| {
+        node.trusted()
+            || provider_group(&node.url).is_ok_and(|group| groups.insert(group.to_owned()))
+    });
     nodes
 }
 
@@ -306,7 +351,7 @@ mod tests {
             ws: None,
             deployment: Value::Null,
         };
-        *chain.runtime.nodes.write().unwrap() = vec![
+        chain.runtime.routing.write().unwrap().nodes = vec![
             managed("https://spare.example", true, 1),
             managed("https://live.example", false, 1),
             managed("https://other.first.example", false, 1),
@@ -326,7 +371,7 @@ mod tests {
         assert_eq!(order[3], "spare.example");
         assert!(candidates(&chain, &read).iter().all(|n| n.trusted()));
         // A failing dashboard node moves behind every trusted provider.
-        let live = chain.runtime.nodes()[1].clone();
+        let live = chain.runtime.routing().nodes[1].clone();
         live.health
             .record("eth_getBalance", false, Duration::ZERO, None);
         let order = voters(&chain, &read);

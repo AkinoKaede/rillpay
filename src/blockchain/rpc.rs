@@ -197,7 +197,8 @@ pub(crate) async fn matching_reserves(
     reserves: Vec<Arc<Endpoint>>,
 ) -> Vec<Arc<Endpoint>> {
     let payload = request("eth_blockNumber", &json!([]));
-    let nodes = chain.http.iter().chain(&reserves);
+    let senders = chain.senders();
+    let nodes = senders.iter().chain(&reserves);
     let reads = nodes.map(|node| async {
         if !node.health.available("eth_blockNumber") {
             return None;
@@ -219,7 +220,7 @@ pub(crate) async fn matching_reserves(
         .into_iter()
         .enumerate()
         .filter_map(|(index, node)| {
-            let index = index + chain.http.len();
+            let index = index + senders.len();
             corroborated_height(&heights, index).then_some(node)
         })
         .collect()
@@ -273,7 +274,10 @@ async fn post_rpc<T: RpcValue>(app: &App, chain: i32, payload: &Value) -> Result
             result = reply;
         }
     }
-    if let Some(ws) = network.ws.as_ref().filter(|_| !app.networks.live)
+    if let Some(ws) = network
+        .ws
+        .as_ref()
+        .filter(|_| !app.networks.live && !*network.runtime.ws_disabled.borrow())
         && result.is_err()
         && (payload.is_array()
             || matches!(

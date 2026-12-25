@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Ellipsis, ListFilter, Lock, Pin, Plus } from "lucide-react";
+import { ChevronDown, Ellipsis, ListFilter, Pin, Plus } from "lucide-react";
 import { Choice, Menu } from "@/components/menu";
 import { Badge, Table } from "@/components/table";
 import { Button } from "@/components/ui/button";
@@ -11,18 +11,14 @@ import {
   latency,
   protocol,
   roleLabels,
+  roleRestriction,
+  sourceLabel,
   roles,
   title,
   type Act,
   type Network,
   type Node,
 } from "./node";
-
-const kinds = {
-  imported: "Payments",
-  reserve: "Reserve",
-  websocket: "WebSocket",
-};
 
 export function Endpoints({
   network,
@@ -47,7 +43,7 @@ export function Endpoints({
       Role: [roleLabels[n.role]],
       Status: [title(health(n, network.monitoring))],
       Protocol: [protocol(n)],
-      Source: [n.source],
+      Source: [sourceLabel(n.source)],
       Purpose: [title(n.purpose)],
       Capability: n.capabilities.map(title),
     };
@@ -69,8 +65,8 @@ export function Endpoints({
       "Disabled",
       "Testing",
     ],
-    Protocol: ["HTTPS", "WSS"],
-    Source: [...new Set(nodes.map((n) => n.source))],
+    Protocol: [...new Set(["HTTPS", "WSS", ...nodes.map(protocol)])],
+    Source: [...new Set(nodes.map((n) => sourceLabel(n.source)))],
     Purpose: ["Read", "Verify", "Both"],
     Capability: ["Blocks", "Logs", "Receipts", "Subscribe"],
   };
@@ -93,19 +89,6 @@ export function Endpoints({
   const hint = t("Provider or URL");
   return (
     <>
-      {network.imported.length > 0 && (
-        <section className="server-endpoints" aria-label={t("On the Server")}>
-          <small title={t("Change these with the command line on the server.")}>
-            <Lock size={13} />
-            {t("On the Server")}
-          </small>
-          {network.imported.map(({ kind, host }, index) => (
-            <span key={index} className="chip">
-              {host} <small>{t(kinds[kind])}</small>
-            </span>
-          ))}
-        </section>
-      )}
       <div className="toolbar">
         <Input
           type="search"
@@ -211,10 +194,12 @@ export function Endpoints({
                   </button>
                   <small>
                     {[
-                      n.source,
-                      t(title(n.purpose)),
-                      t("Weight {weight}", { weight: n.weight }),
-                      (n.keyed || n.hidden_key) && t("API Key"),
+                      t(sourceLabel(n.source)),
+                      n.automatic && t("Automatic"),
+                      n.deployed ? protocol(n) : t(title(n.purpose)),
+                      !n.deployed && t("Weight {weight}", { weight: n.weight }),
+                      (n.keyed || (n.hidden_key && !n.deployed)) &&
+                        t("API Key"),
                     ]
                       .filter(Boolean)
                       .join(", ")}
@@ -223,9 +208,39 @@ export function Endpoints({
               </div>
             </td>
             <td data-label={t("Role")}>
-              <span className="badge" data-role={n.role}>
-                {t(roleLabels[n.role])}
-              </span>
+              {roleRestriction(network, n) ? (
+                <span className="badge" data-role={n.role}>
+                  {t(roleLabels[n.role])}
+                </span>
+              ) : (
+                <Menu
+                  trigger={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      data-role={n.role}
+                      aria-label={labeled("Role", t(roleLabels[n.role]))}
+                    >
+                      {t(roleLabels[n.role])}
+                      <ChevronDown />
+                    </Button>
+                  }
+                  items={roles
+                    .filter(
+                      (role) =>
+                        role !== "live" || !protocol(n).startsWith("WS"),
+                    )
+                    .map((role) => ({
+                      label: t(roleLabels[role]),
+                      active: n.role === role,
+                      action: () => {
+                        if (n.role !== role)
+                          void act("role", { id: n.id, role });
+                      },
+                    }))}
+                />
+              )}
             </td>
             <td data-label={t("Status")}>
               <Badge status={health(n, network.monitoring)} />
@@ -264,17 +279,10 @@ export function Endpoints({
                     label: t("Test"),
                     action: () => act("test", { ids: [n.id] }),
                   },
-                  ...(network.live_roles && protocol(n) === "HTTPS"
-                    ? roles.map((role) => ({
-                        label: labeled("Role", t(roleLabels[role])),
-                        active: n.role === role,
-                        action: () => {
-                          if (n.role !== role)
-                            void act("role", { id: n.id, role });
-                        },
-                      }))
-                    : []),
-                  ...["Details", "Edit", "Delete"].map((label) => ({
+                  ...(n.deployed
+                    ? ["Details"]
+                    : ["Details", "Edit", "Delete"]
+                  ).map((label) => ({
                     label: t(label),
                     action: () => show(label, n),
                   })),

@@ -428,12 +428,24 @@ async fn subscribe(url: &url::Url, live: bool, heads: &watch::Sender<Option<i64>
 
 async fn listen(app: &App, chain: i32, heads: watch::Sender<Option<i64>>) {
     let live = app.networks.live;
-    let Some(url) = app.networks.get(chain).ok().and_then(|n| n.ws.as_ref()) else {
+    let network = app.networks.get(chain).expect("active scanner");
+    let Some(url) = network.ws.as_ref() else {
         // Polling is enough. Keep the sender open, or its receiver would never wait.
         return std::future::pending().await;
     };
+    let mut disabled = network.runtime.ws_disabled.subscribe();
     loop {
-        if let Err(e) = subscribe(url, live, &heads).await {
+        if disabled.wait_for(|off| !off).await.is_err() {
+            return;
+        }
+        let result = tokio::select! {
+            result = subscribe(url, live, &heads) => result,
+            _ = disabled.changed() => {
+                heads.send_replace(None);
+                continue;
+            }
+        };
+        if let Err(e) = result {
             if live {
                 // Connection errors can quote the URL, which may contain an API key.
                 tracing::warn!(chain, "Block subscription interrupted, polling instead");

@@ -53,6 +53,10 @@ const explanations: Record<string, string> = {
   RPC_HTTPS_REQUIRED: "Only HTTPS endpoints can be used for payments.",
   RPC_PROVIDER_IN_USE:
     "The server already uses this provider. Choose an independent one.",
+  RPC_SENDER_REQUIRED:
+    "Keep at least one imported endpoint enabled for Payments to broadcast transactions.",
+  RPC_QUORUM_REQUIRED:
+    "Enable another independent provider first. Payment verification requires two providers.",
   RPC_ADMISSION_FAILED:
     "This endpoint does not return the RillPay contracts correctly, so it cannot be used for payments.",
   RPC_UNREACHABLE: "The endpoint did not answer in time.",

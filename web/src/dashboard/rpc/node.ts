@@ -7,6 +7,10 @@ export type Node = {
   url: string;
   provider: string;
   source: string;
+  protocol: string;
+  deployed: boolean;
+  automatic: boolean;
+  provider_in_use?: boolean;
   purpose: string;
   role: Role;
   enabled: boolean;
@@ -43,7 +47,6 @@ export type Inventory = {
     discovered_at: string | null;
     /** Whether endpoints added here may take part in payments. */
     live_roles: boolean;
-    imported: { kind: "imported" | "reserve" | "websocket"; host: string }[];
   }[];
   blocked_hosts: string[];
   local: (NetworkStatus & { settled: number | null })[];
@@ -62,7 +65,23 @@ export function health(n: Node, monitoring = false) {
   return n.health;
 }
 export const protocol = (n: Node) =>
-  n.url.startsWith("wss:") ? "WSS" : "HTTPS";
+  n.protocol ?? (n.url.startsWith("wss:") ? "WSS" : "HTTPS");
+
+export function sourceLabel(source: string) {
+  if (source === "seed") return "Built-in";
+  if (source === "manual" || source === "operator") return "Manually Added";
+  return "Auto-discovered";
+}
+
+export function roleRestriction(network: Network, node?: Node) {
+  if (node?.deployed) return;
+  if (!network.live_roles)
+    return "Endpoints added on this network can only be monitored.";
+  if (node && protocol(node) !== "HTTPS")
+    return "Only HTTPS endpoints can be used for payments.";
+  if (node?.provider_in_use && node.role === "monitor")
+    return "The server already uses this provider. Choose an independent one.";
+}
 export const title = (v: string) => v[0].toUpperCase() + v.slice(1);
 export function latency(value: number | null) {
   return value == null ? "—" : value + " ms";

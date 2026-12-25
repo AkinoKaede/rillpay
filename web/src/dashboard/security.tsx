@@ -37,9 +37,14 @@ function history(key: Passkey) {
   const used = key.used
     ? t("Last Used: {date}", { date: date(key.used) })
     : t("Not Used Yet");
-  return key.created
-    ? t("Added: {date}", { date: date(key.created) }) + " · " + used
-    : used;
+  return (
+    <small className="flex flex-wrap gap-x-4">
+      {key.created && (
+        <span>{t("Added: {date}", { date: date(key.created) })}</span>
+      )}
+      <span>{used}</span>
+    </small>
+  );
 }
 function CodeField({ autoFocus }: { autoFocus?: boolean }) {
   return (
@@ -228,7 +233,7 @@ export function Security({ user }: { user: User }) {
                 <div>
                   <b>{title(key)}</b>
                   {key.synced && <span className="badge">{t("Synced")}</span>}
-                  <small>{history(key)}</small>
+                  {history(key)}
                 </div>
                 <Button
                   variant="ghost"

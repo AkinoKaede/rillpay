@@ -18,11 +18,17 @@ const TARGET: usize = 4;
 
 fn candidates(chain: &Chain, urls: &[String]) -> Vec<Url> {
     let mut groups = BTreeSet::new();
+    let routing = chain.runtime.routing();
     let reserves = chain
         .reserves
         .read()
         .unwrap_or_else(PoisonError::into_inner);
-    for node in chain.http.iter().chain(reserves.iter()) {
+    for node in chain
+        .http
+        .iter()
+        .chain(reserves.iter())
+        .chain(&routing.nodes)
+    {
         if let Ok(group) = provider_group(&node.url) {
             groups.insert(group.to_owned());
         }
@@ -30,6 +36,7 @@ fn candidates(chain: &Chain, urls: &[String]) -> Vec<Url> {
     urls.iter()
         .filter(|s| s.starts_with("https://"))
         .filter_map(|s| endpoint(s).ok())
+        .filter(|url| routing.choice(url).is_none())
         .filter(|url| provider_group(url).is_ok_and(|group| groups.insert(group.to_owned())))
         .collect()
 }
@@ -72,6 +79,7 @@ async fn maintain(app: &App, chain: &Chain, mut endpoints: Vec<String>) {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
+        current.retain(|node| chain.automatic(&node.url));
         let previous = current.len();
         // Probe a bounded number of new groups, and periodically try a
         // replacement even if the existing providers still answer heights.
@@ -90,7 +98,9 @@ async fn maintain(app: &App, chain: &Chain, mut endpoints: Vec<String>) {
                 }
             }
         }
+        current.retain(|node| chain.automatic(&node.url));
         let mut ready = chain::matching_reserves(app, chain, current).await;
+        ready.retain(|node| chain.automatic(&node.url));
         if ready.len() > TARGET {
             ready.remove(0);
         }

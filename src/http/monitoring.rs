@@ -196,7 +196,11 @@ async fn change(
                         );
                         data[key] = value.clone();
                     }
-                    "rpc-save"
+                    if fields.len() == 1 && fields.contains_key("role") {
+                        "rpc-role"
+                    } else {
+                        "rpc-save"
+                    }
                 }
             };
             admin::admin(&app, &user, action, &data).await

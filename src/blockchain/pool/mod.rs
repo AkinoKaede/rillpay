@@ -80,7 +80,16 @@ pub(crate) fn open(key: &LessSafeKey, url: &str, mut data: Vec<u8>) -> Result<St
 fn address_label(url: &str) -> String {
     format!("address:{url}")
 }
-fn address(app: &App, node: &nodes::Model) -> Result<url::Url> {
+pub(super) fn address(app: &App, node: &nodes::Model) -> Result<url::Url> {
+    if node.source == "operator" {
+        return app
+            .networks
+            .get(node.chain)?
+            .deployed()
+            .find(|url| operator_id(url) == node.url)
+            .cloned()
+            .context("NOT_FOUND");
+    }
     match node.secret_url.clone() {
         Some(data) => {
             let raw = open(&app.rpc_key, &address_label(&node.url), data)?;
@@ -104,10 +113,19 @@ pub(super) fn live_client(app: &App, node: &nodes::Model) -> Result<(reqwest::Cl
 
 fn candidate(id: i32, url: &str, source: &str) -> Result<nodes::ActiveModel> {
     let endpoint = transport::normalize(url)?;
-    Ok(nodes::ActiveModel {
+    Ok(new_node(
+        id,
+        endpoint_key(&endpoint).to_owned(),
+        endpoint.domain().context("INVALID_RPC_URL")?,
+        source,
+    ))
+}
+
+fn new_node(id: i32, url: String, provider: &str, source: &str) -> nodes::ActiveModel {
+    nodes::ActiveModel {
         chain: Set(id),
-        url: Set(endpoint.as_str().trim_end_matches('/').to_string()),
-        provider: Set(endpoint.domain().context("INVALID_RPC_URL")?.into()),
+        url: Set(url),
+        provider: Set(provider.into()),
         source: Set(source.into()),
         enabled: Set(true),
         weight: Set(1),
@@ -117,11 +135,59 @@ fn candidate(id: i32, url: &str, source: &str) -> Result<nodes::ActiveModel> {
         revision: Set(0),
         purpose: Set("read".into()),
         role: Set("monitor".into()),
+        role_override: Set(false),
         health: Set("unknown".into()),
         failures: Set(0),
         capabilities: Set(json!([])),
         ..Default::default()
-    })
+    }
+}
+
+/// Deployment URLs can contain credentials. Persist only a stable reference
+/// and always resolve it against the current deployment before use.
+fn operator_id(url: &url::Url) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, endpoint_key(url).as_bytes());
+    format!(
+        "operator:{}",
+        alloy::primitives::hex::encode(digest.as_ref())
+    )
+}
+
+pub(crate) async fn register(
+    db: &impl ConnectionTrait,
+    networks: &networks::Networks,
+) -> Result<()> {
+    // Compare locally so private URLs never become SQL parameters.
+    let mut known = std::collections::BTreeSet::new();
+    for (chain, url) in nodes::Entity::find()
+        .select_only()
+        .columns([N::Chain, N::Url])
+        .filter(N::Removed.eq(false))
+        .into_tuple::<(i32, String)>()
+        .all(db)
+        .await?
+    {
+        known.insert((chain, url));
+    }
+    let mut missing = vec![];
+    for net in networks.iter() {
+        for url in net.deployed() {
+            let mut keys = vec![endpoint_key(url).to_owned(), operator_id(url)];
+            if let Ok((_, shown)) = transport::conceal(url.as_str()) {
+                keys.push(endpoint_key(&shown).to_owned());
+            }
+            if !keys.into_iter().any(|key| known.contains(&(net.id, key))) {
+                missing.push(new_node(
+                    net.id,
+                    operator_id(url),
+                    url.host_str().unwrap_or_default(),
+                    "operator",
+                ));
+            }
+        }
+    }
+    insert(db, missing).await?;
+    Ok(())
 }
 async fn insert(db: &impl ConnectionTrait, entries: Vec<nodes::ActiveModel>) -> Result<u64> {
     if entries.is_empty() {
@@ -294,18 +360,104 @@ fn chain(app: &App, d: &Value) -> Result<i32> {
     ensure!(app.networks.contains(id), "INVALID_CHAIN");
     Ok(id)
 }
-/// Endpoints from the deployment. Only the host is shown, because the rest of
-/// an operator URL can be a key.
+pub(crate) fn endpoint_key(url: &url::Url) -> &str {
+    url.as_str().trim_end_matches('/')
+}
+
+fn automatic_role(net: &networks::Chain, url: &url::Url) -> &'static str {
+    if net.configured(url) {
+        return if url.scheme().starts_with("ws") {
+            "fallback"
+        } else {
+            "live"
+        };
+    }
+    if net
+        .reserves
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|n| endpoint_key(&n.url) == endpoint_key(url))
+    {
+        return "fallback";
+    }
+    "monitor"
+}
+
+// Keep the deployment summary for existing API clients. The node list itself
+// already contains the effective roles, including any operator overrides.
 fn imported(net: &networks::Chain) -> Vec<Value> {
+    let routing = net.runtime.routing();
     let reserves = net.reserves.read().unwrap_or_else(PoisonError::into_inner);
-    let http = net.http.iter().map(|node| ("imported", &node.url));
-    let spare = reserves.iter().map(|node| ("reserve", &node.url));
-    let ws = net.ws.iter().map(|url| ("websocket", url));
-    http.chain(spare)
+    let active = net
+        .http
+        .iter()
+        .filter_map(|n| match routing.choice(&n.url) {
+            Some(networks::Route::Off) => None,
+            Some(networks::Route::Fallback) => Some(("reserve", &n.url)),
+            _ => Some(("imported", &n.url)),
+        });
+    let spare = reserves
+        .iter()
+        .filter(|n| routing.choice(&n.url).is_none())
+        .map(|n| ("reserve", &n.url));
+    let ws = net
+        .ws
+        .iter()
+        .filter(|url| routing.choice(url) != Some(networks::Route::Off))
+        .map(|url| ("websocket", url));
+    active
+        .chain(spare)
         .chain(ws)
-        .map(|(kind, url)| json!({"kind":kind,"host":url.host_str()}))
+        .map(|(kind, url)| json!({"kind":kind, "host":url.host_str()}))
         .collect()
 }
+
+fn describe(net: &networks::Chain, entry: &nodes::Model, url: &url::Url) -> Value {
+    let mut value = json!(entry);
+    let deployed = net.configured(url);
+    let automatic = !entry.role_override && (entry.enabled || deployed);
+    let role = if automatic {
+        automatic_role(net, url)
+    } else {
+        &entry.role
+    };
+    value["role"] = json!(role);
+    value["enabled"] = json!(entry.enabled || (automatic && deployed));
+    value["deployed"] = json!(deployed);
+    value["automatic"] = json!(automatic && role != "monitor");
+    value["keyed"] = json!(entry.credential.is_some());
+    value["hidden_key"] = json!(entry.secret_url.is_some() || entry.source == "operator");
+    value["protocol"] = json!(url.scheme().to_ascii_uppercase());
+    if entry.source == "operator" {
+        value["url"] = json!(format!("{}://{}", url.scheme(), entry.provider));
+    }
+    if !deployed
+        && net.public_rpc
+        && networks::provider_group(url).is_ok_and(|group| imported_provider(net, group))
+    {
+        value["provider_in_use"] = json!(true);
+    }
+    if role != "monitor" && value["enabled"] == true && (deployed || automatic) {
+        let reserves = net.reserves.read().unwrap_or_else(PoisonError::into_inner);
+        if let Some(node) = net
+            .http
+            .iter()
+            .chain(reserves.iter())
+            .find(|n| endpoint_key(&n.url) == endpoint_key(url))
+        {
+            let status = node.health.snapshot();
+            if status["health"] != "untested" || entry.checked.is_none() {
+                for key in ["health", "latency", "height"] {
+                    value[key] = status[key].clone();
+                }
+                value["error"] = Value::Null;
+            }
+        }
+    }
+    value
+}
+
 async fn inventory(app: &App) -> Result<Value> {
     let mut nodes = vec![];
     for mut entry in nodes::Entity::find()
@@ -316,9 +468,9 @@ async fn inventory(app: &App) -> Result<Value> {
         .all(&app.db)
         .await?
     {
-        if !app.networks.contains(entry.chain) {
+        let Ok(net) = app.networks.get(entry.chain) else {
             continue;
-        }
+        };
         if entry.health == "healthy"
             && entry
                 .checked
@@ -326,11 +478,22 @@ async fn inventory(app: &App) -> Result<Value> {
         {
             entry.health = "stale".into();
         }
-        let mut value = json!(entry);
-        value["keyed"] = json!(entry.credential.is_some());
-        value["hidden_key"] = json!(entry.secret_url.is_some());
-        nodes.push(value);
+        match address(app, &entry) {
+            Ok(url) => nodes.push(describe(net, &entry, &url)),
+            Err(_) if entry.source == "operator" => continue,
+            Err(_) => {
+                let mut value = json!(entry);
+                value["hidden_key"] = json!(true);
+                value["keyed"] = json!(entry.credential.is_some());
+                nodes.push(value);
+            }
+        }
     }
+    nodes.sort_by_key(|node| match node["role"].as_str() {
+        Some("live") => 0,
+        Some("fallback") => 1,
+        _ => 2,
+    });
     let networks = network_list(app).await?;
     let blocked = blocked_hosts(&app.db).await?;
     Ok(
@@ -377,6 +540,12 @@ async fn network_list(app: &App) -> Result<Vec<Value>> {
 /// so an endpoint from the dashboard can only be monitored there.
 fn supports_roles(app: &App, net: &networks::Chain) -> bool {
     net.public_rpc && app.deployment.is_some()
+}
+
+fn imported_provider(net: &networks::Chain, group: &str) -> bool {
+    net.http
+        .iter()
+        .any(|node| networks::provider_group(&node.url).map_or(true, |used| used == group))
 }
 
 async fn blocked_hosts(db: &impl ConnectionTrait) -> Result<Vec<String>> {
@@ -479,7 +648,10 @@ async fn admission(app: &App, id: i32, d: &Value) -> Result<Option<Admitted>> {
         None => None,
     };
     let current = stored.as_ref().map_or("monitor", |node| node.role.as_str());
-    if role.unwrap_or(current) == "monitor" || (current != "monitor" && !key_changed(d)) {
+    let target = role.unwrap_or(current);
+    if target == "monitor"
+        || (current != "monitor" && !(current == "fallback" && target == "live") && !key_changed(d))
+    {
         return Ok(None);
     }
     let url = match &stored {
@@ -493,6 +665,12 @@ async fn admission(app: &App, id: i32, d: &Value) -> Result<Option<Admitted>> {
             transport::parse(raw)?
         }
     };
+    if stored.as_ref().is_some_and(|node| !node.role_override)
+        && app.networks.get(id)?.configured(&url)
+        && target == "fallback"
+    {
+        return Ok(None);
+    }
     let sealed = stored.as_ref().and_then(|node| node.credential.clone());
     let key = match (text(d, "key"), &stored) {
         (Some(key), _) => Some(key.to_owned()),
@@ -523,18 +701,20 @@ async fn readmit(app: &App, id: i32, d: &Value) -> Result<()> {
 
 async fn admit(app: &App, id: i32, url: url::Url, key: Option<String>) -> Result<()> {
     let net = app.networks.get(id)?;
-    ensure!(supports_roles(app, net), "RPC_ROLE_UNSUPPORTED");
-    ensure!(url.scheme() == "https", "RPC_HTTPS_REQUIRED");
-    let group = networks::provider_group(&url)?;
-    ensure!(
-        net.http
-            .iter()
-            .all(|node| networks::provider_group(&node.url).is_ok_and(|used| used != group)),
-        "RPC_PROVIDER_IN_USE"
-    );
-    let client = transport::live(key.as_deref())
-        .ok()
-        .context("INVALID_INPUT")?;
+    let client = if net.configured(&url) {
+        if app.deployment.is_none() || url.scheme().starts_with("ws") {
+            return Ok(());
+        }
+        app.http.clone()
+    } else {
+        ensure!(supports_roles(app, net), "RPC_ROLE_UNSUPPORTED");
+        ensure!(url.scheme() == "https", "RPC_HTTPS_REQUIRED");
+        let group = networks::provider_group(&url)?;
+        ensure!(!imported_provider(net, group), "RPC_PROVIDER_IN_USE");
+        transport::live(key.as_deref())
+            .ok()
+            .context("INVALID_INPUT")?
+    };
     let node = networks::Endpoint::managed(
         url.clone(),
         networks::Managed {
@@ -601,6 +781,10 @@ async fn save(
         None => None,
     };
     let single = lines.len() == 1;
+    let net = app.networks.get(id)?;
+    if let Some(node) = &edited {
+        ensure!(!net.configured(&address(app, node)?), "CONFLICT");
+    }
     let mut added = 0;
     for raw in lines {
         // An edit sends the address back as it was shown.
@@ -613,6 +797,10 @@ async fn save(
         } else {
             transport::conceal(raw)?
         };
+        if !unchanged && net.configured(&full) {
+            ensure!(!single, "CONFLICT");
+            continue;
+        }
         let host = full.host_str().unwrap_or_default();
         if blocked.iter().any(|part| host.contains(part)) {
             ensure!(!single, "RPC_HOST_BLOCKED");
@@ -624,6 +812,7 @@ async fn save(
             .then(|| seal(&app.rpc_key, &address_label(&address), full.as_str()))
             .transpose()?;
         node.secret_url = Set(sealed_url.clone());
+        node.role_override = Set(true);
         if let Some(p) = d["provider"].as_str().filter(|s| !s.is_empty()) {
             ensure!(p.len() <= 120, "INVALID_INPUT");
             node.provider = Set(p.into());
@@ -651,6 +840,10 @@ async fn save(
                 Value::is_null(&d["id"]) || (!old.removed && d["id"] == old.id),
                 "CONFLICT"
             );
+            if !old.removed {
+                node.source = Set(old.source.clone());
+                node.role_override = Set(old.role_override || role.is_some());
+            }
             let current = if old.removed { "monitor" } else { &old.role };
             let role = role.unwrap_or(current);
             if role != "monitor" && (current == "monitor" || key_changed(d)) {
@@ -727,22 +920,6 @@ pub async fn admin(app: &App, actor: &str, op: &str, d: &Value) -> Result<Value>
     ) {
         ensure!(app.networks.running(id), "NETWORK_UNAVAILABLE");
     }
-    let mut role_change = None;
-    if op == "rpc-role" {
-        let node = i32::try_from(d["id"].as_i64().context("INVALID_INPUT")?)
-            .ok()
-            .context("NOT_FOUND")?;
-        let node = nodes::Entity::find_by_id(node)
-            .filter(N::Chain.eq(id))
-            .filter(N::Removed.eq(false))
-            .one(&app.db)
-            .await?
-            .context("NOT_FOUND")?;
-        role_change = Some(json!({"id":node.id,"urls":node.url,"weight":node.weight,
-            "pinned":node.pinned,"provider":node.provider,"purpose":node.purpose,
-            "role":field(d,"role")?}));
-    }
-    let d = role_change.as_ref().unwrap_or(d);
     let admitted = match op {
         "rpc-save" | "rpc-import" | "rpc-role" => admission(app, id, d).await?,
         "rpc-toggle" if d["enabled"] == true => {
@@ -767,6 +944,18 @@ pub async fn admin(app: &App, actor: &str, op: &str, d: &Value) -> Result<Value>
         return Ok(summary);
     }
     let tx = app.db.begin().await?;
+    let changes_routes = matches!(
+        op,
+        "rpc-role" | "rpc-toggle" | "rpc-remove" | "rpc-save" | "rpc-import"
+    );
+    if changes_routes {
+        // Serialize edits on this network, including multi-node operations.
+        chains::Entity::find_by_id(id)
+            .lock_exclusive()
+            .one(&tx)
+            .await?
+            .context("INVALID_CHAIN")?;
+    }
     let count = match op {
         "rpc-confirmations" => super::confirmations::configure(&tx, id, d).await?,
         "rpc-network" => super::settings::configure(&tx, id, d).await?,
@@ -795,10 +984,78 @@ pub async fn admin(app: &App, actor: &str, op: &str, d: &Value) -> Result<Value>
             .await?;
             1
         }
-        "rpc-save" | "rpc-import" | "rpc-role" => save(app, &tx, id, d, admitted).await?,
+        "rpc-save" | "rpc-import" => save(app, &tx, id, d, admitted).await?,
+        "rpc-role" => {
+            let role = field(d, "role")?;
+            let node =
+                i32::try_from(d["id"].as_i64().context("INVALID_INPUT")?).context("NOT_FOUND")?;
+            let row = nodes::Entity::find_by_id(node)
+                .filter(N::Chain.eq(id))
+                .filter(N::Removed.eq(false))
+                .lock_exclusive()
+                .one(&tx)
+                .await?
+                .context("NOT_FOUND")?;
+            let net = app.networks.get(id)?;
+            let url = address(app, &row)?;
+            if url.scheme().starts_with("ws") {
+                ensure!(
+                    role == "monitor" || (net.configured(&url) && role == "fallback"),
+                    "RPC_HTTPS_REQUIRED"
+                );
+            }
+            let downgrade = net.configured(&url) && !row.role_override && role == "fallback";
+            if role != "monitor"
+                && !downgrade
+                && (row.role == "monitor" || (row.role == "fallback" && role == "live"))
+            {
+                ensure!(
+                    admitted.context("CONFLICT")?.0 == row.credential,
+                    "CONFLICT"
+                );
+            }
+            nodes::Entity::update(nodes::ActiveModel {
+                id: Set(node),
+                role: Set(role.to_owned()),
+                enabled: Set(row.enabled || (!row.role_override && net.configured(&url))),
+                role_override: Set(true),
+                retry_at: Set(None),
+                revision: Set(row.revision + 1),
+                ..Default::default()
+            })
+            .exec_without_returning(&tx)
+            .await?;
+            1
+        }
         "rpc-test" | "rpc-toggle" | "rpc-remove" => {
             let ids: Vec<i32> =
                 serde_json::from_value(d["ids"].clone()).context("INVALID_INPUT")?;
+            if op != "rpc-test" {
+                let net = app.networks.get(id)?;
+                let targets = nodes::Entity::find()
+                    .filter(N::Chain.eq(id))
+                    .filter(N::Id.is_in(ids.iter().copied()))
+                    .filter(N::Removed.eq(false))
+                    .all(&tx)
+                    .await?;
+                for node in targets {
+                    let url = address(app, &node)?;
+                    if op == "rpc-remove" {
+                        ensure!(!net.configured(&url), "CONFLICT");
+                    } else if !node.role_override && (net.configured(&url) || d["enabled"] == false)
+                    {
+                        // Freeze the current automatic role when switching a node off.
+                        nodes::Entity::update(nodes::ActiveModel {
+                            id: Set(node.id),
+                            role: Set(automatic_role(net, &url).to_owned()),
+                            role_override: Set(true),
+                            ..Default::default()
+                        })
+                        .exec_without_returning(&tx)
+                        .await?;
+                    }
+                }
+            }
             let mut update = nodes::Entity::update_many()
                 .filter(N::Chain.eq(id))
                 .filter(N::Id.is_in(ids))
@@ -824,6 +1081,9 @@ pub async fn admin(app: &App, actor: &str, op: &str, d: &Value) -> Result<Value>
         _ => bail!("NOT_FOUND"),
     };
     ensure!(count > 0, "NOT_FOUND");
+    if changes_routes {
+        super::settings::validate_routes(app, &tx, id).await?;
+    }
     audit::Entity::insert(audit::ActiveModel {
         actor: Set(actor.into()),
         action: Set(op.into()),
@@ -838,7 +1098,7 @@ pub async fn admin(app: &App, actor: &str, op: &str, d: &Value) -> Result<Value>
     .exec(&tx)
     .await?;
     tx.commit().await?;
-    if op == "rpc-network"
+    if (op == "rpc-network" || changes_routes)
         && let Err(e) = super::settings::refresh(app).await
     {
         tracing::warn!(%e, "Network settings refresh deferred");

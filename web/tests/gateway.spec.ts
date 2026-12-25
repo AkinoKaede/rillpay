@@ -1814,6 +1814,10 @@ test("A shared receiver credits each transfer once across network and address ch
       (n: { chain: number; url: string }) =>
         n.chain === 56 && n.url.startsWith("https:"),
     );
+    const fastnode = nodes.find(
+      (n: { chain: number; url: string }) =>
+        n.chain === 56 && n.url === "https://public-bsc-mainnet.fastnode.io",
+    );
     await expect(
       post("/api/admin/v1/rpc-role", { chain: 56, id: node.id, role: "live" }),
     ).rejects.toThrow("RPC_ROLE_UNSUPPORTED");
@@ -1825,7 +1829,20 @@ test("A shared receiver credits each transfer once across network and address ch
         (n: { chain: number }) => n.chain === 56,
       );
       network.live_roles = true;
-      network.imported = [{ kind: "imported", host: "server.example" }];
+      network.monitoring = false;
+      for (const item of json.nodes) {
+        if (item.chain === 56) item.health = "untested";
+      }
+      Object.assign(
+        json.nodes.find((n: { id: number }) => n.id === fastnode.id),
+        {
+          deployed: true,
+          automatic: true,
+          role: "live",
+          health: "healthy",
+          latency: 123,
+        },
+      );
       json.nodes.find((n: { id: number }) => n.id === node.id).role = role;
       await route.fulfill({ response, json });
     });
@@ -1842,23 +1859,50 @@ test("A shared receiver credits each transfer once across network and address ch
       return route.fulfill({ json: { count: 1 } });
     });
     await page.reload();
-    await expect(page.getByText("server.example")).toBeVisible();
-    await page.getByLabel("Provider or URL").fill(node.url);
+    const search = page.getByLabel("Provider or URL");
+    const results = page.locator("tbody tr");
+    const checked = page
+      .getByRole("region", { name: "Networks" })
+      .locator('button[aria-current="true"]')
+      .getByTitle("Healthy / checked payment and fallback endpoints");
+    await expect(checked).toHaveText("1 / 1");
+    await button("Role: Role").click();
+    await page.getByRole("menuitem", { name: "Payments", exact: true }).click();
+    await search.fill(fastnode.url);
+    await expect(results).toHaveCount(1);
+    await expect(results).toContainText("123 ms");
+    await expect(results).toContainText("Healthy");
+    await expect(results).toContainText("Built-in");
+    await expect(results.getByRole("switch")).toBeChecked();
+    await expect(
+      results.getByRole("button", { name: "Role: Payments" }),
+    ).toBeEnabled();
+    await expect(button("Test (1)")).toBeEnabled();
+    await page
+      .locator(".toolbar")
+      .getByRole("button", { name: "Role: Payments" })
+      .click();
+    await page.getByRole("menuitem", { name: "Role", exact: true }).click();
+    await expect(results).toHaveCount(1);
+    await search.fill(node.url);
     const row = page.locator("tbody tr").filter({
       has: page.getByRole("checkbox", { name: node.url, exact: true }),
     });
     await expect(row.getByText("Monitoring Only")).toBeVisible();
-    const choose = async () => {
-      await row.getByRole("button", { name: "Actions" }).click();
-      await page.getByRole("menuitem", { name: "Role: Payments" }).click();
+    const choose = async (label: string) => {
+      await row.getByRole("button", { name: /^Role: / }).click();
+      await page.getByRole("menuitem", { name: label, exact: true }).click();
     };
-    await choose();
+    await choose("Payments");
     await expect(
       page.getByText("does not return the RillPay contracts", { exact: false }),
     ).toBeVisible();
     await expect(row.getByText("Monitoring Only")).toBeVisible();
-    await choose();
+    await choose("Payments");
     await expect(row.locator("[data-role=live]")).toBeVisible();
+    await choose("Fallback");
+    await expect(row.locator("[data-role=fallback]")).toBeVisible();
+    await expect(row.getByRole("switch")).toBeEnabled();
     await page.unroute("**/api/admin/v1/rpc-role");
     await page.unroute("**/api/admin/v1/rpc-nodes");
   });

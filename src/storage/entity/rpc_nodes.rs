@@ -18,6 +18,8 @@ pub struct Model {
     /// monitor, live or fallback. Only live and fallback nodes serve payments.
     #[sea_orm(column_type = "Text")]
     pub role: String,
+    /// Explicit choices, including monitoring only, win over automatic selection.
+    pub role_override: bool,
     pub weight: i32,
     pub pinned: bool,
     pub enabled: bool,

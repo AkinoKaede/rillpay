@@ -81,6 +81,7 @@ pub async fn init(db: &DatabaseConnection, networks: &networks::Networks) -> Res
     .await?;
     sync_assets(&tx, networks).await?;
     crate::blockchain::pool::seed(&tx).await?;
+    crate::blockchain::pool::register(&tx, networks).await?;
     crate::blockchain::confirmations::seed(&tx).await?;
     if inserted == 0 {
         tx.commit().await?;

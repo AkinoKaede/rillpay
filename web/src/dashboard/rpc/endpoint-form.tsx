@@ -3,8 +3,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import {
-  protocol,
   roleLabels,
+  roleRestriction,
   roles,
   title,
   type Act,
@@ -24,8 +24,7 @@ export function EndpointForm({
   busy: boolean;
   act: Act;
 }) {
-  const payments =
-    network.live_roles && (!selected || protocol(selected) === "HTTPS");
+  const restriction = roleRestriction(network, selected);
   return (
     <form
       onSubmit={(e) => {
@@ -58,7 +57,9 @@ export function EndpointForm({
           )}
         </small>
       </label>
-      {payments ? (
+      {restriction ? (
+        <small>{t(restriction)}</small>
+      ) : (
         <label>
           {t("Role")}
           <select name="role" defaultValue={selected?.role ?? "monitor"}>
@@ -74,14 +75,6 @@ export function EndpointForm({
             )}
           </small>
         </label>
-      ) : (
-        <small>
-          {t(
-            network.live_roles
-              ? "Only HTTPS endpoints can be used for payments."
-              : "Endpoints added on this network can only be monitored.",
-          )}
-        </small>
       )}
       <label>
         {t("API Key")} (X-API-Key)

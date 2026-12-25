@@ -89,7 +89,7 @@
         display: none;
       }
       // The row menu sits beside the order ID.
-      &:has([aria-haspopup="menu"]) {
+      &:last-child:has([aria-haspopup="menu"]) {
         position: absolute;
         top: 8px;
         right: 8px;
