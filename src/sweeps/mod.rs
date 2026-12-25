@@ -1,7 +1,7 @@
 pub(crate) mod candidates;
 pub mod reconciliation;
 pub mod wallets;
-use crate::{App, chain, field, jobs, rates, storage};
+use crate::{App, chain, jobs, rates, storage};
 use alloy::{
     primitives::{U256, hex},
     sol,
@@ -52,18 +52,28 @@ fn transaction(network: &Value, rows: &[Item]) -> Result<Value> {
     }))
 }
 
-const BATCH_SIZE: usize = 16;
+const MAX_BATCH_SIZE: usize = 64;
+const MAX_BATCH_GAS: u64 = 5_000_000;
+
+fn gas_limit(estimate: U256, live: bool) -> U256 {
+    // Another payment can reach a receiver between estimation and submission.
+    if live {
+        estimate.saturating_add(estimate / U256::from(5))
+    } else {
+        estimate
+    }
+}
 
 // Candidates are ordered by asset. Keep the minimum transaction count, prefer
 // a token boundary, and otherwise balance the remaining work across batches.
 fn batch_len(rows: &[Candidate]) -> usize {
-    let batches = rows.len().div_ceil(BATCH_SIZE);
+    let batches = rows.len().div_ceil(MAX_BATCH_SIZE);
     if batches <= 1 {
         return rows.len();
     }
     let target = rows.len().div_ceil(batches);
-    let minimum = rows.len() - (batches - 1) * BATCH_SIZE;
-    (minimum..=BATCH_SIZE)
+    let minimum = rows.len() - (batches - 1) * MAX_BATCH_SIZE;
+    (minimum..=MAX_BATCH_SIZE)
         .filter(|&i| rows[i - 1].item.contract != rows[i].item.contract)
         .min_by_key(|i| i.abs_diff(target))
         .unwrap_or(target)
@@ -186,24 +196,27 @@ async fn sweep_chain(
         while let Some(mut group) = pending.pop() {
             let items: Vec<_> = group.iter().map(|entry| entry.item.clone()).collect();
             let mut tx = transaction(network, &items)?;
-            match chain::rpc(app, chain, "eth_estimateGas", json!([tx])).await {
-                Ok(gas) => tx["gas"] = gas,
-                Err(error) if error.is::<chain::EstimateReverted>() => {
-                    // Split only before signing. A network outage must not trigger a retry tree.
-                    if group.len() > 1 {
-                        let right = group.split_off(group.len() / 2);
-                        pending.push(right);
-                        pending.push(group);
-                    } else {
-                        let id = &group[0].item.id;
-                        candidates::defer(&app.db, &[id]).await?;
-                        tracing::warn!(chain, quote = %id, "Sweep reverted during estimation");
-                    }
-                    continue;
-                }
+            // Split only before signing. A network outage must not trigger a retry tree.
+            let estimate = match chain::rpc(app, chain, "eth_estimateGas", json!([tx])).await {
+                Ok(gas) => Some(gas.as_str().context("RPC_ERROR")?.parse::<U256>()?),
+                Err(error) if error.is::<chain::EstimateReverted>() => None,
                 Err(error) => return Err(error),
-            }
-            let units: U256 = field(&tx, "gas")?.parse()?;
+            };
+            let Some(units) = estimate
+                .filter(|&units| gas_limit(units, app.networks.live) <= U256::from(MAX_BATCH_GAS))
+            else {
+                if group.len() > 1 {
+                    let right = group.split_off(group.len() / 2);
+                    pending.push(right);
+                    pending.push(group);
+                } else {
+                    let id = &group[0].item.id;
+                    candidates::defer(&app.db, &[id]).await?;
+                    tracing::warn!(chain, quote = %id, ?estimate, "Sweep reverted or exceeded gas limit");
+                }
+                continue;
+            };
+            tx["gas"] = json!(units);
             let native_fee =
                 &price * units.to_string().parse::<BigDecimal>()? / BigDecimal::from(10u64.pow(18));
             trim_for_fee(&mut group, &native_fee, config.fee_bps);
@@ -290,18 +303,30 @@ mod tests {
     }
 
     #[test]
+    fn live_gas_limit_includes_headroom_before_splitting() {
+        let cap = U256::from(MAX_BATCH_GAS);
+        assert_eq!(gas_limit(cap, false), cap);
+        assert_eq!(
+            gas_limit(U256::from(1_000_000), true),
+            U256::from(1_200_000)
+        );
+        assert!(gas_limit(U256::from(4_166_667), true) <= cap);
+        assert!(gas_limit(U256::from(4_166_668), true) > cap);
+    }
+
+    #[test]
     fn prefer_whole_assets_without_adding_transactions() {
-        let mut rows: Vec<_> = (0..=32)
+        let mut rows: Vec<_> = (0..=256)
             .map(|i| candidate(i, u8::from(i >= 8), 1))
             .collect();
         assert_eq!(batch_len(&rows[..16]), 16);
-        assert_eq!(batch_len(&rows[..24]), 8);
-        assert_eq!(batch_len(&rows[8..25]), 9);
-        assert_eq!(batch_len(&rows[..32]), 16);
+        assert_eq!(batch_len(&rows[..64]), 64);
+        assert_eq!(batch_len(&rows[8..73]), 33);
+        assert_eq!(batch_len(&rows[..72]), 8);
         for size in 1..=rows.len() {
             let batches = plan_batches(&mut rows[..size]);
-            assert_eq!(batches.len(), size.div_ceil(16));
-            assert!(batches.iter().all(|group| (1..=16).contains(&group.len())));
+            assert_eq!(batches.len(), size.div_ceil(64));
+            assert!(batches.iter().all(|group| (1..=64).contains(&group.len())));
             let ids: std::collections::HashSet<_> =
                 batches.iter().flatten().map(|row| &row.item.id).collect();
             assert_eq!(ids.len(), size);
@@ -310,7 +335,7 @@ mod tests {
 
     #[test]
     fn share_larger_balances_across_batches_of_the_same_asset() {
-        let mut rows: Vec<_> = (0..32)
+        let mut rows: Vec<_> = (0..128)
             .map(|i| candidate(i, 1, if i < 4 { 100 } else { 2 }))
             .collect();
         let batches = plan_batches(&mut rows);
@@ -321,7 +346,7 @@ mod tests {
                     .iter()
                     .filter_map(|row| row.usd.as_ref())
                     .sum::<BigDecimal>(),
-                228
+                324
             );
         }
     }

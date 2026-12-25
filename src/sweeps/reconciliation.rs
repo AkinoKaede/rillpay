@@ -123,12 +123,8 @@ pub async fn submit(
         request["gas"] = rpc(app, chain, "eth_estimateGas", json!([request])).await?;
     }
     request["chainId"] = chain_id;
-    let mut gas: U256 = field(&request, "gas")?.parse()?;
-    if live {
-        // Another payment can reach a receiver between the estimate and the sweep.
-        gas += gas / U256::from(5);
-        request["gas"] = json!(gas);
-    }
+    let gas = super::gas_limit(field(&request, "gas")?.parse()?, live);
+    request["gas"] = json!(gas);
     request["maxFeePerGas"] = json!(fees.max);
     request["maxPriorityFeePerGas"] = json!(fees.tip);
     let budget = gas.checked_mul(fees.max).context("INVALID_AMOUNT")?;

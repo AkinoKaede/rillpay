@@ -16,6 +16,7 @@ use sea_orm::{
 /// Balances worth this much are collected without waiting for more payments.
 const LARGE_USD: i32 = 1000;
 const MAX_WAIT_SECS: i64 = 24 * 60 * 60;
+const BATCH_TRIGGER: i64 = 16;
 const MAX_ROWS: u64 = 256;
 
 const PRICE: &str = "price";
@@ -207,7 +208,7 @@ pub async fn due(
         .from_subquery(batches, "batches")
         .cond_where(
             Condition::any()
-                .add(Expr::col("batch_size").gte(super::BATCH_SIZE as i64))
+                .add(Expr::col("batch_size").gte(BATCH_TRIGGER))
                 .add(Expr::col("ready"))
                 .add(
                     Expr::col("total_usd")
