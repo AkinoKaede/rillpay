@@ -18,6 +18,7 @@
     "name": "Cronos",
     "slug": "cronos",
     "native": "CRO",
+    "default_confirmation_mode": "finalized",
     "default_confirmations": 6
   },
   {
@@ -25,6 +26,7 @@
     "name": "BNB Smart Chain",
     "slug": "bsc",
     "native": "BNB",
+    "default_confirmation_mode": "finalized",
     "default_confirmations": 15
   },
   {
@@ -55,6 +57,7 @@
     "name": "Monad",
     "slug": "monad",
     "native": "MON",
+    "default_confirmation_mode": "finalized",
     "default_confirmations": 6
   },
   {
@@ -62,6 +65,7 @@
     "name": "Sonic",
     "slug": "sonic",
     "native": "S",
+    "default_confirmation_mode": "finalized",
     "default_confirmations": 3
   },
   {
@@ -76,6 +80,7 @@
     "name": "opBNB",
     "slug": "opbnb",
     "native": "BNB",
+    "default_confirmation_mode": "finalized",
     "default_confirmations": 40
   },
   {
@@ -90,6 +95,7 @@
     "name": "Sei Network",
     "slug": "sei",
     "native": "SEI",
+    "default_confirmation_mode": "finalized",
     "default_confirmations": 6
   },
   {
@@ -111,6 +117,7 @@
     "name": "Plasma",
     "slug": "plasma",
     "native": "XPL",
+    "default_confirmation_mode": "finalized",
     "default_confirmations": 6
   },
   {

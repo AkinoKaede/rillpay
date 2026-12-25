@@ -281,6 +281,14 @@ test("A shared receiver credits each transfer once across network and address ch
     expect(policies).toHaveLength(devnets.length);
     expect(policies).toContainEqual(
       expect.objectContaining({
+        chain_id: 56,
+        default_confirmation_mode: "finalized",
+        confirmation_mode: "finalized",
+        required_confirmations: null,
+      }),
+    );
+    expect(policies).toContainEqual(
+      expect.objectContaining({
         chain_id: 137,
         default_confirmation_mode: "finalized",
         confirmation_mode: "confirmations",
@@ -354,22 +362,24 @@ test("A shared receiver credits each transfer once across network and address ch
     });
     expect((await page.request.delete(node, { headers })).ok()).toBe(true);
     await button("Networks").click();
-    await page.getByRole("button", { name: /Polygon/ }).click();
+    await page.getByRole("button", { name: /Base/ }).click();
     await expect(button("Add")).toBeVisible();
     await page.getByRole("tab", { name: "Settings" }).click();
+    await button("Mode: Confirmations").click();
+    await page.getByRole("menuitem", { name: "Safe Block" }).click();
+    await button("Reset (50)").click();
     await expect(button("Mode: Confirmations")).toBeVisible();
-    await button("Reset (Finalized Block)").click();
-    await expect(button("Mode: Finalized Block")).toBeVisible();
     await page.getByRole("button", { name: /BNB Smart Chain/ }).click();
     const confirmations = page.locator(".network-settings section").filter({
       has: page.getByRole("heading", { name: "Confirmations" }),
     });
-    await expect(confirmations.getByRole("spinbutton")).toHaveValue("15");
-    await button("Mode: Confirmations").click();
+    await button("Mode: Finalized Block").click();
     await page.getByRole("menuitem", { name: "Safe Block" }).click();
     await expect(confirmations.getByRole("spinbutton")).toBeHidden();
-    await button("Reset (15)").click();
-    await expect(button("Mode: Confirmations")).toBeVisible();
+    await button("Reset (Finalized Block)").click();
+    await button("Mode: Finalized Block").click();
+    await page.getByRole("menuitem", { name: "Confirmations" }).click();
+    await expect(confirmations.getByRole("spinbutton")).toHaveValue("15");
     await confirmations.getByRole("spinbutton").fill("3");
     await confirmations.getByRole("button", { name: "Save" }).click();
     await expect

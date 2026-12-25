@@ -266,7 +266,7 @@ Set the policy for each network under **Treasury → Networks → Settings**. Ne
 
 The inclusion block counts as the first confirmation. Most rollup defaults target about ten seconds for ordinary payments and rely on the sequencer. For irreversible payouts, choose `finalized` and use RPC providers that support the tag. A fixed count of rollup blocks cannot guarantee settlement on the parent chain.
 
-Polygon, Avalanche C-Chain, Berachain and Gnosis default to `finalized`. In tagged modes the scanner waits for the network's `safe` or `finalized` block. The suggested count only applies when switching to fixed confirmations. If the tag is unavailable, settlement waits for a working provider.
+Avalanche C-Chain, Berachain, BNB Smart Chain, Cronos, Gnosis, Monad, opBNB, Plasma, Polygon, Sei and Sonic default to `finalized`. In tagged modes the scanner waits for the network's `safe` or `finalized` block. The suggested count only applies when switching to fixed confirmations. If the tag is unavailable, settlement waits for a working provider.
 
 ## Network status
 
