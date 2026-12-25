@@ -13,7 +13,6 @@ use super::{
 use crate::{App, field, storage};
 use alloy::{
     primitives::{Bloom, BloomInput},
-    providers::{Provider, ProviderBuilder, WsConnect},
     sol_types::SolEvent,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -31,7 +30,7 @@ use storage::entity::{
     confirmation_policies, confirmation_policies::Column as C, cursor_state, pending_transfers,
     rpc_networks,
 };
-use tokio::sync::{broadcast::error::RecvError, watch};
+use tokio::sync::watch;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(900);
 /// Hosted nodes bill each request. A WebSocket endpoint still wakes the scan sooner.
@@ -407,53 +406,25 @@ async fn scan_batch(
     Ok(())
 }
 
-async fn subscribe(url: &url::Url, live: bool, heads: &watch::Sender<Option<i64>>) -> Result<()> {
-    let provider = ProviderBuilder::new()
-        .connect_ws(WsConnect::new(url.as_str()))
-        .await?;
-    let mut subscription = provider.subscribe_blocks().await?;
-    // A height is a wake-up hint. Re-read the head on reconnect or subscription lag.
-    heads.send_replace(None);
-    loop {
-        let hint = match subscription.recv().await {
-            // Confirmations are counted from the head, so on a live network it must come
-            // from an endpoint whose chain ID was checked. The subscription only wakes us.
-            Ok(header) if !live => i64::try_from(header.number).ok(),
-            Ok(_) | Err(RecvError::Lagged(_)) => None,
-            Err(RecvError::Closed) => bail!("HEAD_SUBSCRIPTION_CLOSED"),
-        };
-        heads.send_replace(hint);
-    }
-}
-
-async fn listen(app: &App, chain: i32, heads: watch::Sender<Option<i64>>) {
-    let live = app.networks.live;
+async fn listen(app: &App, chain: i32, hints: watch::Sender<Option<i64>>) {
     let network = app.networks.get(chain).expect("active scanner");
-    let Some(url) = network.ws.as_ref() else {
-        // Polling is enough. Keep the sender open, or its receiver would never wait.
-        return std::future::pending().await;
-    };
-    let mut disabled = network.runtime.ws_disabled.subscribe();
+    let mut settings = network.runtime.subscriptions.subscribe();
     loop {
-        if disabled.wait_for(|off| !off).await.is_err() {
-            return;
-        }
-        let result = tokio::select! {
-            result = subscribe(url, live, &heads) => result,
-            _ = disabled.changed() => {
-                heads.send_replace(None);
-                continue;
+        let subscriptions = settings.borrow_and_update().clone();
+        let listeners = subscriptions.iter().map(|subscription| async {
+            loop {
+                // Transport errors can quote the endpoint or its API key.
+                if subscription.listen(network.evm_id, &hints).await.is_err() {
+                    tracing::warn!(chain, "Block subscription interrupted, retrying");
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
             }
+        });
+        // Drop the previous sockets on a role, credential or switch change.
+        tokio::select! {
+            _ = futures_util::future::join_all(listeners), if !subscriptions.is_empty() => (),
+            _ = settings.changed() => { hints.send_replace(None); }
         };
-        if let Err(e) = result {
-            if live {
-                // Connection errors can quote the URL, which may contain an API key.
-                tracing::warn!(chain, "Block subscription interrupted, polling instead");
-            } else {
-                tracing::warn!(chain, %e, "Block subscription interrupted");
-            }
-        }
-        tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
 
@@ -468,9 +439,11 @@ async fn sample_heads(
     let mut hint = None;
     let mut last_report = None;
     loop {
+        // Only the paired local Anvil transport can supply a height directly.
+        // Public subscriptions wake the scanner, never count confirmations.
         let result = match hint {
-            Some(height) => Ok(height),
-            None => block_number(app, chain).await,
+            Some(height) if !app.networks.live => Ok(height),
+            _ => block_number(app, chain).await,
         };
         match result {
             Ok(head) => {
@@ -498,7 +471,12 @@ async fn sample_heads(
             }
         }
         let interval = super::settings::interval(app, chain);
-        hint = match tokio::time::timeout(interval, hints.changed()).await {
+        let deadline = tokio::time::Instant::now() + interval;
+        if app.networks.live {
+            // Bound the read rate even when providers send conflicting hints.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        hint = match tokio::time::timeout_at(deadline, hints.changed()).await {
             Ok(Ok(())) => *hints.borrow_and_update(),
             _ => None,
         };

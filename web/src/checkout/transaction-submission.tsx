@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { chainName } from "@/components/asset-icon";
 import { Submit } from "@/components/form";
+import { FormChoice } from "@/components/menu";
 import { Modal } from "@/components/modal";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
@@ -78,17 +79,14 @@ export function TransactionSubmission({
           <Submit label="Submit" action={(d) => submit(d.tx, d.chain)}>
             <label>
               {t("Network")}
-              <select
+              <FormChoice
+                label="Network"
                 name="chain"
                 defaultValue={chain}
+                options={networks.map(({ chain_id }) => chain_id)}
+                format={chainName}
                 onChange={() => setFeedback("")}
-              >
-                {networks.map(({ chain_id }) => (
-                  <option key={chain_id} value={chain_id}>
-                    {chainName(chain_id)}
-                  </option>
-                ))}
-              </select>
+              />
             </label>
             <label>
               {t("Transaction ID")}

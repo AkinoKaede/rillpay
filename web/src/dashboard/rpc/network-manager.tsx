@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Copy } from "@/components/address";
 import { chainName, NetworkIcon } from "@/components/asset-icon";
 import { LoadingRows } from "@/components/loading";
+import { Choice } from "@/components/menu";
 import { Confirm, Modal } from "@/components/modal";
 import { Badge } from "@/components/table";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,13 @@ import {
   type Node,
   type Payload,
 } from "./node";
+
+const statusLabels = {
+  enabled: "Enabled",
+  paused: "Payments Paused",
+  disabled: "Disabled",
+};
+const statuses = Object.keys(statusLabels) as (keyof typeof statusLabels)[];
 
 // These answer with how many endpoints they reached.
 const counted: Record<string, string> = {
@@ -117,7 +125,7 @@ export function NetworkManager({
       setBusy(false);
     }
   }
-  function changeState(chain: number, state: string) {
+  function changeState(chain: number, state: keyof typeof statusLabels) {
     if (
       state === "paused" &&
       data?.networks.find((n) => n.chain === chain)?.disabled
@@ -203,8 +211,8 @@ export function NetworkManager({
             )}
             <label className="pair">
               {t("Status")}
-              <select
-                aria-label={t("Network Status")}
+              <Choice
+                label="Network Status"
                 disabled={busy}
                 value={
                   network.disabled
@@ -213,14 +221,10 @@ export function NetworkManager({
                       ? "enabled"
                       : "paused"
                 }
-                onChange={(event) =>
-                  changeState(network.chain, event.target.value)
-                }
-              >
-                <option value="enabled">{t("Enabled")}</option>
-                <option value="paused">{t("Payments Paused")}</option>
-                <option value="disabled">{t("Disabled")}</option>
-              </select>
+                options={statuses}
+                format={(key) => t(statusLabels[key])}
+                onChange={(state) => changeState(network.chain, state)}
+              />
             </label>
           </div>
           {!network.accepting && (

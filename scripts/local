@@ -150,7 +150,7 @@ if [[ ${1:-} == --test ]]; then
   wait_http "$web_pid" "$RILLPAY_ORIGIN/"
   # The confirmation fixtures exercise Ethereum and BSC. Other Anvil chains only mine on demand.
   psql -X -h "$socket_dir" -U rillpay -d rillpay -v ON_ERROR_STOP=1 \
-    -c 'UPDATE confirmation_policies SET depth=1 WHERE chain NOT IN (1,56)'
+    -c "UPDATE confirmation_policies SET mode='confirmations', depth=1 WHERE chain NOT IN (1,56)"
   pnpm --dir web exec playwright test --workers 1
   exit
 fi

@@ -25,13 +25,18 @@ async fn rpc_role_overrides_survive_refresh_and_preserve_payment_routes() -> Res
     let second = "https://bsc.rpc.sentio.xyz";
     let third = "https://bsc-rpc.publicnode.com";
     let spare = "https://bsc.blockrazor.xyz";
+    let ws = "wss://bsc-rpc.publicnode.com";
     let mut deployment = app.networks.get(56)?.deployment.clone();
     deployment["chain_id"] = json!(56);
     deployment["start_block"] = json!(1);
     deployment["public_rpc"] = json!(true);
     Arc::get_mut(&mut app).unwrap().networks = networks::from_manifests(
         [(56, deployment)].into(),
-        [(56, vec![format!("{fast}/"), second.into(), third.into()])].into(),
+        [(
+            56,
+            vec![format!("{fast}/"), second.into(), third.into(), ws.into()],
+        )]
+        .into(),
     )?;
     pool::register(&db, &app.networks).await?;
     settings::refresh(&app).await?;
@@ -53,6 +58,12 @@ async fn rpc_role_overrides_survive_refresh_and_preserve_payment_routes() -> Res
     assert_eq!(first["role"], "live");
     assert_eq!(first["source"], "seed");
     assert_eq!(find(spare)["role"], "fallback");
+    assert_eq!(find(ws)["role"], "subscribe");
+    assert!(
+        find("https://rpc.sentio.xyz/bsc")
+            .get("provider_in_use")
+            .is_none()
+    );
     let change = async |node: Value, role: &str| {
         pool::admin(
             &app,
@@ -62,6 +73,20 @@ async fn rpc_role_overrides_survive_refresh_and_preserve_payment_routes() -> Res
         )
         .await
     };
+    assert_eq!(
+        change(first.clone(), "subscribe")
+            .await
+            .unwrap_err()
+            .to_string(),
+        "RPC_WSS_REQUIRED"
+    );
+    assert_eq!(
+        change(find(ws), "live").await.unwrap_err().to_string(),
+        "RPC_HTTPS_REQUIRED"
+    );
+    change(find(ws), "monitor").await?;
+    assert_eq!(chain.senders().len(), 3);
+    change(find(ws), "subscribe").await?;
     change(first.clone(), "fallback").await?;
     assert_eq!(
         chain.senders().last().unwrap().url.as_str(),
@@ -109,6 +134,10 @@ async fn rpc_role_overrides_survive_refresh_and_preserve_payment_routes() -> Res
     assert!(!chain.automatic(&reserve.url));
     let inventory = pool::admin(&app, "owner", "rpc-nodes", &json!({})).await?;
     for row in inventory["nodes"].as_array().unwrap() {
+        if row["url"] == ws {
+            assert_eq!(row["role"], "subscribe");
+            assert_eq!(row["automatic"], false);
+        }
         if row["url"] == fast || row["url"] == spare {
             assert_eq!(row["role"], "monitor");
             assert_eq!(row["source"], "seed");
@@ -170,6 +199,17 @@ async fn upgrade_unversioned_nodes_and_reseed_concurrently() -> Result<()> {
     let count = rpc_nodes::Entity::find().count(&db).await?;
     tokio::try_join!(pool::seed(&db), pool::seed(&db))?;
     assert_eq!(rpc_nodes::Entity::find().count(&db).await?, count);
+    let confirmations = super::entity::confirmation_policies::Entity::find_by_id(137);
+    crate::blockchain::confirmations::seed(&db).await?;
+    let polygon = confirmations.clone().one(&db).await?.unwrap();
+    assert_eq!(polygon.mode, "finalized");
+    db.execute_unprepared(
+        "UPDATE confirmation_policies SET mode='confirmations', depth=20 WHERE chain=137",
+    )
+    .await?;
+    crate::blockchain::confirmations::seed(&db).await?;
+    let saved = confirmations.one(&db).await?.unwrap();
+    assert_eq!((saved.mode.as_str(), saved.depth), ("confirmations", 20));
     assert!(Migrator::get_pending_migrations(&db).await?.is_empty());
     Ok(())
 }

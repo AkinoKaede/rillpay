@@ -6,6 +6,7 @@ import { chainName } from "@/components/asset-icon";
 import { SweepSettings } from "./settings/settings-form";
 import { Tabs } from "radix-ui";
 import { Address } from "@/components/address";
+import { Choice } from "@/components/menu";
 import { Table } from "@/components/table";
 import { Button } from "@/components/ui/button";
 import { LoadingRows } from "@/components/loading";
@@ -40,17 +41,13 @@ function Destinations({ networks }: Pick<Dashboard, "networks">) {
     <section className="panel">
       <div className="pair">
         <h3>{t("Hot Wallets")}</h3>
-        <select
-          aria-label={t("Network")}
+        <Choice
+          label="Network"
           value={chain}
-          onChange={(event) => setSelected(Number(event.target.value))}
-        >
-          {networks.map((id) => (
-            <option key={id} value={id}>
-              {chainName(id)}
-            </option>
-          ))}
-        </select>
+          options={networks}
+          format={chainName}
+          onChange={setSelected}
+        />
       </div>
       {isPending && <LoadingRows rows={2} />}
       {error && <p role="alert">{explain(error)}</p>}

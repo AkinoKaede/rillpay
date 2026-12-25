@@ -277,9 +277,24 @@ test("A shared receiver credits each transfer once across network and address ch
     ).toBeDefined();
     expect(schema.components.schemas.Order.oneOf).toHaveLength(2);
     expect((await page.request.get("/docs/v1")).ok()).toBeTruthy();
-    expect(
-      await (await page.request.get("/api/v1/networks")).json(),
-    ).toHaveLength(devnets.length);
+    const policies = await (await page.request.get("/api/v1/networks")).json();
+    expect(policies).toHaveLength(devnets.length);
+    expect(policies).toContainEqual(
+      expect.objectContaining({
+        chain_id: 137,
+        default_confirmation_mode: "finalized",
+        confirmation_mode: "confirmations",
+        required_confirmations: 1,
+      }),
+    );
+    expect(policies).toContainEqual(
+      expect.objectContaining({
+        chain_id: 8453,
+        default_confirmation_mode: "confirmations",
+        default_confirmations: 50,
+        required_confirmations: 1,
+      }),
+    );
     const wallets = await post("/api/admin/v1/gas-wallets", { refresh: true });
     expect(wallets).toHaveLength(devnets.length);
     expect(
@@ -339,13 +354,22 @@ test("A shared receiver credits each transfer once across network and address ch
     });
     expect((await page.request.delete(node, { headers })).ok()).toBe(true);
     await button("Networks").click();
-    await page.getByRole("button", { name: /BNB Smart Chain/ }).click();
+    await page.getByRole("button", { name: /Polygon/ }).click();
     await expect(button("Add")).toBeVisible();
     await page.getByRole("tab", { name: "Settings" }).click();
+    await expect(button("Mode: Confirmations")).toBeVisible();
+    await button("Reset (Finalized Block)").click();
+    await expect(button("Mode: Finalized Block")).toBeVisible();
+    await page.getByRole("button", { name: /BNB Smart Chain/ }).click();
     const confirmations = page.locator(".network-settings section").filter({
       has: page.getByRole("heading", { name: "Confirmations" }),
     });
     await expect(confirmations.getByRole("spinbutton")).toHaveValue("15");
+    await button("Mode: Confirmations").click();
+    await page.getByRole("menuitem", { name: "Safe Block" }).click();
+    await expect(confirmations.getByRole("spinbutton")).toBeHidden();
+    await button("Reset (15)").click();
+    await expect(button("Mode: Confirmations")).toBeVisible();
     await confirmations.getByRole("spinbutton").fill("3");
     await confirmations.getByRole("button", { name: "Save" }).click();
     await expect
@@ -1062,6 +1086,10 @@ test("A shared receiver credits each transfer once across network and address ch
     ),
   );
   await button("Submit Transaction ID").click();
+  await button("Network: Ethereum").click();
+  await page.getByRole("menuitem", { name: "Base", exact: true }).click();
+  await button("Network: Base").click();
+  await page.getByRole("menuitem", { name: "Ethereum", exact: true }).click();
   await page.getByPlaceholder("0x…").fill(tx);
   await button("Submit").click();
   await expect(page.locator("[data-sonner-toast]")).toHaveText("Confirmed");
@@ -1773,17 +1801,18 @@ test("A shared receiver credits each transfer once across network and address ch
       }),
     ).toBeVisible();
     expect(await offered()).toBe(false);
-    const status = page.getByRole("combobox", { name: "Network Status" });
-    await status.selectOption("disabled");
+    const status = page.getByRole("button", { name: /^Network Status: / });
+    await status.click();
+    await page.getByRole("menuitem", { name: "Disabled", exact: true }).click();
     await dialog.getByRole("button", { name: "Disable", exact: true }).click();
-    await expect(status).toHaveValue("disabled");
+    await expect(status).toHaveText("Disabled");
     expect(await setting()).toMatchObject({ accepting: false, disabled: true });
     await expect(
       page.getByRole("switch", { name: "Monitoring", exact: true }),
     ).toBeDisabled();
     expect(await offered()).toBe(false);
     await page.reload();
-    await expect(status).toHaveValue("disabled");
+    await expect(status).toHaveText("Disabled");
     await accept.click();
     await expect(accept).toBeChecked();
     expect(await offered()).toBe(true);
@@ -1818,10 +1847,15 @@ test("A shared receiver credits each transfer once across network and address ch
       (n: { chain: number; url: string }) =>
         n.chain === 56 && n.url === "https://public-bsc-mainnet.fastnode.io",
     );
+    const websocket = nodes.find(
+      (n: { chain: number; url: string }) =>
+        n.chain === 56 && n.url === "wss://bsc-rpc.publicnode.com",
+    );
     await expect(
       post("/api/admin/v1/rpc-role", { chain: 56, id: node.id, role: "live" }),
     ).rejects.toThrow("RPC_ROLE_UNSUPPORTED");
     let role = "monitor";
+    let wsRole = "monitor";
     await page.route("**/api/admin/v1/rpc-nodes", async (route) => {
       const response = await route.fetch();
       const json = await response.json();
@@ -1843,7 +1877,15 @@ test("A shared receiver credits each transfer once across network and address ch
           latency: 123,
         },
       );
-      json.nodes.find((n: { id: number }) => n.id === node.id).role = role;
+      Object.assign(
+        json.nodes.find((n: { id: number }) => n.id === node.id),
+        {
+          role,
+          provider_in_use: true,
+        },
+      );
+      json.nodes.find((n: { id: number }) => n.id === websocket.id).role =
+        wsRole;
       await route.fulfill({ response, json });
     });
     let refused = false;
@@ -1855,7 +1897,9 @@ test("A shared receiver credits each transfer once across network and address ch
           json: { error: "RPC_ADMISSION_FAILED" },
         });
       }
-      ({ role } = route.request().postDataJSON());
+      const data = route.request().postDataJSON();
+      if (data.id === websocket.id) wsRole = data.role;
+      else role = data.role;
       return route.fulfill({ json: { count: 1 } });
     });
     await page.reload();
@@ -1903,6 +1947,34 @@ test("A shared receiver credits each transfer once across network and address ch
     await choose("Fallback");
     await expect(row.locator("[data-role=fallback]")).toBeVisible();
     await expect(row.getByRole("switch")).toBeEnabled();
+    await search.fill(websocket.url);
+    await results
+      .getByRole("button", { name: "Role: Monitoring Only" })
+      .click();
+    await expect(page.getByRole("menuitem")).toHaveText([
+      "Real-time Subscription",
+      "Monitoring Only",
+    ]);
+    await page
+      .getByRole("menuitem", { name: "Real-time Subscription" })
+      .click();
+    await expect(results.locator("[data-role=subscribe]")).toBeVisible();
+    await results
+      .getByRole("button", { name: "Role: Real-time Subscription" })
+      .click();
+    await page.getByRole("menuitem", { name: "Monitoring Only" }).click();
+    await expect(results.locator("[data-role=monitor]")).toBeVisible();
+    await button("Add").click();
+    const address = dialog.locator("textarea");
+    await address.fill("wss://rpc.example.com");
+    await dialog.getByRole("button", { name: "Role: Monitoring Only" }).click();
+    await page
+      .getByRole("menuitem", { name: "Real-time Subscription" })
+      .click();
+    await address.fill("https://rpc.example.com");
+    await expect(dialog.locator('input[name="role"]')).toHaveValue("monitor");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
     await page.unroute("**/api/admin/v1/rpc-role");
     await page.unroute("**/api/admin/v1/rpc-nodes");
   });

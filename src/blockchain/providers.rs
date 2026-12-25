@@ -376,6 +376,19 @@ mod tests {
             .record("eth_getBalance", false, Duration::ZERO, None);
         let order = voters(&chain, &read);
         assert!(order[0].trusted() && order[1].trusted());
+
+        // A second address for the same provider can take over its vote once
+        // the imported endpoint is disabled or set to monitoring only.
+        chain
+            .runtime
+            .routing
+            .write()
+            .unwrap()
+            .choices
+            .insert("https://rpc.first.example".into(), Route::Off);
+        let order = hosts(voters(&chain, &read));
+        assert!(order.contains(&"other.first.example".into()));
+        assert!(!order.contains(&"rpc.first.example".into()));
     }
 
     #[test]

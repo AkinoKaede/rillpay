@@ -227,13 +227,17 @@ impl Client {
             }
             return Ok(Self::Http(app.http.clone(), url));
         }
+        Self::public(url, super::credential(app, node)?.as_deref()).await
+    }
+
+    async fn public(url: Url, key: Option<&str>) -> Result<Self> {
         let host = url.domain().context("INVALID_RPC_URL")?;
         // Pin the validated peer for TLS as well as HTTP. Never follow redirects.
         let peer = lookup_host((host, 443))
             .await?
             .find(|s| public(s.ip()))
             .context("NO_PUBLIC_ADDRESS")?;
-        let headers = headers(super::credential(app, node)?.as_deref())?;
+        let headers = headers(key)?;
         if url.scheme() == "https" {
             let client = reqwest::Client::builder()
                 .no_proxy()
@@ -290,6 +294,79 @@ impl Client {
         );
         Ok(())
     }
+
+    async fn subscribe(&mut self) -> Result<String> {
+        let id = self.call("eth_subscribe", json!(["newHeads"])).await?;
+        Ok(id
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .context("NO_SUBSCRIPTION")?
+            .to_owned())
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Subscription {
+    Imported(Url),
+    Public { url: Url, key: Option<String> },
+}
+
+impl Subscription {
+    async fn open(&self, chain: i64) -> Result<(Box<Socket>, String)> {
+        timeout(Duration::from_secs(8), async {
+            let mut client = match self {
+                Self::Imported(url) => {
+                    let (socket, _) = tokio_tungstenite::connect_async(url.as_str()).await?;
+                    Client::Ws(Box::new(socket))
+                }
+                Self::Public { url, key } => Client::public(url.clone(), key.as_deref()).await?,
+            };
+            client.identity(chain).await?;
+            let id = client.subscribe().await?;
+            let Client::Ws(socket) = client else {
+                bail!("NO_SUBSCRIPTION")
+            };
+            Ok((socket, id))
+        })
+        .await?
+    }
+
+    pub(crate) async fn check(&self, chain: i64) -> Result<()> {
+        // Transport errors can contain a private URL or response body.
+        self.open(chain)
+            .await
+            .ok()
+            .context("RPC_SUBSCRIPTION_FAILED")?;
+        Ok(())
+    }
+
+    pub(crate) async fn listen(
+        &self,
+        chain: i64,
+        hints: &tokio::sync::watch::Sender<Option<i64>>,
+    ) -> Result<()> {
+        let (mut socket, id) = self.open(chain).await?;
+        loop {
+            let frame = timeout(Duration::from_secs(90), socket.next())
+                .await?
+                .context("RPC_CLOSED")??;
+            let Message::Text(text) = frame else { continue };
+            ensure!(text.len() <= 1024 * 1024, "RESPONSE_TOO_LARGE");
+            let event: Value = serde_json::from_str(&text)?;
+            let params = &event["params"];
+            if event["method"] != "eth_subscription" || params["subscription"] != id {
+                continue;
+            }
+            let height = number(&params["result"]["number"])?;
+            hints.send_if_modified(|last| {
+                if *last == Some(height) {
+                    return false;
+                }
+                *last = Some(height);
+                true
+            });
+        }
+    }
 }
 
 async fn probe(app: &App, node: &nodes::Model) -> Result<(i64, Vec<&'static str>)> {
@@ -315,13 +392,7 @@ async fn probe(app: &App, node: &nodes::Model) -> Result<(i64, Vec<&'static str>
     );
     let mut capabilities = vec!["blocks"];
     if matches!(client, Client::Ws(_)) {
-        ensure!(
-            client
-                .call("eth_subscribe", json!(["newHeads"]))
-                .await?
-                .is_string(),
-            "NO_SUBSCRIPTION"
-        );
+        client.subscribe().await?;
         capabilities.push("subscribe");
     } else {
         if let Some(hash) = block["transactions"][0].as_str() {
@@ -536,6 +607,46 @@ pub(super) async fn lookup(app: &App, id: i32, hash: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn subscription_checks_chain_and_only_forwards_matching_new_heads() -> Result<()> {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("ws://{}", server.local_addr()?).parse()?;
+        let endpoint = Subscription::Imported(url);
+        let (hints, mut receiver) = tokio::sync::watch::channel(None);
+        let serve = async {
+            let (socket, _) = server.accept().await?;
+            let mut socket = tokio_tungstenite::accept_async(socket).await?;
+            for (method, params, result) in [
+                ("eth_chainId", json!([]), "0x38"),
+                ("eth_subscribe", json!(["newHeads"]), "heads"),
+            ] {
+                let frame = socket.next().await.context("closed")??;
+                let request: Value = serde_json::from_str(frame.to_text()?)?;
+                assert_eq!(request["method"], method);
+                assert_eq!(request["params"], params);
+                let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
+                socket.send(Message::text(reply.to_string())).await?;
+            }
+            let events = [("heads", "0x2a"), ("other", "0x29"), ("heads", "0x2a")];
+            for (index, (id, height)) in events.into_iter().enumerate() {
+                let event = json!({"jsonrpc":"2.0","method":"eth_subscription",
+                    "params":{"subscription":id,"result":{"number":height}}});
+                socket.send(Message::text(event.to_string())).await?;
+                if index == 0 {
+                    timeout(Duration::from_secs(2), receiver.changed()).await??;
+                    assert_eq!(*receiver.borrow_and_update(), Some(42));
+                }
+            }
+            socket.close(None).await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        let (served, result) = tokio::join!(serve, endpoint.listen(56, &hints));
+        served?;
+        assert!(result.is_err());
+        assert!(!receiver.has_changed()?);
+        Ok(())
+    }
 
     #[test]
     fn a_key_in_the_path_is_never_shown() {

@@ -274,11 +274,10 @@ async fn post_rpc<T: RpcValue>(app: &App, chain: i32, payload: &Value) -> Result
             result = reply;
         }
     }
-    if let Some(ws) = network
-        .ws
-        .as_ref()
-        .filter(|_| !app.networks.live && !*network.runtime.ws_disabled.borrow())
-        && result.is_err()
+    if let Some(ws) = network.ws.as_ref().filter(|url| {
+        !app.networks.live
+            && network.runtime.routing().choice(url) != Some(super::networks::Route::Off)
+    }) && result.is_err()
         && (payload.is_array()
             || matches!(
                 payload["method"].as_str(),

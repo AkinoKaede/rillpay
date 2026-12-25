@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -41,37 +41,73 @@ export function Menu({
     </DropdownMenu>
   );
 }
-export function Choice({
+
+type ChoiceOptions<T> = {
+  options: T[];
+  label?: string;
+  format?: (value: T) => string;
+};
+
+export function Choice<T extends string | number>({
   value,
   options,
   onChange,
   label,
-}: {
-  value: string;
-  options: string[];
-  onChange: (v: string) => void;
-  label?: string;
+  format = (v) => t(String(v)),
+  disabled,
+}: ChoiceOptions<T> & {
+  value: T;
+  onChange: (v: T) => void;
+  disabled?: boolean;
 }) {
+  const text = format(value);
   return (
     <Menu
       trigger={
         <Button
           type="button"
-          className="justify-between"
+          className="min-w-0 shrink justify-between"
           variant="outline"
-          aria-label={label && labeled(label, t(value))}
+          disabled={disabled}
+          aria-label={label && labeled(label, text)}
         >
-          {t(value)}
+          <span className="truncate">{text}</span>
           <ChevronDown />
         </Button>
       }
       items={options.map((v) => ({
-        label: t(v),
+        label: format(v),
         active: value === v,
         action: () => {
           if (v !== value) onChange(v);
         },
       }))}
     />
+  );
+}
+
+export function FormChoice<T extends string | number>({
+  name,
+  defaultValue,
+  onChange,
+  ...props
+}: ChoiceOptions<T> & {
+  name: string;
+  defaultValue: T;
+  onChange?: (value: T) => void;
+}) {
+  const [value, setValue] = useState(defaultValue);
+  return (
+    <>
+      <input type="hidden" name={name} value={value} />
+      <Choice
+        {...props}
+        value={value}
+        onChange={(next) => {
+          setValue(next);
+          onChange?.(next);
+        }}
+      />
+    </>
   );
 }

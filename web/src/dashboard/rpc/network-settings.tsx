@@ -83,7 +83,7 @@ export function NetworkSettings({
         {!network.disabled && (
           <p>
             {t(
-              "Checks every enabled endpoint regularly. Endpoints used for payments are always checked.",
+              "Checks every enabled endpoint regularly. Payment and subscription endpoints are always checked.",
             )}
           </p>
         )}

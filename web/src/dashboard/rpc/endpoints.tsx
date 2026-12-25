@@ -14,6 +14,7 @@ import {
   roleRestriction,
   sourceLabel,
   roles,
+  rolesFor,
   title,
   type Act,
   type Network,
@@ -87,6 +88,7 @@ export function Endpoints({
     .filter((n) => n.enabled && (!chosen.length || chosen.includes(n.id)))
     .map((n) => n.id);
   const hint = t("Provider or URL");
+  const restriction = roleRestriction(network);
   return (
     <>
       <div className="toolbar">
@@ -164,6 +166,7 @@ export function Endpoints({
           {t("Add")}
         </Button>
       </div>
+      {restriction && <small>{t(restriction)}</small>}
       <Table
         stacked
         label="Endpoints"
@@ -208,7 +211,7 @@ export function Endpoints({
               </div>
             </td>
             <td data-label={t("Role")}>
-              {roleRestriction(network, n) ? (
+              {restriction && !n.deployed ? (
                 <span className="badge" data-role={n.role}>
                   {t(roleLabels[n.role])}
                 </span>
@@ -226,19 +229,13 @@ export function Endpoints({
                       <ChevronDown />
                     </Button>
                   }
-                  items={roles
-                    .filter(
-                      (role) =>
-                        role !== "live" || !protocol(n).startsWith("WS"),
-                    )
-                    .map((role) => ({
-                      label: t(roleLabels[role]),
-                      active: n.role === role,
-                      action: () => {
-                        if (n.role !== role)
-                          void act("role", { id: n.id, role });
-                      },
-                    }))}
+                  items={rolesFor(protocol(n)).map((role) => ({
+                    label: t(roleLabels[role]),
+                    active: n.role === role,
+                    action: () => {
+                      if (n.role !== role) void act("role", { id: n.id, role });
+                    },
+                  }))}
                 />
               )}
             </td>

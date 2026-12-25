@@ -489,10 +489,12 @@ export interface components {
        */
       chain_id: number;
       confirmation_mode: components["schemas"]["ConfirmationMode"];
+      /** @description Built-in mode for new installations and dashboard resets. */
+      default_confirmation_mode: components["schemas"]["ConfirmationMode"];
       /**
        * Format: int32
-       * @description Suggested number of confirmations.
-       * @example 12
+       * @description Suggested block count for fixed-depth mode. Ignored when waiting for a block tag.
+       * @example 50
        */
       default_confirmations: number;
       /** @example Base */
@@ -505,7 +507,7 @@ export interface components {
       /**
        * Format: int32
        * @description Confirmations a transfer needs now. Null when `confirmation_mode` is `safe` or `finalized`.
-       * @example 12
+       * @example 50
        */
       required_confirmations?: number | null;
       /** @example base */

@@ -338,12 +338,14 @@ struct Network {
     /// Symbol of the native token, which pays network fees.
     #[schema(example = "ETH")]
     native: String,
-    /// Suggested number of confirmations.
-    #[schema(example = 12)]
+    /// Built-in mode for new installations and dashboard resets.
+    default_confirmation_mode: ConfirmationMode,
+    /// Suggested block count for fixed-depth mode. Ignored when waiting for a block tag.
+    #[schema(example = 50)]
     default_confirmations: i32,
     confirmation_mode: ConfirmationMode,
     /// Confirmations a transfer needs now. Null when `confirmation_mode` is `safe` or `finalized`.
-    #[schema(example = 12)]
+    #[schema(example = 50)]
     required_confirmations: Option<i32>,
 }
 

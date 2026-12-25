@@ -1,11 +1,14 @@
+import { useState } from "react";
+import { FormChoice } from "@/components/menu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import {
+  protocol,
   roleLabels,
   roleRestriction,
-  roles,
+  rolesFor,
   title,
   type Act,
   type Network,
@@ -25,6 +28,14 @@ export function EndpointForm({
   act: Act;
 }) {
   const restriction = roleRestriction(network, selected);
+  const [addresses, setAddresses] = useState("");
+  const lines = addresses.trim().split(/\n+/);
+  const scheme = selected
+    ? protocol(selected)
+    : /^wss:/i.test(lines[0])
+      ? "WSS"
+      : "HTTPS";
+  const multiple = lines.length > 1;
   return (
     <form
       onSubmit={(e) => {
@@ -47,6 +58,7 @@ export function EndpointForm({
           required
           spellCheck={false}
           defaultValue={selected?.url}
+          onChange={(e) => setAddresses(e.target.value)}
           placeholder={"https://rpc.example.com\nwss://rpc.example.com"}
         />
         <small>
@@ -57,21 +69,28 @@ export function EndpointForm({
           )}
         </small>
       </label>
-      {restriction ? (
-        <small>{t(restriction)}</small>
+      {restriction || multiple ? (
+        <small>
+          {t(
+            restriction ?? "Multiple endpoints are added for monitoring only.",
+          )}
+        </small>
       ) : (
         <label>
           {t("Role")}
-          <select name="role" defaultValue={selected?.role ?? "monitor"}>
-            {roles.map((role) => (
-              <option key={role} value={role}>
-                {t(roleLabels[role])}
-              </option>
-            ))}
-          </select>
+          <FormChoice
+            key={scheme}
+            label="Role"
+            name="role"
+            defaultValue={selected?.role ?? "monitor"}
+            options={rolesFor(scheme)}
+            format={(role) => t(roleLabels[role])}
+          />
           <small>
             {t(
-              "Endpoints used for payments are tested first. They cannot confirm a payment without an endpoint configured on the server.",
+              scheme.startsWith("WS")
+                ? "New block notifications trigger a payment check over HTTPS."
+                : "Endpoints used for payments are tested first. Each provider gets one vote.",
             )}
           </small>
         </label>
@@ -100,13 +119,13 @@ export function EndpointForm({
         <div className="split">
           <label>
             {t("Purpose")}
-            <select name="purpose" defaultValue={selected?.purpose || "read"}>
-              {["read", "verify", "both"].map((k) => (
-                <option key={k} value={k}>
-                  {t(title(k))}
-                </option>
-              ))}
-            </select>
+            <FormChoice
+              label="Purpose"
+              name="purpose"
+              defaultValue={selected?.purpose || "read"}
+              options={["read", "verify", "both"]}
+              format={(purpose) => t(title(purpose))}
+            />
           </label>
           <label>
             {t("Weight")}

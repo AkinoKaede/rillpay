@@ -17,10 +17,6 @@ form.toolbar {
 .toolbar > input {
   flex: 0 1 340px;
   min-width: 0;
-}
-.toolbar > input,
-.toolbar > select,
-form select {
   width: auto;
   max-width: 100%;
   min-height: 36px;
@@ -226,8 +222,7 @@ form select {
 }
 @media (max-width: 860px) {
   // iOS zooms the page when a focused control is smaller than 16px.
-  .toolbar > :is(input, select),
-  form select {
+  .toolbar > input {
     font-size: 16px;
   }
 }

@@ -23,7 +23,7 @@ use std::{
     sync::{LazyLock, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
-pub(crate) use transport::local_read;
+pub(crate) use transport::{Subscription, local_read};
 
 pub fn key(path: &std::path::Path) -> Result<LessSafeKey> {
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
@@ -98,7 +98,7 @@ pub(super) fn address(app: &App, node: &nodes::Model) -> Result<url::Url> {
         None => transport::normalize(&node.url),
     }
 }
-fn credential(app: &App, node: &nodes::Model) -> Result<Option<String>> {
+pub(super) fn credential(app: &App, node: &nodes::Model) -> Result<Option<String>> {
     node.credential
         .clone()
         .map(|data| open(&app.rpc_key, &node.url, data))
@@ -384,6 +384,21 @@ fn automatic_role(net: &networks::Chain, url: &url::Url) -> &'static str {
     "monitor"
 }
 
+// Existing deployments store enabled WebSocket subscriptions as "fallback".
+// Keep that representation on disk and accept it from older dashboard clients.
+fn stored_role<'a>(net: &networks::Chain, url: &url::Url, role: &'a str) -> Result<&'a str> {
+    let ws = url.scheme().starts_with("ws");
+    match role {
+        "monitor" => Ok(role),
+        "subscribe" if ws => Ok("fallback"),
+        "subscribe" => bail!("RPC_WSS_REQUIRED"),
+        "fallback" if !ws || net.configured(url) => Ok(role),
+        "live" if !ws => Ok(role),
+        "live" | "fallback" => bail!("RPC_HTTPS_REQUIRED"),
+        _ => bail!("INVALID_INPUT"),
+    }
+}
+
 // Keep the deployment summary for existing API clients. The node list itself
 // already contains the effective roles, including any operator overrides.
 fn imported(net: &networks::Chain) -> Vec<Value> {
@@ -422,7 +437,11 @@ fn describe(net: &networks::Chain, entry: &nodes::Model, url: &url::Url) -> Valu
     } else {
         &entry.role
     };
-    value["role"] = json!(role);
+    value["role"] = if role == "fallback" && url.scheme().starts_with("ws") {
+        json!("subscribe")
+    } else {
+        json!(role)
+    };
     value["enabled"] = json!(entry.enabled || (automatic && deployed));
     value["deployed"] = json!(deployed);
     value["automatic"] = json!(automatic && role != "monitor");
@@ -431,12 +450,6 @@ fn describe(net: &networks::Chain, entry: &nodes::Model, url: &url::Url) -> Valu
     value["protocol"] = json!(url.scheme().to_ascii_uppercase());
     if entry.source == "operator" {
         value["url"] = json!(format!("{}://{}", url.scheme(), entry.provider));
-    }
-    if !deployed
-        && net.public_rpc
-        && networks::provider_group(url).is_ok_and(|group| imported_provider(net, group))
-    {
-        value["provider_in_use"] = json!(true);
     }
     if role != "monitor" && value["enabled"] == true && (deployed || automatic) {
         let reserves = net.reserves.read().unwrap_or_else(PoisonError::into_inner);
@@ -492,7 +505,8 @@ async fn inventory(app: &App) -> Result<Value> {
     nodes.sort_by_key(|node| match node["role"].as_str() {
         Some("live") => 0,
         Some("fallback") => 1,
-        _ => 2,
+        Some("subscribe") => 2,
+        _ => 3,
     });
     let networks = network_list(app).await?;
     let blocked = blocked_hosts(&app.db).await?;
@@ -521,6 +535,7 @@ async fn network_list(app: &App) -> Result<Vec<Value>> {
             "discovered_at": chain.discovered_at,
             "mode": policy.mode,
             "depth": policy.depth,
+            "default_confirmation_mode": network.default_confirmation_mode,
             "default_confirmations": network.default_confirmations,
             "accepting": chain.accepting,
             "disabled": chain.disabled,
@@ -540,12 +555,6 @@ async fn network_list(app: &App) -> Result<Vec<Value>> {
 /// so an endpoint from the dashboard can only be monitored there.
 fn supports_roles(app: &App, net: &networks::Chain) -> bool {
     net.public_rpc && app.deployment.is_some()
-}
-
-fn imported_provider(net: &networks::Chain, group: &str) -> bool {
-    net.http
-        .iter()
-        .any(|node| networks::provider_group(&node.url).map_or(true, |used| used == group))
 }
 
 async fn blocked_hosts(db: &impl ConnectionTrait) -> Result<Vec<String>> {
@@ -629,14 +638,10 @@ fn key_changed(d: &Value) -> bool {
 /// it makes the test void.
 struct Admitted(Option<Vec<u8>>);
 
-/// Test an endpoint before it may take part in payments. This talks to the
+/// Test an endpoint before using it for payments or subscriptions. This talks to the
 /// network, so it runs before the transaction that stores the result.
 async fn admission(app: &App, id: i32, d: &Value) -> Result<Option<Admitted>> {
     let role = text(d, "role");
-    ensure!(
-        role.is_none_or(|role| matches!(role, "monitor" | "live" | "fallback")),
-        "INVALID_INPUT"
-    );
     let stored = match d["id"].as_i64() {
         Some(node) => {
             nodes::Entity::find_by_id(i32::try_from(node).context("NOT_FOUND")?)
@@ -648,10 +653,7 @@ async fn admission(app: &App, id: i32, d: &Value) -> Result<Option<Admitted>> {
         None => None,
     };
     let current = stored.as_ref().map_or("monitor", |node| node.role.as_str());
-    let target = role.unwrap_or(current);
-    if target == "monitor"
-        || (current != "monitor" && !(current == "fallback" && target == "live") && !key_changed(d))
-    {
+    if role.unwrap_or(current) == "monitor" {
         return Ok(None);
     }
     let url = match &stored {
@@ -665,8 +667,16 @@ async fn admission(app: &App, id: i32, d: &Value) -> Result<Option<Admitted>> {
             transport::parse(raw)?
         }
     };
+    let net = app.networks.get(id)?;
+    let target = match role {
+        Some(role) => stored_role(net, &url, role)?,
+        None => current,
+    };
+    if current != "monitor" && !(current == "fallback" && target == "live") && !key_changed(d) {
+        return Ok(None);
+    }
     if stored.as_ref().is_some_and(|node| !node.role_override)
-        && app.networks.get(id)?.configured(&url)
+        && net.configured(&url)
         && target == "fallback"
     {
         return Ok(None);
@@ -708,9 +718,11 @@ async fn admit(app: &App, id: i32, url: url::Url, key: Option<String>) -> Result
         app.http.clone()
     } else {
         ensure!(supports_roles(app, net), "RPC_ROLE_UNSUPPORTED");
+        if url.scheme() == "wss" {
+            return Subscription::Public { url, key }.check(net.evm_id).await;
+        }
         ensure!(url.scheme() == "https", "RPC_HTTPS_REQUIRED");
-        let group = networks::provider_group(&url)?;
-        ensure!(!imported_provider(net, group), "RPC_PROVIDER_IN_USE");
+        networks::provider_group(&url)?;
         transport::live(key.as_deref())
             .ok()
             .context("INVALID_INPUT")?
@@ -801,6 +813,7 @@ async fn save(
             ensure!(!single, "CONFLICT");
             continue;
         }
+        let role = role.map(|role| stored_role(net, &full, role)).transpose()?;
         let host = full.host_str().unwrap_or_default();
         if blocked.iter().any(|part| host.contains(part)) {
             ensure!(!single, "RPC_HOST_BLOCKED");
@@ -846,7 +859,11 @@ async fn save(
             }
             let current = if old.removed { "monitor" } else { &old.role };
             let role = role.unwrap_or(current);
-            if role != "monitor" && (current == "monitor" || key_changed(d)) {
+            if role != "monitor"
+                && (current == "monitor"
+                    || (current == "fallback" && role == "live")
+                    || key_changed(d))
+            {
                 let tested = admitted.as_ref().context("CONFLICT")?;
                 ensure!(tested.0 == old.credential, "CONFLICT");
             }
@@ -998,12 +1015,7 @@ pub async fn admin(app: &App, actor: &str, op: &str, d: &Value) -> Result<Value>
                 .context("NOT_FOUND")?;
             let net = app.networks.get(id)?;
             let url = address(app, &row)?;
-            if url.scheme().starts_with("ws") {
-                ensure!(
-                    role == "monitor" || (net.configured(&url) && role == "fallback"),
-                    "RPC_HTTPS_REQUIRED"
-                );
-            }
+            let role = stored_role(net, &url, role)?;
             let downgrade = net.configured(&url) && !row.role_override && role == "fallback";
             if role != "monitor"
                 && !downgrade

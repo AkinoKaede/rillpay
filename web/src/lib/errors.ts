@@ -51,8 +51,9 @@ const explanations: Record<string, string> = {
   RPC_ROLE_UNSUPPORTED:
     "Endpoints added on this network can only be monitored.",
   RPC_HTTPS_REQUIRED: "Only HTTPS endpoints can be used for payments.",
-  RPC_PROVIDER_IN_USE:
-    "The server already uses this provider. Choose an independent one.",
+  RPC_WSS_REQUIRED: "Real-time subscriptions require a WSS endpoint.",
+  RPC_SUBSCRIPTION_FAILED:
+    "Could not subscribe to new blocks on this network. Check the endpoint and API key.",
   RPC_SENDER_REQUIRED:
     "Keep at least one imported endpoint enabled for Payments to broadcast transactions.",
   RPC_QUORUM_REQUIRED:

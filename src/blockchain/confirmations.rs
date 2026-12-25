@@ -27,6 +27,7 @@ pub async fn seed(db: &impl ConnectionTrait) -> Result<()> {
         .iter()
         .map(|network| policies::ActiveModel {
             chain: Set(network.chain_id),
+            mode: Set(network.default_confirmation_mode.clone()),
             depth: Set(network.default_confirmations),
             ..Default::default()
         });

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Choice } from "@/components/menu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
@@ -13,24 +14,31 @@ export function ConfirmationSettings({
   busy: boolean;
   save: (data: Payload) => void;
 }) {
-  const [mode, setMode] = useState<string>(network.mode);
+  const [mode, setMode] = useState(network.mode);
   const [depth, setDepth] = useState(String(network.depth));
+  const defaultMode = network.default_confirmation_mode;
+  const resetLabel =
+    defaultMode === "confirmations"
+      ? network.default_confirmations
+      : t(modeLabels[defaultMode]);
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        save({ mode, depth: Number(depth) });
+        const count = Number(depth);
+        const valid = Number.isInteger(count) && count >= 1 && count <= 100000;
+        save({ mode, depth: valid ? count : network.depth });
       }}
     >
       <label>
         {t("Mode")}
-        <select value={mode} onChange={(e) => setMode(e.target.value)}>
-          {Object.entries(modeLabels).map(([key, label]) => (
-            <option key={key} value={key}>
-              {t(label)}
-            </option>
-          ))}
-        </select>
+        <Choice
+          label="Mode"
+          value={mode}
+          options={Object.keys(modeLabels) as Network["mode"][]}
+          format={(key) => t(modeLabels[key])}
+          onChange={setMode}
+        />
       </label>
       {mode === "confirmations" && (
         <label>
@@ -50,11 +58,11 @@ export function ConfirmationSettings({
           type="button"
           variant="outline"
           onClick={() => {
-            setMode("confirmations");
+            setMode(defaultMode);
             setDepth(String(network.default_confirmations));
           }}
         >
-          {t("Reset")} ({network.default_confirmations})
+          {t("Reset")} ({resetLabel})
         </Button>
         <Button disabled={busy}>{t("Save")}</Button>
       </div>

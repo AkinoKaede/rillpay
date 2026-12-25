@@ -28,9 +28,16 @@ pub struct Network {
     pub chain_id: i32,
     pub slug: String,
     pub native: String,
+    #[serde(default = "default_confirmation_mode")]
+    pub default_confirmation_mode: String,
     pub default_confirmations: i32,
     pub name: String,
 }
+
+fn default_confirmation_mode() -> String {
+    "confirmations".into()
+}
+
 pub static CATALOG: LazyLock<Vec<Network>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../resources/networks.json")).expect("Network catalog")
 });
@@ -120,7 +127,7 @@ impl Routing {
 pub(crate) struct Runtime {
     pub(super) disabled: tokio::sync::watch::Sender<bool>,
     pub(super) routing: RwLock<Routing>,
-    pub(super) ws_disabled: tokio::sync::watch::Sender<bool>,
+    pub(super) subscriptions: tokio::sync::watch::Sender<Vec<super::pool::Subscription>>,
     /// Zero means the default interval.
     pub(super) poll_ms: AtomicU64,
 }

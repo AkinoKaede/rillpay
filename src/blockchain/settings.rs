@@ -12,7 +12,7 @@ use anyhow::{Context, Result, ensure};
 use chains::Column as C;
 use nodes::Column as N;
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Set,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use serde_json::Value;
 use std::{
@@ -119,7 +119,7 @@ pub(crate) async fn refresh(app: &App) -> Result<()> {
     static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = REFRESH.lock().await;
     let settings = chains::Entity::find().all(&app.db).await?;
-    let rows = routing_rows().all(&app.db).await?;
+    let rows = routing_rows().order_by_asc(N::Id).all(&app.db).await?;
     for net in app.networks.iter() {
         let row = settings
             .iter()
@@ -135,19 +135,17 @@ pub(crate) async fn refresh(app: &App) -> Result<()> {
             .and_then(|ms| u64::try_from(ms).ok())
             .unwrap_or(0);
         net.runtime.poll_ms.store(poll, Ordering::Relaxed);
-        let next = routing(app, net, &rows);
-        let ws_disabled = net
-            .ws
-            .as_ref()
-            .is_some_and(|url| next.choice(url) == Some(Route::Off));
+        let (next, subscriptions) = routing(app, net, &rows);
         *net.runtime
             .routing
             .write()
             .unwrap_or_else(PoisonError::into_inner) = next;
-        net.runtime.ws_disabled.send_if_modified(|old| {
-            let changed = *old != ws_disabled;
-            *old = ws_disabled;
-            changed
+        net.runtime.subscriptions.send_if_modified(|old| {
+            if *old == subscriptions {
+                return false;
+            }
+            *old = subscriptions;
+            true
         });
     }
     Ok(())
@@ -162,8 +160,13 @@ fn routing_rows() -> sea_orm::Select<nodes::Entity> {
     )
 }
 
-fn routing(app: &App, net: &networks::Chain, rows: &[nodes::Model]) -> Routing {
+fn routing(
+    app: &App,
+    net: &networks::Chain,
+    rows: &[nodes::Model],
+) -> (Routing, Vec<pool::Subscription>) {
     let mut next = Routing::default();
+    let mut subscriptions = Vec::new();
     let current = net.runtime.routing();
     for row in rows.iter().filter(|row| row.chain == net.id) {
         let Ok(url) = pool::address(app, row) else {
@@ -184,6 +187,14 @@ fn routing(app: &App, net: &networks::Chain, rows: &[nodes::Model]) -> Routing {
         next.choices
             .insert(pool::endpoint_key(&url).to_owned(), route);
         if deployed || !net.public_rpc || route == Route::Off {
+            continue;
+        }
+        if url.scheme() == "wss" {
+            if route == Route::Fallback
+                && let Ok(key) = pool::credential(app, row)
+            {
+                subscriptions.push(pool::Subscription::Public { url, key });
+            }
             continue;
         }
         let fingerprint = fingerprint(row);
@@ -209,7 +220,12 @@ fn routing(app: &App, net: &networks::Chain, rows: &[nodes::Model]) -> Routing {
             Err(_) => tracing::warn!(chain = net.id, node = row.id, "Endpoint not usable"),
         }
     }
-    next
+    if let Some(url) = &net.ws
+        && next.choice(url) != Some(Route::Off)
+    {
+        subscriptions.push(pool::Subscription::Imported(url.clone()));
+    }
+    (next, subscriptions)
 }
 
 /// Check the proposed configuration in the same transaction as the change.
@@ -217,7 +233,7 @@ fn routing(app: &App, net: &networks::Chain, rows: &[nodes::Model]) -> Routing {
 pub(super) async fn validate_routes(app: &App, db: &impl ConnectionTrait, id: i32) -> Result<()> {
     let net = app.networks.get(id)?;
     let rows = routing_rows().filter(N::Chain.eq(id)).all(db).await?;
-    let routes = routing(app, net, &rows);
+    let (routes, _) = routing(app, net, &rows);
     let senders: Vec<_> = net
         .http
         .iter()

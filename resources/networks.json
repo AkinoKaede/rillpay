@@ -11,14 +11,14 @@
     "name": "Optimism",
     "slug": "optimism",
     "native": "ETH",
-    "default_confirmations": 50
+    "default_confirmations": 6
   },
   {
     "chain_id": 25,
     "name": "Cronos",
     "slug": "cronos",
     "native": "CRO",
-    "default_confirmations": 12
+    "default_confirmations": 6
   },
   {
     "chain_id": 56,
@@ -32,6 +32,7 @@
     "name": "Gnosis",
     "slug": "gnosis",
     "native": "XDAI",
+    "default_confirmation_mode": "finalized",
     "default_confirmations": 64
   },
   {
@@ -39,119 +40,122 @@
     "name": "Unichain",
     "slug": "unichain",
     "native": "ETH",
-    "default_confirmations": 40
+    "default_confirmations": 12
   },
   {
     "chain_id": 137,
     "name": "Polygon",
     "slug": "polygon",
     "native": "POL",
-    "default_confirmations": 60
+    "default_confirmation_mode": "finalized",
+    "default_confirmations": 10
   },
   {
     "chain_id": 143,
     "name": "Monad",
     "slug": "monad",
     "native": "MON",
-    "default_confirmations": 128
+    "default_confirmations": 6
   },
   {
     "chain_id": 146,
     "name": "Sonic",
     "slug": "sonic",
     "native": "S",
-    "default_confirmations": 12
+    "default_confirmations": 3
   },
   {
     "chain_id": 196,
     "name": "X Layer",
     "slug": "x-layer",
     "native": "OKB",
-    "default_confirmations": 64
+    "default_confirmations": 12
   },
   {
     "chain_id": 204,
     "name": "opBNB",
     "slug": "opbnb",
     "native": "BNB",
-    "default_confirmations": 15
+    "default_confirmations": 40
   },
   {
     "chain_id": 480,
     "name": "World Chain",
     "slug": "world-chain",
     "native": "ETH",
-    "default_confirmations": 15
+    "default_confirmations": 6
   },
   {
     "chain_id": 1329,
     "name": "Sei Network",
     "slug": "sei",
     "native": "SEI",
-    "default_confirmations": 64
+    "default_confirmations": 6
   },
   {
     "chain_id": 5000,
     "name": "Mantle",
     "slug": "mantle",
     "native": "MNT",
-    "default_confirmations": 100
+    "default_confirmations": 6
   },
   {
     "chain_id": 8453,
     "name": "Base",
     "slug": "base",
     "native": "ETH",
-    "default_confirmations": 200
+    "default_confirmations": 50
   },
   {
     "chain_id": 9745,
     "name": "Plasma",
     "slug": "plasma",
     "native": "XPL",
-    "default_confirmations": 12
+    "default_confirmations": 6
   },
   {
     "chain_id": 42161,
     "name": "Arbitrum One",
     "slug": "arbitrum-one",
     "native": "ETH",
-    "default_confirmations": 12
+    "default_confirmations": 32
   },
   {
     "chain_id": 42220,
     "name": "Celo",
     "slug": "celo",
     "native": "CELO",
-    "default_confirmations": 60
+    "default_confirmations": 12
   },
   {
     "chain_id": 43114,
     "name": "Avalanche C-Chain",
     "slug": "avalanche",
     "native": "AVAX",
-    "default_confirmations": 60
+    "default_confirmation_mode": "finalized",
+    "default_confirmations": 12
   },
   {
     "chain_id": 57073,
     "name": "Ink",
     "slug": "ink",
     "native": "ETH",
-    "default_confirmations": 180
+    "default_confirmations": 12
   },
   {
     "chain_id": 59144,
     "name": "Linea",
     "slug": "linea",
     "native": "ETH",
-    "default_confirmations": 64
+    "default_confirmations": 12
   },
   {
     "chain_id": 80094,
     "name": "Berachain",
     "slug": "berachain",
     "native": "BERA",
-    "default_confirmations": 12
+    "default_confirmation_mode": "finalized",
+    "default_confirmations": 6
   },
   {
     "chain_id": 81457,
@@ -165,6 +169,6 @@
     "name": "Scroll",
     "slug": "scroll",
     "native": "ETH",
-    "default_confirmations": 120
+    "default_confirmations": 12
   }
 ]

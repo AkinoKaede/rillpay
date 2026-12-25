@@ -15,7 +15,7 @@ pub struct Model {
     pub provider: String,
     #[sea_orm(column_type = "Text")]
     pub purpose: String,
-    /// monitor, live or fallback. Only live and fallback nodes serve payments.
+    /// WebSocket fallback means a newHeads subscription, never a payment vote.
     #[sea_orm(column_type = "Text")]
     pub role: String,
     /// Explicit choices, including monitoring only, win over automatic selection.

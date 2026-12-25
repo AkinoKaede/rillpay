@@ -96,12 +96,13 @@ Under **Treasury → Networks → Endpoints**, owners can change an endpoint's r
 | Monitoring Only | Health checks                                              |
 | Payments        | Preferred for payment reads                                |
 | Fallback        | Used after preferred endpoints                             |
+| Real-time Subscription | Wake the scanner when a WebSocket reports a new block |
 
-**Automatic** marks the deployment defaults and rotating read reserves. Manual role changes, including Monitoring Only, take precedence across restarts and reserve refreshes. Turning an endpoint off stops its checks and removes it from routing. WebSocket subscriptions only wake the scanner and can be switched between Fallback and Monitoring Only.
+**Automatic** marks the deployment defaults and rotating read reserves. Manual role changes, including Monitoring Only, take precedence across restarts and reserve refreshes. Turning an endpoint off stops its checks and removes it from routing. WebSocket endpoints offer Real-time Subscription and Monitoring Only. On public networks the gateway checks the chain ID and tests the new block subscription before using an added WSS endpoint. The scanner verifies the head over HTTPS and continues polling when subscriptions disconnect.
 
 Transactions are broadcast through imported HTTP endpoints, with Payments first and Fallback next. Keep at least one imported sender enabled for Payments. Networks that require two providers must retain two eligible providers even when temporary reserves rotate out. A rejected batch leaves all selected nodes as they were.
 
-Additional endpoints can vote on payment reads on public RPC networks. They need HTTPS, a public address and a provider independent of the imported endpoints. RillPay checks the chain, block height and deployed contracts before admission and again when re-enabling payment endpoints. Networks with `RILLPAY_RPC_<chain>` overrides use their imported endpoints for payments. Parts of the address that look like a key are stored encrypted under `rpc.key` and never shown again. The **Host Blocklist** keeps matching hosts out of discovery and new entries.
+Additional endpoints can vote on payment reads on public RPC networks. They need HTTPS and a public address. You can assign roles to several addresses from the same provider. Each domain group gets one vote per read, with eligible imported endpoints and verified reserves taking precedence over added addresses. RillPay checks the chain, block height and deployed contracts before admission and again when re-enabling payment endpoints. Networks with `RILLPAY_RPC_<chain>` overrides use their imported endpoints for payments. Parts of the address that look like a key are stored encrypted under `rpc.key` and never shown again. The **Host Blocklist** keeps matching hosts out of discovery and new entries.
 
 The gateway loads live networks from PostgreSQL. Verification uses the original owner to derive deployment addresses and the current registry owner for authorization. Each active implementation must match a runtime supported by the CLI release. Pin reviewed runtime changes in the verifier before upgrading production. Preserve the original CREATE2 plan for additional networks.
 
@@ -261,7 +262,11 @@ Owners invite operators and viewers from the dashboard. An invitation is valid f
 
 ## Confirmations
 
-Set them for each network under **Treasury → Networks → Settings**. Choose a number of blocks, or wait for the network's `safe` or `finalized` block. Changes also apply to transfers that are still waiting. The defaults are in [networks.json](../resources/networks.json).
+Set the policy for each network under **Treasury → Networks → Settings**. New installations use the [built-in policies](../resources/networks.json). Upgrades keep saved policies. To adopt the current default for a network, choose **Reset** and then **Save**. Changes also apply to transfers that are still waiting.
+
+The inclusion block counts as the first confirmation. Most rollup defaults target about ten seconds for ordinary payments and rely on the sequencer. For irreversible payouts, choose `finalized` and use RPC providers that support the tag. A fixed count of rollup blocks cannot guarantee settlement on the parent chain.
+
+Polygon, Avalanche C-Chain, Berachain and Gnosis default to `finalized`. In tagged modes the scanner waits for the network's `safe` or `finalized` block. The suggested count only applies when switching to fixed confirmations. If the tag is unavailable, settlement waits for a working provider.
 
 ## Network status
 

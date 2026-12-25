@@ -1,6 +1,7 @@
 import type { NetworkStatus } from "../network-status";
 
-export type Role = "monitor" | "live" | "fallback";
+export type Role = "monitor" | "live" | "fallback" | "subscribe";
+type ConfirmationMode = "confirmations" | "safe" | "finalized";
 export type Node = {
   id: number;
   chain: number;
@@ -10,7 +11,6 @@ export type Node = {
   protocol: string;
   deployed: boolean;
   automatic: boolean;
-  provider_in_use?: boolean;
   purpose: string;
   role: Role;
   enabled: boolean;
@@ -41,8 +41,9 @@ export type Inventory = {
     poll_interval_ms: number | null;
     default_poll_interval_ms: number;
     monitoring: boolean;
-    mode: "confirmations" | "safe" | "finalized";
+    mode: ConfirmationMode;
     depth: number;
+    default_confirmation_mode: ConfirmationMode;
     default_confirmations: number;
     discovered_at: string | null;
     /** Whether endpoints added here may take part in payments. */
@@ -77,10 +78,6 @@ export function roleRestriction(network: Network, node?: Node) {
   if (node?.deployed) return;
   if (!network.live_roles)
     return "Endpoints added on this network can only be monitored.";
-  if (node && protocol(node) !== "HTTPS")
-    return "Only HTTPS endpoints can be used for payments.";
-  if (node?.provider_in_use && node.role === "monitor")
-    return "The server already uses this provider. Choose an independent one.";
 }
 export const title = (v: string) => v[0].toUpperCase() + v.slice(1);
 export function latency(value: number | null) {
@@ -94,6 +91,13 @@ export const modeLabels = {
 export const roleLabels: Record<Role, string> = {
   live: "Payments",
   fallback: "Fallback",
+  subscribe: "Real-time Subscription",
   monitor: "Monitoring Only",
 };
 export const roles = Object.keys(roleLabels) as Role[];
+
+export function rolesFor(protocol: string): Role[] {
+  return protocol.startsWith("WS")
+    ? ["subscribe", "monitor"]
+    : ["live", "fallback", "monitor"];
+}
