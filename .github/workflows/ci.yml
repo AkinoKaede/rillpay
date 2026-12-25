@@ -1,0 +1,30 @@
+name: CI
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - name: Install local service tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql redis-server shellcheck
+      - run: shellcheck scripts/local scripts/package scripts/test-docker
+      - run: pnpm check
+      - name: Check generated API types
+        run: |
+          pnpm api-types
+          git diff --exit-code -- web/src/lib/application-api.d.ts
+      - run: pnpm --dir web exec playwright install --with-deps chromium --only-shell
+      - run: pnpm test:local

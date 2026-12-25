@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+
+require() {
+  command -v "$1" >/dev/null || { echo "Missing dependency: $1" >&2; exit 1; }
+}
+
+require node
+require curl
+if ! command -v initdb >/dev/null && command -v pg_config >/dev/null; then
+  pg_bin="$(pg_config --bindir)"
+  export PATH="$pg_bin:$PATH"
+fi
+require initdb
+require pg_ctl
+cache=redis
+if ! command -v redis-server >/dev/null && command -v valkey-server >/dev/null; then
+  cache=valkey
+fi
+require "$cache-server"
+require "$cache-cli"
+
+target_dir="${CARGO_TARGET_DIR:-target}"
+if command -v cargo >/dev/null; then
+  target_dir="$(cargo metadata --no-deps --locked --format-version 1 |
+    node -p 'JSON.parse(require("node:fs").readFileSync(0)).target_directory')"
+fi
+if [[ -n ${CARGO_BUILD_TARGET:-} ]]; then
+  target_dir="$target_dir/$CARGO_BUILD_TARGET"
+fi
+export RILLPAY_MODE=local
+export RILLPAY_HTTP_HOST=127.0.0.1
+unset RILLPAY_TEST_INSTANCE RILLPAY_TEST_PORT_OFFSET RILLPAY_MINE_PENDING
+if [[ ${1:-} == --release ]]; then
+  binary="$target_dir/release/rillpay"
+  [[ -x "$binary" ]] || { echo "Run pnpm build first" >&2; exit 1; }
+else
+  require cargo
+  binary="$target_dir/debug/rillpay"
+fi
+
+if [[ ${1:-} == --test ]]; then
+  require psql
+  unset TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY RILLPAY_TELEGRAM_BOT_TOKEN RILLPAY_TELEGRAM_CHAT_ID
+  unset REDIS_DB REDIS_DB_QUEUE REDIS_DB_AUTH REDIS_DB_LIMITS REDIS_DB_CACHE
+  export RILLPAY_TEST_INSTANCE=1
+  export RILLPAY_TEST_PORT_OFFSET=10000
+  export RILLPAY_SWEEP_WAIT_SECS=2
+fi
+ports="$(node scripts/local-ports.ts "$@")"
+read -r web_port RILLPAY_HTTP_PORT redis_port <<< "$ports"
+export RILLPAY_HTTP_PORT
+networks="$(tail -n +2 <<< "$ports")"
+test_dir=
+if [[ ${1:-} == --test ]]; then
+  export RILLPAY_ORIGIN="http://localhost:$web_port"
+  export RATE_API_URL="$RILLPAY_ORIGIN/tests/fixtures"
+  test_dir="$(mktemp -d "${TMPDIR:-/tmp}/rillpay-tests.XXXXXXXX")"
+  dir="$test_dir"
+else
+  export RILLPAY_MINE_PENDING=1
+  dir="$PWD/.local/devnet"
+  mkdir -p "$dir"
+fi
+export RILLPAY_STATE_DIR="$dir"
+mkdir "$dir/running" || { echo "Another instance may already be running in $dir" >&2; exit 1; }
+chain_pids=()
+api_pid=
+web_pid=
+redis_pid=
+socket_dir=
+db_started=
+cleanup() {
+  trap - EXIT INT TERM
+  for pid in ${web_pid:-} ${api_pid:-} "${chain_pids[@]:-}" ${redis_pid:-}; do
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+  if [[ -n ${db_started:-} ]]; then pg_ctl -D "$dir/pg" stop -m fast -s; fi
+  wait || true
+  if [[ -n ${socket_dir:-} ]]; then rmdir "$socket_dir"; fi
+  rmdir "$dir/running"
+  if [[ -n ${test_dir:-} ]]; then rm -rf "$test_dir"; fi
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM
+
+# Unix socket paths have a small platform-specific limit, even in a deep checkout.
+socket_dir="$(mktemp -d /tmp/rillpay-pg.XXXXXXXX)"
+export PGPORT=17432
+export RILLPAY_LOCAL_CLUSTER=1
+if [[ ! -s "$dir/pg/PG_VERSION" ]]; then
+  initdb -D "$dir/pg" -U rillpay --auth-local=trust --auth-host=reject -E UTF8 --locale=C > "$dir/init.log"
+fi
+pg_ctl -s -D "$dir/pg" -o "-k $socket_dir -c listen_addresses='' -p $PGPORT" -l "$dir/postgres.log" start
+db_started=1
+export DATABASE_URL="postgresql://rillpay@localhost:$PGPORT/postgres?host=$socket_dir"
+if [[ ! -s "$dir/redis.conf" ]]; then
+  node -e 'console.log("requirepass", require("node:crypto").randomBytes(32).toString("hex"))' > "$dir/redis.conf"
+fi
+REDISCLI_AUTH="$(cut -d ' ' -f2 "$dir/redis.conf")"
+export REDISCLI_AUTH VALKEYCLI_AUTH="$REDISCLI_AUTH"
+"$cache-server" "$dir/redis.conf" --bind 127.0.0.1 --port "$redis_port" --dir "$dir" --save "" --maxmemory 128mb --maxmemory-policy noeviction > "$dir/redis.log" 2>&1 &
+redis_pid=$!
+export REDIS_URL="redis://:$REDISCLI_AUTH@127.0.0.1:$redis_port/"
+
+wait_http() {
+  local pid=$1 url=$2
+  shift 2
+  for _ in {1..60}; do
+    kill -0 "$pid"
+    if curl -qfs --noproxy '*' --max-time 2 "$url" "$@" >/dev/null; then return; fi
+    sleep 0.2
+  done
+  echo "Timed out waiting for $url" >&2
+  return 1
+}
+
+if [[ ${1:-} != --release ]]; then pnpm --dir contracts build; fi
+while read -r port state; do
+  contracts/node_modules/.bin/anvil --host 127.0.0.1 --port "$port" --silent --threads 1 \
+    --state "$dir/$state" --state-interval 5 > "$dir/$state.log" 2>&1 &
+  chain_pids+=("$!")
+done <<< "$networks"
+index=0
+while read -r port state; do
+  wait_http "${chain_pids[$index]}" "http://127.0.0.1:$port" -H 'Content-Type: application/json' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}'
+  index=$((index + 1))
+done <<< "$networks"
+for pid in "$redis_pid" "${chain_pids[@]}"; do
+  kill -0 "$pid"
+done
+"$cache-cli" -p "$redis_port" ping
+pnpm contracts deploy --all
+if [[ ${1:-} == --test ]]; then
+  pnpm --dir contracts exec node --test governance.test.mjs
+  cargo test --locked --lib storage:: -- --ignored --test-threads=1
+fi
+if [[ ${1:-} != --release ]]; then cargo build --locked --bin rillpay; fi
+"$binary" &
+api_pid=$!
+wait_http "$api_pid" "http://127.0.0.1:$RILLPAY_HTTP_PORT/health"
+if [[ ${1:-} != --release ]]; then
+  web/node_modules/.bin/vite web --host localhost --port "$web_port" --strictPort &
+  web_pid=$!
+fi
+if [[ ${1:-} == --test ]]; then
+  wait_http "$web_pid" "$RILLPAY_ORIGIN/"
+  # The confirmation fixtures exercise Ethereum and BSC. Other Anvil chains only mine on demand.
+  psql -X -h "$socket_dir" -U rillpay -d rillpay -v ON_ERROR_STOP=1 \
+    -c 'UPDATE confirmation_policies SET depth=1 WHERE chain NOT IN (1,56)'
+  pnpm --dir web exec playwright test --workers 1
+  exit
+fi
+while true; do
+  for pid in "$api_pid" ${web_pid:-} "${chain_pids[@]}" "$redis_pid"; do
+    kill -0 "$pid" 2>/dev/null || exit 1
+  done
+  sleep 1
+done

@@ -1,0 +1,18 @@
+{
+  "name": "rillpay-contracts",
+  "private": true,
+  "author": "Kaede Akino",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "node compile.mjs",
+    "devnet": "node devnet.mjs"
+  },
+  "dependencies": {
+    "@foundry-rs/anvil": "^1.7.1",
+    "@openzeppelin/contracts": "^5.6.1",
+    "@openzeppelin/contracts-upgradeable": "5.6.1",
+    "solc": "0.8.39",
+    "viem": "^2.58.15"
+  }
+}

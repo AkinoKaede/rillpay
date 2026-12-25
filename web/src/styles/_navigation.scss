@@ -1,0 +1,76 @@
+@use "mixins" as *;
+.flag {
+  width: 19px;
+  aspect-ratio: 4/3;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px #0001;
+}
+// The page list scrolls. Settings below it never does.
+.nav-pages {
+  @include scroll-cue(y);
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.nav-pages,
+.nav-pages > div,
+.nav-pinned {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+}
+.nav-pages > div > small {
+  padding: 12px 12px 4px;
+  font-size: 12px;
+}
+.nav-pinned {
+  margin-top: auto;
+  padding-top: 8px;
+}
+nav [aria-current] {
+  font-weight: 600;
+}
+.profile {
+  gap: 4px;
+  > div {
+    margin-inline-start: 6px;
+  }
+  [aria-current] {
+    background: var(--color-secondary);
+  }
+}
+.workspace header {
+  justify-content: flex-start;
+}
+.workspace header .eyebrow {
+  margin-inline-end: auto;
+}
+.workspace header [aria-label="Language"] {
+  font-size: 13px;
+}
+@media (max-width: 860px) {
+  nav button {
+    min-height: 40px;
+  }
+}
+@media (max-width: 420px) {
+  .workspace header [aria-label="Language"] > span {
+    display: none;
+  }
+  .checkout header button,
+  .auth header button {
+    font-size: 12px;
+    padding: 0 4px;
+    gap: 6px;
+  }
+  .auth header {
+    inset-inline: 15px;
+  }
+  .brand {
+    font-size: 19px;
+    gap: 7px;
+  }
+  .brand > span {
+    width: 28px;
+    height: 28px;
+  }
+}

@@ -1,0 +1,297 @@
+@use "mixins" as *;
+.table-shell,
+.panel {
+  background: white;
+  border-radius: 13px;
+  border: 1px solid var(--color-border);
+  overflow: auto;
+  box-shadow: 0 2px 4px #00000008;
+  margin-bottom: 20px;
+}
+.panel {
+  padding: 22px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.narrow {
+  max-width: 620px;
+}
+.settings {
+  max-width: 960px;
+  .settings-application {
+    flex-wrap: wrap;
+    margin: 4px 0 20px;
+    overflow-wrap: anywhere;
+    .actions {
+      gap: 18px;
+    }
+  }
+  form {
+    gap: 0;
+    > button {
+      align-self: end;
+      min-width: 110px;
+    }
+  }
+  .setting-section {
+    gap: 20px;
+    padding: clamp(16px, 2.5vw, 28px);
+    align-items: start;
+    h3 {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-block: 5px;
+      svg {
+        color: var(--color-muted-foreground);
+        width: 18px;
+        height: 18px;
+      }
+    }
+    @media (min-width: 1020px) {
+      grid-template-columns: minmax(175px, 1fr) minmax(0, 2.4fr);
+    }
+    @media (max-width: 480px) {
+      .split {
+        grid-template-columns: 1fr;
+      }
+    }
+  }
+}
+.security {
+  max-width: 760px;
+  .pair {
+    flex-wrap: wrap;
+  }
+  h2 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 16px;
+    svg {
+      width: 18px;
+      height: 18px;
+      color: var(--color-muted-foreground);
+    }
+  }
+  .actions {
+    margin: 0;
+  }
+}
+.totp-setup {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 20px 24px;
+  align-items: start;
+  padding-top: 20px;
+  border-top: 1px solid var(--color-border);
+  > p {
+    grid-column: 1 / -1;
+  }
+  > svg {
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+  }
+  .address code {
+    font-size: 13px;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 640px) {
+    grid-template-columns: minmax(0, 1fr);
+    > svg {
+      justify-self: center;
+    }
+  }
+}
+.passkeys {
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 8px 12px 14px;
+    font-size: 14px;
+    + li {
+      border-top: 1px solid var(--color-border);
+    }
+    > div {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    b {
+      font-weight: 500;
+    }
+    .badge {
+      margin-inline-start: 8px;
+    }
+  }
+}
+.panel small {
+  overflow-wrap: anywhere;
+}
+.table-shell,
+.network-scroll {
+  outline: none;
+  &:focus-visible {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-ring) 50%, transparent);
+  }
+}
+.table-shell {
+  @include scroll-cue(x);
+  margin-top: 13px;
+}
+table {
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+}
+th,
+td {
+  border-bottom: 1px solid var(--color-border);
+  padding: 13px 21px;
+}
+th {
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+  background: #fafafa;
+  font-weight: 550;
+}
+td {
+  font-size: 13px;
+}
+tr:last-child td {
+  border-bottom: 0;
+}
+tbody tr:hover {
+  background: #fafafa;
+}
+.link {
+  font-weight: 550;
+  gap: 4px;
+}
+.link:hover {
+  color: var(--color-primary);
+}
+.badge {
+  border-radius: 20px;
+  padding: 4px 10px;
+  background: var(--color-secondary);
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+}
+.badge[data-status="open"] {
+  background: #e9f0fd;
+  color: #234f97;
+}
+.badge:is(
+  [data-status="paid"],
+  [data-status="confirmed"],
+  [data-status="succeeded"],
+  [data-status="healthy"]
+) {
+  background: var(--color-success-surface);
+  color: var(--color-success);
+}
+// Someone has to look at these.
+.badge:is(
+  [data-status="review"],
+  [data-status="low"],
+  [data-status="degraded"],
+  [data-status="stale"]
+) {
+  background: var(--color-warning-surface);
+  color: var(--color-warning);
+}
+.badge:is(
+  [data-status="critical"],
+  [data-status="failed"],
+  [data-status="down"],
+  [data-status="empty"]
+) {
+  background: #ffeaed;
+  color: #a21e32;
+}
+// States a risk or a choice next to the control it affects.
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--color-warning-surface);
+  color: var(--color-warning);
+  font-size: 13px;
+  text-align: start;
+  svg {
+    flex: none;
+    margin-top: 1px;
+  }
+  p {
+    color: inherit;
+  }
+}
+.lookup section {
+  display: grid;
+  gap: 8px;
+  padding: 14px 0;
+  border-top: 1px solid var(--color-border);
+  font-size: 13px;
+  .pair > span:first-child {
+    color: var(--color-muted-foreground);
+  }
+}
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 220px;
+  color: var(--color-muted-foreground);
+}
+.empty svg {
+  color: #8a8a8a;
+}
+.split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.split label {
+  min-width: 0;
+}
+.coin {
+  height: 32px;
+  width: 32px;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  background: var(--color-secondary);
+}
+.coin img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+.coin .network {
+  position: absolute;
+  bottom: -3px;
+  right: -3px;
+  width: 16px;
+  height: 16px;
+  border: 2px solid white;
+  border-radius: 50%;
+}
+// The rows on screen belong to the previous view until the new ones arrive.
+article[aria-busy="true"] .table-shell {
+  opacity: 0.55;
+  .empty {
+    visibility: hidden;
+  }
+}

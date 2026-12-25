@@ -1,0 +1,132 @@
+.auth {
+  display: grid;
+  grid-template-columns: 46% 54%;
+  min-height: 100dvh;
+  background: white;
+}
+.auth section {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 84px 24px;
+}
+.auth header {
+  position: absolute;
+  top: 28px;
+  inset-inline: 36px;
+  justify-content: end;
+}
+.auth section .brand,
+.mobile {
+  display: none;
+}
+.login {
+  max-width: 355px;
+  width: 100%;
+}
+.login h1 {
+  margin-bottom: 26px;
+  font-size: 32px;
+}
+.login input {
+  height: 43px;
+}
+.art {
+  background: radial-gradient(
+    ellipse at 55% 46%,
+    #404044,
+    #232325 54%,
+    #161618
+  );
+  color: #fff;
+  display: grid;
+  align-content: space-between;
+  overflow: hidden;
+  padding: 40px;
+  position: relative;
+  isolation: isolate;
+}
+.art:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: radial-gradient(#d6d6d622 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.art small {
+  color: #d4d4d4;
+}
+.orbit {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-17deg);
+  width: 25vw;
+  aspect-ratio: 1;
+  border-radius: 100%;
+  border: 1px solid #ffffff4a;
+  display: grid;
+  place-items: center;
+  box-shadow:
+    0 0 0 5vw #ffffff06,
+    0 0 0 10vw #ffffff05;
+}
+.orbit:before,
+.orbit:after {
+  content: "";
+  position: absolute;
+  inset: -22%;
+  border-radius: 100%;
+  border: 1px solid #ffffff20;
+}
+.orbit:after {
+  inset: -42%;
+}
+.orbit > span,
+.core {
+  position: absolute;
+  transform: rotate(17deg);
+  background: #ffffff12;
+  backdrop-filter: blur(15px);
+  border: 1px solid #ffffff36;
+  box-shadow: 0 8px 30px #17171728;
+  border-radius: 16px;
+  width: 54px;
+  aspect-ratio: 1;
+  color: #fafafa;
+  display: grid;
+  place-items: center;
+}
+.orbit > span:first-child {
+  left: -27px;
+}
+.orbit > span:nth-child(2) {
+  top: -27px;
+}
+.orbit > span:nth-child(3) {
+  right: -27px;
+}
+.orbit > span:nth-child(4) {
+  bottom: -27px;
+}
+.core {
+  width: 9vw;
+  border-radius: 28%;
+  background: #fafafa;
+  box-shadow: 0 10px 42px #11111133;
+}
+.core .brand {
+  font-size: 0;
+  gap: 0;
+}
+.core .brand span {
+  width: auto;
+  height: auto;
+  color: #171717;
+  background: none;
+}
+.core svg {
+  width: 5vw;
+  height: 5vw;
+}

@@ -1,0 +1,29 @@
+{
+  "name": "rillpay",
+  "private": true,
+  "author": "Kaede Akino",
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": "^22.18.0 || >=24.2.0"
+  },
+  "scripts": {
+    "dev": "bash scripts/local",
+    "contracts": "node contracts/manage.mjs",
+    "start": "bash scripts/local --release",
+    "test:local": "bash scripts/local --test",
+    "build": "pnpm --dir contracts build --check-release && pnpm --dir web build && cargo build --release --locked --features embed-web --bin rillpay",
+    "lint": "eslint web && pnpm --dir web format:check && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings",
+    "check": "pnpm lint && pnpm --dir web check && cargo test --locked",
+    "api-types": "cargo run --quiet --locked --bin rillpay -- openapi | openapi-typescript -o web/src/lib/application-api.d.ts && pnpm --dir web exec prettier --write src/lib/application-api.d.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "openapi-typescript": "^7.13.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.77.0"
+  }
+}

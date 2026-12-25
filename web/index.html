@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta name="theme-color" content="#f5f7f9">
+    <title>RillPay</title>
+    <script>
+      if (window.parent !== window) {
+        document.documentElement.classList.add("framed");
+        // Lets rillpay.js remove its own loader as this one appears.
+        window.parent.postMessage({ type: "rillpay.loading" }, "*");
+      }
+    </script>
+    <style>
+      /* Also used by LoadingScreen once the app has started. */
+      .splash {
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 28px;
+        min-height: 100vh;
+        min-height: 100dvh;
+        animation: splash-in 0.2s calc(150ms + var(--elapsed, 0ms)) both;
+      }
+      .splash-track {
+        width: 144px;
+        height: 4px;
+        overflow: hidden;
+        border-radius: 4px;
+        background: rgb(115 115 115 / 25%);
+      }
+      .splash-track span {
+        display: block;
+        width: 36px;
+        height: 100%;
+        border-radius: inherit;
+        background: #171717;
+        animation: splash-bar 0.8s var(--elapsed, 0ms) ease-in-out infinite alternate;
+      }
+      /* The page around a frame may be dark, so the bar has to show on both. */
+      .framed .splash { min-height: 240px; }
+      .framed .splash .brand { display: none; }
+      .framed .splash-track span { background: #737373; }
+      .framed body:has(.splash) { background: transparent; }
+      @keyframes splash-in { from { opacity: 0; } }
+      @keyframes splash-bar { to { transform: translateX(108px); } }
+      @media (prefers-reduced-motion: reduce) {
+        .splash-track span { width: 100%; opacity: 0.5; animation: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <main class="splash">
+        <div class="brand">
+          <span>
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 19q2.5 2 5 0t5 0 5 0 5 0"/><path d="M2 5q2.5 2 5 0t5 0 5 0 5 0"/></svg>
+          </span>
+          RillPay
+        </div>
+        <div class="splash-track" role="progressbar" aria-label="RillPay"><span></span></div>
+      </main>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

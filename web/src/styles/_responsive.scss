@@ -1,0 +1,97 @@
+@media (max-width: 860px) {
+  .auth,
+  .layout {
+    display: block;
+  }
+  .art {
+    display: none;
+  }
+  .auth section {
+    min-height: 100dvh;
+  }
+  .auth header {
+    justify-content: space-between;
+    inset-inline: 22px;
+  }
+  .auth section .brand,
+  .mobile {
+    display: flex;
+  }
+  aside {
+    display: none;
+  }
+  aside.shown {
+    position: fixed;
+    display: flex;
+    z-index: 30;
+    width: 245px;
+  }
+  .shade {
+    position: fixed;
+    inset: 0;
+    background: #0000008c;
+    z-index: 20;
+  }
+  .workspace header {
+    padding: 0 15px;
+  }
+  article {
+    padding: 24px 16px;
+  }
+  h1 {
+    font-size: 24px;
+  }
+  .panel {
+    padding: 16px;
+  }
+}
+@media (max-width: 640px) {
+  .table-shell:has(> .empty) thead {
+    display: none;
+  }
+  .stacked {
+    thead {
+      display: none;
+    }
+    tr {
+      position: relative;
+      display: block;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--color-border);
+      &:last-child {
+        border-bottom: 0;
+      }
+    }
+    td {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 2px 16px;
+      padding: 4px 0;
+      border: 0;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      &[data-label]::before {
+        content: attr(data-label);
+        color: var(--color-muted-foreground);
+      }
+      // A second line, such as an ID, stays under the value it belongs to.
+      > small {
+        flex-basis: 100%;
+      }
+      &[data-label] > small {
+        text-align: end;
+      }
+      &:first-child {
+        padding-inline-end: 40px;
+      }
+      // The row menu sits beside the order ID.
+      &:has([aria-haspopup="menu"]) {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        padding: 0;
+      }
+    }
+  }
+}

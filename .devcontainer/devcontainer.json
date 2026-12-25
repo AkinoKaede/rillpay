@@ -1,0 +1,10 @@
+{
+  "name": "RillPay",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "remoteUser": "vscode",
+  "forwardPorts": [5173],
+  "postCreateCommand": "pnpm install --frozen-lockfile && pnpm --dir web exec playwright install --with-deps chromium --only-shell"
+}

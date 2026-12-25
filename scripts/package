@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+metadata=$(cargo metadata --no-deps --locked --format-version 1)
+version=$(jq -r '.packages[0].version' <<< "$metadata")
+target_dir=$(jq -r '.target_directory' <<< "$metadata")
+target=${CARGO_BUILD_TARGET:-$(rustc -vV | awk '/^host:/ {print $2}')}
+name="rillpay-$version-$target"
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+
+pnpm build
+mkdir -p "$stage/$name"/{bin,contracts,docs,resources} dist
+cp "$target_dir/${CARGO_BUILD_TARGET:+$target/}release/rillpay" "$stage/$name/bin/"
+cp LICENSE NOTICE README.md CONTRIBUTING.md compose.yaml .env.example "$stage/$name/"
+cp docs/*.md "$stage/$name/docs/"
+cp resources/*.json resources/application-api.md "$stage/$name/resources/"
+cp contracts/LICENSE-MIT contracts/RillPay.sol "$stage/$name/contracts/"
+# Keep macOS extended attributes and AppleDouble files out of release archives.
+COPYFILE_DISABLE=1 tar -C "$stage" -czf "dist/$name.tar.gz" "$name"
+
+mkdir "$stage/unpacked"
+tar -xzf "dist/$name.tar.gz" -C "$stage/unpacked"
+binary="$stage/unpacked/$name/bin/rillpay"
+test "$("$binary" --version)" = "rillpay $version"
+"$binary" contracts --help
+"$binary" openapi | jq -e '.openapi and .paths' >/dev/null
+if [[ $target == *-musl ]]; then
+  headers=$(readelf -l "$binary")
+  if [[ $headers == *INTERP* ]]; then
+    echo "Unexpected dynamic interpreter in $target" >&2
+    exit 1
+  fi
+fi
+cd dist
+shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"

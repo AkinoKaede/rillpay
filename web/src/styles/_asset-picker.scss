@@ -1,0 +1,111 @@
+.options {
+  container-type: inline-size;
+}
+.options h3 {
+  margin-bottom: 10px;
+  font-size: 14px;
+  font-weight: 550;
+  &:not(:first-child) {
+    margin-top: 18px;
+  }
+}
+.asset-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 8px;
+  padding: 2px;
+  margin: -2px;
+  max-height: 236px;
+  overflow-y: auto;
+  button {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 12px;
+    min-width: 0;
+    min-height: 52px;
+    border: 1px solid var(--color-border);
+    border-radius: 12px;
+    text-align: start;
+    font-weight: 580;
+    line-height: 1.2;
+    &:hover:not(:disabled) {
+      border-color: #a3a3a3;
+    }
+    &[aria-pressed="true"] {
+      border-color: var(--color-foreground);
+      box-shadow: 0 0 0 1px var(--color-foreground);
+    }
+    span {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    small {
+      display: block;
+      margin-top: 3px;
+      font-size: 12px;
+      font-weight: 400;
+    }
+    svg {
+      flex: none;
+      margin-inline-start: auto;
+    }
+    &[aria-pressed="false"] svg {
+      color: var(--color-muted-foreground);
+    }
+  }
+  &.networks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(56px, auto);
+    max-height: 252px;
+    &[data-count="3"],
+    &[data-count="4"] {
+      min-height: 124px;
+    }
+    button {
+      gap: 7px;
+      padding: 8px;
+      font-size: 13px;
+      &:only-child {
+        grid-column: 1 / -1;
+      }
+    }
+    .coin {
+      width: 24px;
+      height: 24px;
+    }
+    @container (width < 274px) {
+      grid-template-columns: minmax(0, 1fr);
+      &[data-count="2"] {
+        min-height: 124px;
+      }
+      &[data-count="3"] {
+        min-height: 188px;
+      }
+      &[data-count="4"] {
+        min-height: 252px;
+      }
+    }
+    @container (274px <= width < 360px) {
+      svg {
+        display: none;
+      }
+    }
+  }
+  &.symbols {
+    grid-template-columns: repeat(auto-fit, minmax(min(94px, 100%), 1fr));
+    max-height: 210px;
+    gap: 7px;
+    button {
+      gap: 8px;
+      padding: 9px 7px;
+      min-height: 45px;
+      font-size: 13px;
+    }
+    .coin {
+      width: 23px;
+      height: 23px;
+    }
+  }
+}

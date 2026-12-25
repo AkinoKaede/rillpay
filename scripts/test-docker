@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+export RILLPAY_IMAGE=${1:-rillpay:local}
+export RILLPAY_ORIGIN=http://localhost
+export RILLPAY_PORT=0
+POSTGRES_PASSWORD=$(openssl rand -hex 32)
+VALKEY_PASSWORD=$(openssl rand -hex 32)
+export POSTGRES_PASSWORD VALKEY_PASSWORD
+project="rillpay-test-$(openssl rand -hex 6)"
+override=$(mktemp)
+compose() {
+  docker compose --env-file /dev/null -p "$project" -f compose.yaml -f "$override" "$@"
+}
+cleanup() {
+  if [[ $? != 0 ]]; then compose logs --tail 50 || true; fi
+  compose down --volumes
+  rm -f "$override"
+}
+cat > "$override" <<'YAML'
+services:
+  rillpay:
+    environment:
+      RILLPAY_MODE: local
+    command: [serve]
+YAML
+trap cleanup EXIT
+
+docker run --rm "$RILLPAY_IMAGE" contracts --help
+docker run --rm "$RILLPAY_IMAGE" openapi | jq -e '.openapi and .paths' >/dev/null
+compose up -d --wait --wait-timeout 120 postgres valkey
+
+# The HTTP-only role reads deployment manifests but needs no running chains.
+# The shell in the container expands the state directory and file names.
+# shellcheck disable=SC2016
+jq -r --slurpfile catalog resources/asset-seeds.json '
+  .[] as $net |
+  {chain_id: 31337,
+   registry: "0x0000000000000000000000000000000000000001",
+   deployer: "0x0000000000000000000000000000000000000002",
+   factory: "0x0000000000000000000000000000000000000003",
+   executor: "0x0000000000000000000000000000000000000004",
+   payer: "0x0000000000000000000000000000000000000005",
+   tokens: ($catalog[0].assets | map(select(.chain_id == $net.id and .contract)
+             | {key: .symbol, value: .contract}) | from_entries)}
+  | $net.manifest + " " + tojson
+' resources/devnets.json | compose run --rm --no-deps -T --entrypoint sh rillpay -ec '
+  cd "$RILLPAY_STATE_DIR"
+  while read -r file data; do echo "$data" > "$file"; done
+'
+check_gateway() {
+  local port
+  port=$(compose port rillpay 5173)
+  test "$(curl -fsS "http://$port/health")" = ok
+  curl -fsS "http://$port/" | grep -F '<title>RillPay</title>'
+}
+state_checksums() {
+  compose exec -T rillpay sh -ec '
+    cd "$RILLPAY_STATE_DIR"
+    test -s opaque && test -s rpc.key || exit 1
+    sha256sum opaque rpc.key
+  '
+}
+compose up -d --no-build --pull never --wait --wait-timeout 90 rillpay
+check_gateway
+keys=$(state_checksums)
+container=$(compose ps -q rillpay)
+compose stop rillpay
+test "$(docker inspect --format '{{.State.ExitCode}}' "$container")" = 0
+compose up -d --no-build --pull never --wait --wait-timeout 90 --no-deps --force-recreate rillpay
+check_gateway
+test "$keys" = "$(state_checksums)"

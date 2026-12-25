@@ -1,0 +1,28 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/geist/index.css";
+@theme inline static {
+  --color-background: #fff;
+  --color-foreground: #171717;
+  --color-primary: #171717;
+  --color-primary-foreground: white;
+  --color-secondary: #f5f5f5;
+  --color-secondary-foreground: #262626;
+  --color-muted: #f5f5f5;
+  --color-muted-foreground: #696969;
+  --color-accent: #f5f5f5;
+  --color-accent-foreground: #171717;
+  --color-popover: white;
+  --color-popover-foreground: #171717;
+  --color-destructive: #c63942;
+  --color-input: #c6c6c6;
+  --color-ring: #737373;
+  --color-border: #e5e5e5;
+  --color-success: #00634e;
+  --color-success-surface: #e2f6ed;
+  --color-warning: #7d4c05;
+  --color-warning-surface: #fff4dd;
+  --color-chart: #078573;
+  --color-chart-muted: #cfcfcf;
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+}

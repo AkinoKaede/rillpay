@@ -1,0 +1,81 @@
+import {
+  startAuthentication,
+  startRegistration,
+} from "@simplewebauthn/browser";
+import { api } from "@/lib/api";
+
+type Challenge<T> = { nonce: string; options: T };
+
+export async function passkey(name: string, captcha: string) {
+  const { nonce, options } = await api<
+    Challenge<Parameters<typeof startAuthentication>[0]["optionsJSON"]>
+  >("auth-passkey", { name, captcha });
+  const credential = await startAuthentication({ optionsJSON: options });
+  await api("auth-passkey-finish", { name, nonce, credential });
+}
+
+export async function addPasskey(name: string, label: string) {
+  const { nonce, options } = await api<
+    Challenge<Parameters<typeof startRegistration>[0]["optionsJSON"]>
+  >("auth-add", { name, label });
+  const credential = await startRegistration({ optionsJSON: options });
+  await api("auth-add-finish", { name, nonce, credential });
+}
+
+export async function passwordLogin(
+  name: string,
+  password: string,
+  code: string,
+  register: boolean,
+  invite: string | null,
+  captcha: string,
+) {
+  let grant: string | undefined;
+  const { client, ready } = await import("@serenity-kit/opaque");
+  await ready;
+  if (register) {
+    const { registrationRequest, clientRegistrationState } =
+      client.startRegistration({ password });
+    const reply = await api("auth-register", {
+      name,
+      invite,
+      captcha,
+      message: registrationRequest,
+    });
+    const { registrationRecord } = client.finishRegistration({
+      password,
+      registrationResponse: reply.options,
+      clientRegistrationState,
+    });
+    grant = (
+      await api("auth-register-finish", {
+        name,
+        invite,
+        nonce: reply.nonce,
+        message: registrationRecord,
+      })
+    ).nonce;
+    history.replaceState(null, "", "/");
+  }
+  const { startLoginRequest, clientLoginState } = client.startLogin({
+    password,
+  });
+  const reply = await api("auth-login", {
+    name,
+    captcha,
+    grant,
+    message: startLoginRequest,
+  });
+  const finish = client.finishLogin({
+    password,
+    clientLoginState,
+    loginResponse: reply.options,
+  });
+  if (!finish) throw Error("LOGIN_FAILED");
+  await api("auth-login-finish", {
+    name,
+    message: finish.finishLoginRequest,
+    nonce: reply.nonce,
+    code,
+  });
+}

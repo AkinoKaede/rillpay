@@ -1,0 +1,146 @@
+export type User = {
+  name: string;
+  application_id: string | null;
+  role: "owner" | "viewer" | "operator";
+};
+export type Asset = {
+  id: string;
+  chain: number;
+  symbol: string;
+  contract: string;
+  decimals: number;
+  enabled: boolean;
+  connected: boolean;
+  min_deposit: string;
+};
+export type Order = {
+  id: string;
+  token: string | null;
+  name: string;
+  reference: string;
+  kind: "payment" | "deposit";
+  fiat: string;
+  amount: string;
+  paid: string;
+  credited: string;
+  deposit_precision: number | null;
+  status: string;
+  mixed: boolean;
+  tolerance: string;
+  created: string;
+};
+export type Quote = {
+  id: string;
+  asset: string;
+  address: string;
+  due: string;
+  amount_to_send: string;
+  other_pending: boolean;
+  minimum: string;
+  accumulated: string;
+  excess: string;
+  remaining: string;
+  units: string;
+  rate: string;
+  source: string;
+  expired: boolean;
+  locked_until?: string;
+};
+export type PendingTransaction = {
+  address: string;
+  chain_id: number;
+  tx: string;
+  log_index: number;
+  token: string;
+  amount: string;
+  confirmations: number;
+  confirmation_mode: "confirmations" | "safe" | "finalized";
+  required_confirmations: number | null;
+};
+/** A finished transfer, as the checkout and its history return it. */
+export type Transaction = {
+  address: string;
+  accumulating: boolean;
+  status: "confirmed" | "review";
+  chain_id: number;
+  tx: string;
+  log_index: number;
+  token: string | null;
+  amount: string | null;
+  value: string | null;
+  credit_id: string | null;
+  reason: string | null;
+  confirmed_at: string;
+};
+export type Checkout = {
+  /** Real networks. False while the gateway runs on local test chains. */
+  live: boolean;
+  pending_transactions: PendingTransaction[];
+  recent_transactions: Transaction[];
+  order: Order & {
+    redirect_url?: string;
+    pending: string;
+  };
+  assets: Asset[];
+  address_limit: number;
+  next_address_at: string | null;
+  slots: { slot: number; address: string }[];
+  quote?: Quote;
+};
+export type Application = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  deposit_currency: string;
+  deposit_precision: number;
+  deposit_convert: boolean;
+  webhook: string | null;
+  ip_allowlist: string[] | null;
+  keyed: boolean;
+};
+export type Dashboard = {
+  applications: Application[];
+  orders: Order[];
+  assets: (Asset & { preset: boolean })[];
+  balances: {
+    id: string;
+    order_id: string;
+    asset: string;
+    address: string;
+    balance: string;
+    sweep_retry_at: string | null;
+  }[];
+  transfers: {
+    chain: number;
+    tx: string;
+    idx: number;
+    order_id: string;
+    amount: string | null;
+    status: string;
+    asset: string | null;
+    reason?: string;
+    units?: string;
+    contract?: string;
+    address: string;
+    observed: string;
+  }[];
+  config: {
+    mode: "auto" | "fixed";
+    ttl: number;
+    threshold: string;
+    gas_cap: string;
+    fee_bps: number;
+    auto_sweep: boolean;
+  };
+  rates: { coin: string; fiat: string; rate: string }[];
+  market: {
+    fiat: string;
+    updated: string;
+    stale: boolean;
+    prices?: Record<string, string> | null;
+  }[];
+  chains: { chain: number; height: number }[];
+  /** Networks this gateway is connected to. */
+  networks: number[];
+  network: { deployer: string; registry: string; factory: string };
+};

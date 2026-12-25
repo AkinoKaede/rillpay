@@ -1,0 +1,54 @@
+header,
+.pair,
+.heading,
+.actions,
+.brand,
+.profile,
+.eyebrow,
+.link,
+.address,
+.application-switcher,
+.workspace header,
+.checkout header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+header,
+.pair,
+.heading,
+.address {
+  justify-content: space-between;
+}
+.actions {
+  flex-wrap: wrap;
+}
+label.pair {
+  flex-direction: row;
+}
+.brand {
+  font-weight: 680;
+  letter-spacing: -0.055em;
+  font-size: 22px;
+}
+.brand > span {
+  display: grid;
+  place-items: center;
+  width: 33px;
+  height: 33px;
+  background: var(--color-foreground);
+  color: white;
+  border-radius: 10px;
+}
+// People check an address by its ends, so those stand out and the middle recedes.
+.full-address {
+  min-width: 0;
+  color: var(--color-muted-foreground);
+  line-height: 1.6;
+  word-break: break-all;
+  text-wrap: balance;
+  b {
+    color: var(--color-foreground);
+    font-weight: 650;
+  }
+}

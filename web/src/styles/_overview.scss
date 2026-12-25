@@ -1,0 +1,257 @@
+@use "mixins" as *;
+.toolbar,
+.segments,
+.metric-row,
+.net-label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.toolbar {
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+form.toolbar {
+  flex-direction: row;
+  > input {
+    flex: 0 1 340px;
+    min-width: 0;
+  }
+}
+.toolbar > input,
+.toolbar > select,
+form select {
+  width: auto;
+  max-width: 100%;
+  min-height: 36px;
+  border: 1px solid #ddd;
+  background: white;
+  border-radius: 8px;
+  padding: 6px 12px;
+}
+.segments {
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-secondary);
+  padding: 3px;
+  gap: 1px;
+  overflow: auto;
+}
+.segments button {
+  padding: 6px 12px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--color-muted-foreground);
+  font-weight: 500;
+  border-radius: 7px;
+}
+.segments [aria-pressed="true"],
+.segments [aria-selected="true"] {
+  background: white;
+  color: var(--color-foreground);
+  box-shadow: 0 1px 4px #0000001a;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0 0 18px;
+}
+.board {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 16px;
+}
+// One column beside the orders, several once it sits below them.
+.side {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  align-content: start;
+  gap: 16px;
+}
+.recent {
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  align-content: start;
+  > .pair {
+    padding: 16px 22px;
+  }
+  .table-shell {
+    margin: 0;
+    border-width: 1px 0 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  // Below this width the rows stack and set their own padding.
+  @media (min-width: 641px) {
+    :is(th, td) {
+      padding-inline: 14px;
+      &:first-child {
+        padding-inline-start: 22px;
+      }
+    }
+  }
+}
+// Line the label up with the panel edge, not the button's padding.
+.widget > .pair > [data-size="sm"],
+.recent > .pair > [data-size="sm"] {
+  margin-inline-end: -10px;
+}
+.metrics .panel,
+.widget {
+  margin: 0;
+  text-align: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-content: start;
+}
+.metrics .panel {
+  padding: 19px;
+  gap: 8px;
+  color: var(--color-muted-foreground);
+}
+.metrics button:hover,
+.breakdown[aria-pressed="true"] {
+  border-color: var(--color-chart);
+}
+.metrics strong {
+  font-size: clamp(20px, 2vw, 30px);
+  font-weight: 600;
+  color: var(--color-foreground);
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+.widget .pair {
+  min-height: 31px;
+  flex-wrap: wrap;
+  text-align: start;
+}
+.widget button.pair:hover,
+.metric-row:hover,
+.breakdown:hover {
+  color: var(--color-chart);
+}
+.widget b {
+  font-weight: 550;
+}
+.widget .coin,
+.net-label .coin {
+  width: 23px;
+  height: 23px;
+  min-width: 23px;
+}
+.metric-row {
+  text-align: start;
+  width: 100%;
+  min-height: 42px;
+  font-size: 13px;
+}
+.metric-row span:nth-child(2) {
+  flex: 1;
+}
+.metric-row b {
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.network-scroll,
+.distribution {
+  @include scroll-cue(y);
+  max-height: 255px;
+}
+// Rows pad inward for their outline, so the list reaches past the panel edge.
+.distribution {
+  margin-inline: -10px;
+}
+.breakdown {
+  width: 100%;
+  padding: 6px 9px;
+  text-align: start;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+.breakdown progress {
+  display: block;
+  width: 100%;
+  height: 5px;
+  margin-bottom: 5px;
+  @include progress-bar(var(--color-chart));
+}
+.endpoint {
+  display: inline-block;
+  max-width: 285px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.attention {
+  width: 100%;
+  align-items: center;
+  margin-bottom: 18px;
+  svg:last-child {
+    margin: 0 0 0 auto;
+  }
+  &:hover {
+    box-shadow: inset 0 0 0 1px currentColor;
+  }
+}
+.footnote {
+  margin-bottom: 8px;
+  &:last-of-type {
+    margin-bottom: 18px;
+  }
+}
+.legend {
+  display: flex;
+  gap: 14px;
+  span::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 6px;
+    border-radius: 2px;
+    background: var(--color-chart-muted);
+  }
+  [data-series="paid"]::before {
+    background: var(--color-chart);
+  }
+}
+@media (max-width: 1100px) {
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 860px) {
+  // iOS zooms the page when a focused control is smaller than 16px.
+  .toolbar > :is(input, select),
+  form select {
+    font-size: 16px;
+  }
+}
+@media (max-width: 520px) {
+  .widget,
+  .metrics .panel {
+    padding: 14px;
+  }
+  .metrics,
+  .board,
+  .side {
+    gap: 10px;
+  }
+  .segments button {
+    padding: 6px 8px;
+  }
+  .metric-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .recent > .pair {
+    padding: 14px 16px;
+  }
+  .heading {
+    flex-wrap: wrap;
+  }
+}

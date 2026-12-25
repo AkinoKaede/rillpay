@@ -1,0 +1,462 @@
+mod passkeys;
+pub mod turnstile;
+use crate::{App, field, key, response, storage};
+use anyhow::{Context, Result, bail, ensure};
+use axum::{
+    http::{HeaderMap, HeaderValue},
+    response::Response,
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use casbin::prelude::*;
+use opaque_ke::{
+    CredentialFinalization, CredentialRequest, Identifiers, RegistrationRequest, ServerLogin,
+    ServerLoginParameters, ServerRegistration, ServerSetup,
+};
+use rand::rngs::OsRng;
+use redis::AsyncCommands;
+use sea_orm::{
+    ColumnTrait, Condition, EntityTrait, QueryFilter, SelectExt, Set,
+    sea_query::{Expr, OnConflict},
+};
+use serde_json::{Value, json};
+use storage::entity::users;
+use totp_rs::{Builder, Secret, Totp};
+use uuid::Uuid;
+
+async fn store_keys(
+    app: &App,
+    name: &str,
+    original: &Value,
+    keys: Vec<passkeys::Stored>,
+) -> Result<()> {
+    let updated = users::Entity::update_many()
+        .col_expr(users::Column::Passkeys, Expr::val(json!(keys)))
+        .filter(users::Column::Name.eq(name))
+        .filter(users::Column::Passkeys.eq(original.clone()))
+        .exec(&app.db)
+        .await?;
+    ensure!(updated.rows_affected == 1, "CONFLICT");
+    Ok(())
+}
+pub struct Suite;
+impl opaque_ke::CipherSuite for Suite {
+    type OprfCs = opaque_ke::Ristretto255;
+    type KeyExchange = opaque_ke::TripleDh<opaque_ke::Ristretto255, sha2_opaque::Sha512>;
+    type Ksf = argon2::Argon2<'static>;
+}
+pub fn setup(path: &std::path::Path) -> Result<ServerSetup<Suite>> {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    if path.exists() {
+        return Ok(ServerSetup::deserialize(&std::fs::read(path)?)?);
+    }
+    // Concurrent API and worker starts must all read the same complete setup.
+    let setup = ServerSetup::<Suite>::new(&mut OsRng);
+    let staging = path.with_extension(Uuid::new_v4().to_string());
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&staging)?;
+    let installed = file
+        .write_all(&setup.serialize())
+        .and_then(|()| file.sync_all())
+        .and_then(|()| std::fs::hard_link(&staging, path));
+    std::fs::remove_file(staging)?;
+    match installed {
+        Ok(()) => Ok(setup),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            Ok(ServerSetup::deserialize(&std::fs::read(path)?)?)
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+pub async fn policy() -> Result<Enforcer> {
+    let model=DefaultModel::from_str("[request_definition]
+r = role, scope, application_id, act
+[policy_definition]
+p = role, act
+[policy_effect]
+e = some(where (p.eft == allow))
+[matchers]
+m = r.role == p.role && (r.role == \"owner\" || r.scope == r.application_id) && (p.act == \"*\" || p.act == r.act)").await?;
+    let mut policy = Enforcer::new(model, MemoryAdapter::default()).await?;
+    for (role, action) in [
+        ("owner", "*"),
+        ("operator", "destinations"),
+        ("viewer", "destinations"),
+        ("operator", "overview"),
+        ("operator", "create"),
+        ("operator", "cancel"),
+        ("operator", "deposit-address"),
+        ("operator", "sweep"),
+        ("viewer", "overview"),
+        ("viewer", "dashboard"),
+        ("operator", "dashboard"),
+        ("viewer", "addresses"),
+        ("operator", "addresses"),
+    ] {
+        policy.add_policy(vec![role.into(), action.into()]).await?;
+    }
+    Ok(policy)
+}
+
+fn session(headers: &HeaderMap) -> Result<String> {
+    let token = headers
+        .get("cookie")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|cookies| {
+            cookies
+                .split(';')
+                .find_map(|c| c.trim().strip_prefix("rill="))
+        })
+        .context("UNAUTHORIZED")?;
+    Ok(format!("session:{token}"))
+}
+pub async fn user(app: &App, headers: &HeaderMap) -> Result<Value> {
+    let name: Option<String> = app.auth.clone().get(session(headers)?).await?;
+    let entry = users::Entity::find_by_id(name.context("UNAUTHORIZED")?)
+        .one(&app.db)
+        .await?
+        .context("UNAUTHORIZED")?;
+    Ok(json!({"name":entry.name,"role":entry.role,"application_id":entry.application_id}))
+}
+pub fn respond(mut result: Result<Value>) -> Response {
+    let token = result
+        .as_mut()
+        .ok()
+        .and_then(|v| v.as_object_mut()?.remove("_cookie"));
+    let mut res = response(result);
+    if let Some(token) = token.as_ref().and_then(Value::as_str) {
+        let duration = if token.is_empty() { 0 } else { 43200 };
+        let cookie = format!("rill={token}; HttpOnly; Path=/; SameSite=Strict; Max-Age={duration}");
+        res.headers_mut().insert(
+            "set-cookie",
+            HeaderValue::from_str(&cookie).expect("session tokens are plain text"),
+        );
+    }
+    res.headers_mut()
+        .insert("cache-control", HeaderValue::from_static("no-store"));
+    res
+}
+async fn challenge(
+    app: &App,
+    purpose: &str,
+    name: &str,
+    state: Value,
+    options: Value,
+) -> Result<Value> {
+    let nonce = key();
+    // Scanning a code into an authenticator app takes longer than answering a prompt.
+    let seconds = if purpose == "totp" { 600 } else { 120 };
+    let _: () = app
+        .auth
+        .clone()
+        .set_ex(
+            format!("{purpose}:{name}:{nonce}"),
+            state.to_string(),
+            seconds,
+        )
+        .await?;
+    Ok(json!({"nonce":nonce,"options":options}))
+}
+async fn consume(app: &App, purpose: &str, name: &str, data: &Value) -> Result<Value> {
+    let nonce = field(data, "nonce")?;
+    let saved: Option<String> = app
+        .auth
+        .clone()
+        .get_del(format!("{purpose}:{name}:{nonce}"))
+        .await?;
+    Ok(serde_json::from_str(&saved.context("LOGIN_FAILED")?)?)
+}
+pub async fn handle(
+    app: &App,
+    headers: &HeaderMap,
+    op: &str,
+    data: &Value,
+    ip: std::net::IpAddr,
+) -> Result<Value> {
+    if op == "auth-status" {
+        let initial = !users::Entity::find().exists(&app.db).await?;
+        return Ok(
+            json!({"initial":initial,"live":app.networks.live,"testing":std::env::var_os("RILLPAY_TEST_INSTANCE").is_some(),"captcha":app.captcha.as_ref().map(|v|&v.site_key),"user":user(app,headers).await.ok()}),
+        );
+    }
+    if op == "auth-logout" {
+        let _: usize = app.auth.clone().del(session(headers)?).await?;
+        return Ok(json!({"_cookie":""}));
+    }
+    let name = field(data, "name")?;
+    ensure!(
+        name.len() <= 64
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "@._-".contains(c)),
+        "INVALID_USERNAME"
+    );
+    crate::limits::minute(app, &format!("auth:{name}"), 40).await?;
+    if let Some(captcha) = &app.captcha
+        && matches!(op, "auth-register" | "auth-login" | "auth-passkey")
+    {
+        if op == "auth-login" && data["grant"].is_string() {
+            consume(
+                app,
+                "after-registration",
+                name,
+                &json!({"nonce":data["grant"]}),
+            )
+            .await?;
+        } else {
+            captcha.verify(&app.http, data, ip).await?;
+        }
+    }
+    let account = json!(users::Entity::find_by_id(name).one(&app.db).await?);
+    if op.starts_with("auth-add")
+        || op.starts_with("auth-totp")
+        || matches!(op, "auth-security" | "auth-remove-passkey")
+    {
+        ensure!(user(app, headers).await?["name"] == name, "FORBIDDEN");
+    }
+    let decode =
+        || -> Result<Vec<u8>> { B64.decode(field(data, "message")?).context("LOGIN_FAILED") };
+    match op {
+        "auth-register" | "auth-register-finish" => {
+            let initial = !users::Entity::find().exists(&app.db).await?;
+            let invite = data["invite"].as_str().unwrap_or("");
+            let (role, scope) = if initial {
+                ("owner".to_owned(), None)
+            } else {
+                let saved: Option<String> =
+                    app.auth.clone().get(format!("invite:{invite}")).await?;
+                let info: Value = serde_json::from_str(&saved.context("FORBIDDEN")?)?;
+                ensure!(info["name"] == name, "FORBIDDEN");
+                (
+                    field(&info, "role")?.to_string(),
+                    Some(field(&info, "application_id")?.to_string()),
+                )
+            };
+            if op == "auth-register" {
+                let answer = ServerRegistration::start(
+                    &app.opaque,
+                    RegistrationRequest::deserialize(&decode()?)?,
+                    name.as_bytes(),
+                )?;
+                return challenge(
+                    app,
+                    "register",
+                    name,
+                    json!(role),
+                    json!(B64.encode(answer.message.serialize())),
+                )
+                .await;
+            }
+            ensure!(
+                consume(app, "register", name, data).await? == role,
+                "FORBIDDEN"
+            );
+            let record = ServerRegistration::<Suite>::deserialize(&decode()?)?;
+            let added = users::Entity::insert(users::ActiveModel {
+                name: Set(name.into()),
+                uid: Set(Uuid::new_v4()),
+                role: Set(role),
+                application_id: Set(scope),
+                record: Set(B64.encode(record.serialize())),
+                ..Default::default()
+            })
+            .on_conflict(OnConflict::new().do_nothing().to_owned())
+            .exec_without_returning(&app.db)
+            .await?;
+            ensure!(added == 1, "CONFLICT");
+            if app.captcha.is_some() {
+                return challenge(app, "after-registration", name, json!(true), Value::Null).await;
+            }
+            return Ok(json!({}));
+        }
+        "auth-login" => {
+            let record = account["record"]
+                .as_str()
+                .map(|s| -> Result<_> { Ok(ServerRegistration::deserialize(&B64.decode(s)?)?) })
+                .transpose()?;
+            let start = ServerLogin::start(
+                &mut OsRng,
+                &app.opaque,
+                record,
+                CredentialRequest::deserialize(&decode()?)?,
+                name.as_bytes(),
+                ServerLoginParameters::default(),
+            )?;
+            return challenge(
+                app,
+                "login",
+                name,
+                json!(B64.encode(start.state.serialize())),
+                json!(B64.encode(start.message.serialize())),
+            )
+            .await;
+        }
+        "auth-login-finish" => {
+            let saved = consume(app, "login", name, data).await?;
+            let login = ServerLogin::<Suite>::deserialize(
+                &B64.decode(saved.as_str().context("LOGIN_FAILED")?)?,
+            )?;
+            login
+                .finish(
+                    CredentialFinalization::deserialize(&decode()?)?,
+                    ServerLoginParameters {
+                        identifiers: Identifiers::default(),
+                        context: None,
+                    },
+                )
+                .map_err(|_| anyhow::anyhow!("LOGIN_FAILED"))?;
+            if let Some(uri) = account["totp"].as_str() {
+                let step = Totp::from_url(uri)?
+                    .check_current(data["code"].as_str().unwrap_or(""))
+                    .context("TOTP_REQUIRED")?;
+                let advanced = users::Entity::update_many()
+                    .col_expr(users::Column::LastStep, Expr::val(step as i64))
+                    .filter(users::Column::Name.eq(name))
+                    .filter(
+                        Condition::any()
+                            .add(users::Column::LastStep.is_null())
+                            .add(users::Column::LastStep.lt(step as i64)),
+                    )
+                    .exec(&app.db)
+                    .await?;
+                ensure!(advanced.rows_affected == 1, "LOGIN_FAILED");
+            }
+        }
+        "auth-totp" => {
+            ensure!(account["totp"].is_null(), "CONFLICT");
+            let uri = Builder::new()
+                .with_secret(Secret::generate())
+                .with_issuer(Some("RillPay"))
+                .with_account_name(name)
+                .build()?
+                .to_url()?;
+            return challenge(app, "totp", name, json!(uri), json!(uri)).await;
+        }
+        "auth-totp-finish" => {
+            // A mistyped code must not discard the secret the owner just scanned.
+            let setup = format!("totp:{name}:{}", field(data, "nonce")?);
+            let saved: Option<String> = app.auth.clone().get(&setup).await?;
+            let saved: Value = serde_json::from_str(&saved.context("SETUP_EXPIRED")?)?;
+            let uri = saved.as_str().context("SETUP_EXPIRED")?;
+            let step = Totp::from_url(uri)?
+                .check_current(field(data, "code")?)
+                .context("INVALID_CODE")?;
+            let updated = users::Entity::update_many()
+                .col_expr(users::Column::Totp, Expr::val(uri))
+                .col_expr(users::Column::LastStep, Expr::val(step as i64))
+                .filter(users::Column::Name.eq(name))
+                .filter(users::Column::Totp.is_null())
+                .exec(&app.db)
+                .await?;
+            ensure!(updated.rows_affected == 1, "CONFLICT");
+            let _: usize = app.auth.clone().del(setup).await?;
+            return Ok(json!({}));
+        }
+        "auth-totp-disable" => {
+            crate::limits::minute(app, &format!("totp-disable:{name}"), 5).await?;
+            let uri = account["totp"].as_str().context("CONFLICT")?;
+            let step = Totp::from_url(uri)?
+                .check_current(field(data, "code")?)
+                .context("INVALID_CODE")?;
+            let updated = users::Entity::update_many()
+                .col_expr(users::Column::Totp, Expr::val(Option::<String>::None))
+                .filter(users::Column::Name.eq(name))
+                .filter(users::Column::Totp.eq(uri))
+                .filter(users::Column::LastStep.lt(step as i64))
+                .exec(&app.db)
+                .await?;
+            ensure!(updated.rows_affected == 1, "INVALID_CODE");
+            return Ok(json!({}));
+        }
+        "auth-security" => {
+            let keys = passkeys::load(&account)?;
+            return Ok(json!({
+                "totp": account["totp"].is_string(),
+                "passkeys": keys.iter().map(passkeys::describe).collect::<Vec<_>>(),
+                "limit": passkeys::LIMIT,
+            }));
+        }
+        "auth-remove-passkey" => {
+            let mut keys = passkeys::load(&account)?;
+            let before = keys.len();
+            keys.retain(|k| json!(k.key.cred_id()) != data["id"]);
+            ensure!(keys.len() < before, "NOT_FOUND");
+            store_keys(app, name, &account["passkeys"], keys).await?;
+            return Ok(json!({}));
+        }
+        "auth-add" | "auth-passkey" => {
+            let stored = passkeys::load(&account)?;
+            if op == "auth-add" {
+                let label = passkeys::label(field(data, "label")?)?;
+                ensure!(stored.len() < passkeys::LIMIT, "PASSKEY_LIMIT");
+                let (options, state) = app.webauthn.start_passkey_registration(
+                    field(&account, "uid")?.parse()?,
+                    name,
+                    name,
+                    Some(stored.iter().map(|k| k.key.cred_id().clone()).collect()),
+                )?;
+                return challenge(
+                    app,
+                    "add",
+                    name,
+                    json!({"label":label,"state":state}),
+                    json!(options.public_key),
+                )
+                .await;
+            }
+            ensure!(!stored.is_empty(), "LOGIN_FAILED");
+            let keys: Vec<_> = stored.into_iter().map(|k| k.key).collect();
+            let (options, state) = app.webauthn.start_passkey_authentication(&keys)?;
+            return challenge(
+                app,
+                "passkey",
+                name,
+                json!(state),
+                json!(options.public_key),
+            )
+            .await;
+        }
+        "auth-add-finish" => {
+            let mut saved = consume(app, "add", name, data).await?;
+            let credential = app.webauthn.finish_passkey_registration(
+                &serde_json::from_value(data["credential"].clone())?,
+                &serde_json::from_value(saved["state"].take())?,
+            )?;
+            let mut keys = passkeys::load(&account)?;
+            ensure!(keys.len() < passkeys::LIMIT, "PASSKEY_LIMIT");
+            keys.push(passkeys::Stored {
+                name: Some(field(&saved, "label")?.into()),
+                created: Some(chrono::Utc::now()),
+                used: None,
+                key: credential,
+            });
+            store_keys(app, name, &account["passkeys"], keys).await?;
+            return Ok(json!({}));
+        }
+        "auth-passkey-finish" => {
+            let state = consume(app, "passkey", name, data).await?;
+            let result = app.webauthn.finish_passkey_authentication(
+                &serde_json::from_value(data["credential"].clone())?,
+                &serde_json::from_value(state)?,
+            )?;
+            let mut keys = passkeys::load(&account)?;
+            for k in &mut keys {
+                // None means the assertion came from another passkey.
+                if k.key.update_credential(&result).is_some() {
+                    k.used = Some(chrono::Utc::now());
+                }
+            }
+            store_keys(app, name, &account["passkeys"], keys).await?;
+        }
+        _ => bail!("NOT_FOUND"),
+    }
+    let token = key();
+    let _: () = app
+        .auth
+        .clone()
+        .set_ex(format!("session:{token}"), name, 43200)
+        .await?;
+    Ok(json!({"_cookie":token}))
+}

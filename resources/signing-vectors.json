@@ -1,0 +1,64 @@
+{
+  "fixture_only": true,
+  "clock_unix_seconds": 1798070400,
+  "application_id": "app_3Rx7Km9Nq2Vb5Lc8Yw4Ht6Za",
+  "api_secret_base64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "requests": [
+    {
+      "method": "POST",
+      "uri": "https://pay.example.com/api/v1/payments",
+      "headers": {
+        "content-type": "application/json",
+        "content-digest": "sha-256=:yVQv6bQgpsOaQrXBKXVQ1GlHUN1Tj0j11TqaEE9V5Aw=:",
+        "idempotency-key": "order-20261224-001",
+        "signature-input": "sig1=(\"@method\" \"@target-uri\" \"content-type\" \"content-digest\" \"idempotency-key\");created=1798070400;nonce=\"000102030405060708090a0b0c0d0e0f\";alg=\"hmac-sha256\";keyid=\"app_3Rx7Km9Nq2Vb5Lc8Yw4Ht6Za\"",
+        "signature": "sig1=:bu4va8xXWjaFRVX4zZKUCaecQudp/sChmv3l7JYd+Ac=:"
+      },
+      "body": "{\"order_id\":\"20261224-001\",\"amount\":\"100.00\",\"currency\":\"USD\",\"payment_options\":[{\"chain_id\":8453,\"token\":\"USDC\"}]}",
+      "signature_base": "\"@method\": POST\n\"@target-uri\": https://pay.example.com/api/v1/payments\n\"content-type\": application/json\n\"content-digest\": sha-256=:yVQv6bQgpsOaQrXBKXVQ1GlHUN1Tj0j11TqaEE9V5Aw=:\n\"idempotency-key\": order-20261224-001\n\"@signature-params\": (\"@method\" \"@target-uri\" \"content-type\" \"content-digest\" \"idempotency-key\");created=1798070400;nonce=\"000102030405060708090a0b0c0d0e0f\";alg=\"hmac-sha256\";keyid=\"app_3Rx7Km9Nq2Vb5Lc8Yw4Ht6Za\""
+    },
+    {
+      "method": "GET",
+      "uri": "https://pay.example.com/api/v1/orders/pay_3Rx7Km9Nq2Vb5Lc8Yw4Ht6Za",
+      "headers": {
+        "signature-input": "sig1=(\"@method\" \"@target-uri\");created=1798070400;nonce=\"101112131415161718191a1b1c1d1e1f\";alg=\"hmac-sha256\";keyid=\"app_3Rx7Km9Nq2Vb5Lc8Yw4Ht6Za\"",
+        "signature": "sig1=:AXs+dlwh19lG6GIJphL6qPIxPdXGJITy7qi6KF48fGw=:"
+      },
+      "body": "",
+      "signature_base": "\"@method\": GET\n\"@target-uri\": https://pay.example.com/api/v1/orders/pay_3Rx7Km9Nq2Vb5Lc8Yw4Ht6Za\n\"@signature-params\": (\"@method\" \"@target-uri\");created=1798070400;nonce=\"101112131415161718191a1b1c1d1e1f\";alg=\"hmac-sha256\";keyid=\"app_3Rx7Km9Nq2Vb5Lc8Yw4Ht6Za\""
+    },
+    {
+      "method": "GET",
+      "uri": "https://pay.example.com/api/v1/orders/dep_4HtNK2wP9xCv7rFm5SqB3yAd/transactions?cursor=21",
+      "headers": {
+        "signature-input": "sig1=(\"@method\" \"@target-uri\");created=1798070400;nonce=\"202122232425262728292a2b2c2d2e2f\";alg=\"hmac-sha256\";keyid=\"app_3Rx7Km9Nq2Vb5Lc8Yw4Ht6Za\"",
+        "signature": "sig1=:sGOP4IbqtxuukawE8KV0nOfaPXqfbROws7HPe1xU/v0=:"
+      },
+      "body": "",
+      "signature_base": "\"@method\": GET\n\"@target-uri\": https://pay.example.com/api/v1/orders/dep_4HtNK2wP9xCv7rFm5SqB3yAd/transactions?cursor=21\n\"@signature-params\": (\"@method\" \"@target-uri\");created=1798070400;nonce=\"202122232425262728292a2b2c2d2e2f\";alg=\"hmac-sha256\";keyid=\"app_3Rx7Km9Nq2Vb5Lc8Yw4Ht6Za\""
+    }
+  ],
+  "webhook_secret": "whsec_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+  "webhook_attempts": [
+    {
+      "headers": {
+        "webhook-version": "1",
+        "webhook-id": "evt_7Kq2M9xD4rTa8YpV3cNb6FsH",
+        "webhook-timestamp": "1798070400",
+        "webhook-signature": "v1,h0EtfuaaRLiLSX7DcBnzgmocdWaKW9gUbGZA3nAbVoI="
+      },
+      "body": "{\"type\":\"deposit.credited\",\"id\":\"dep_4HtNK2wP9xCv7rFm5SqB3yAd\",\"order_id\":\"user-105\",\"chain_id\":8453,\"tx\":\"0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060\",\"log_index\":4,\"block\":21500000,\"address\":\"0x3f5CE5FBFe3E9af3971dD833D26bA9b5C936f0bE\",\"contract\":\"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"token\":\"USDC\",\"units\":\"6000000\",\"amount\":\"6.000000\",\"currency\":\"USDC\",\"value\":\"6\",\"rate\":\"1\",\"credit\":\"11\",\"credit_id\":\"crd_6YbmQ8sE3fJz9LvR2tXn7WaC\",\"reason\":null}",
+      "signed_content": "evt_7Kq2M9xD4rTa8YpV3cNb6FsH.1798070400.{\"type\":\"deposit.credited\",\"id\":\"dep_4HtNK2wP9xCv7rFm5SqB3yAd\",\"order_id\":\"user-105\",\"chain_id\":8453,\"tx\":\"0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060\",\"log_index\":4,\"block\":21500000,\"address\":\"0x3f5CE5FBFe3E9af3971dD833D26bA9b5C936f0bE\",\"contract\":\"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"token\":\"USDC\",\"units\":\"6000000\",\"amount\":\"6.000000\",\"currency\":\"USDC\",\"value\":\"6\",\"rate\":\"1\",\"credit\":\"11\",\"credit_id\":\"crd_6YbmQ8sE3fJz9LvR2tXn7WaC\",\"reason\":null}"
+    },
+    {
+      "headers": {
+        "webhook-version": "1",
+        "webhook-id": "evt_7Kq2M9xD4rTa8YpV3cNb6FsH",
+        "webhook-timestamp": "1798070430",
+        "webhook-signature": "v1,aL+ixm92elycVHyqP9cfSbOC0skMnJ8I07tMHn3Cf1I="
+      },
+      "body": "{\"type\":\"deposit.credited\",\"id\":\"dep_4HtNK2wP9xCv7rFm5SqB3yAd\",\"order_id\":\"user-105\",\"chain_id\":8453,\"tx\":\"0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060\",\"log_index\":4,\"block\":21500000,\"address\":\"0x3f5CE5FBFe3E9af3971dD833D26bA9b5C936f0bE\",\"contract\":\"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"token\":\"USDC\",\"units\":\"6000000\",\"amount\":\"6.000000\",\"currency\":\"USDC\",\"value\":\"6\",\"rate\":\"1\",\"credit\":\"11\",\"credit_id\":\"crd_6YbmQ8sE3fJz9LvR2tXn7WaC\",\"reason\":null}",
+      "signed_content": "evt_7Kq2M9xD4rTa8YpV3cNb6FsH.1798070430.{\"type\":\"deposit.credited\",\"id\":\"dep_4HtNK2wP9xCv7rFm5SqB3yAd\",\"order_id\":\"user-105\",\"chain_id\":8453,\"tx\":\"0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060\",\"log_index\":4,\"block\":21500000,\"address\":\"0x3f5CE5FBFe3E9af3971dD833D26bA9b5C936f0bE\",\"contract\":\"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"token\":\"USDC\",\"units\":\"6000000\",\"amount\":\"6.000000\",\"currency\":\"USDC\",\"value\":\"6\",\"rate\":\"1\",\"credit\":\"11\",\"credit_id\":\"crd_6YbmQ8sE3fJz9LvR2tXn7WaC\",\"reason\":null}"
+    }
+  ]
+}

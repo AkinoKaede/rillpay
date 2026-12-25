@@ -1,0 +1,74 @@
+[package]
+name = "rillpay"
+version = "0.1.0"
+edition = "2024"
+authors = ["Kaede Akino"]
+description = "Self-hosted crypto payment gateway for multiple applications"
+license = "Apache-2.0"
+repository = "https://github.com/AkinoKaede/rillpay"
+publish = false
+
+[features]
+embed-web = ["dep:include_dir", "dep:mime_guess"]
+
+[dependencies]
+alloy = { version = "2", features = ["provider-ws", "signer-local", "k256", "consensus", "eips", "network"] }
+anyhow = "1"
+argon2 = "0.5"
+axum = "0.8"
+base64 = "0.22"
+bigdecimal = "0.4"
+casbin = "3"
+futures-util = "0.3"
+thiserror = "2"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+httpsig-hyper = "0.0.27"
+include_dir = { version = "0.7", optional = true }
+ipnet = "2.12"
+metrics = "0.25"
+metrics-exporter-prometheus = { version = "0.19", default-features = false, features=["http-listener"] }
+mime_guess = { version = "2", optional = true }
+rand = "0.8"
+opaque-ke = {version="4", features=["argon2"]}
+sha2-opaque = {package="sha2", version="0.10"}
+rustls = {version="0.23",features=["aws_lc_rs"]}
+redis = { version = "1", features = ["connection-manager","tokio-rustls-comp"] }
+reqwest = { version = "0.13", features = ["json","rustls"] }
+sea-orm = { version = "2", default-features = false, features = ["runtime-tokio-rustls","sqlx-postgres","with-json","with-chrono","with-bigdecimal","with-uuid","macros","stream"] }
+serde = { version = "1", features=["derive"] }
+serde_json = {version="1",features=["arbitrary_precision"]}
+sha2 = "0.11"
+standardwebhooks = "1"
+tokio = { version = "1", features=["full"] }
+totp-rs = { version = "6", features=["gen_secret","otpauth"] }
+tower-http = { version = "0.6", features=["trace","limit"] }
+tower = {version="0.5", features=["limit"]}
+tracing = "0.1"
+tracing-subscriber = { version="0.3", features=["env-filter","json"] }
+url = "2"
+uuid = { version="1", features=["v4","v7","serde"] }
+webauthn-rs = { version="0.6", features=["danger-allow-state-serialisation"] }
+utoipa = "5"
+utoipa-scalar = "0.3"
+ring = "0.17"
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
+chrono-tz = "0.10"
+fastbloom = { version = "0.17", default-features = false, features = ["std"] }
+
+[profile.dev]
+debug = 0
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_qualifications = "warn"
+
+[lints.clippy]
+dbg_macro = "warn"
+default_trait_access = "warn"
+ignored_unit_patterns = "warn"
+map_unwrap_or = "warn"
+needless_raw_string_hashes = "warn"
+semicolon_if_nothing_returned = "warn"
+todo = "warn"
+unwrap_used = "warn"

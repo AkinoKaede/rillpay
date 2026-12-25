@@ -1,0 +1,164 @@
+import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
+import { useState, useRef } from "react";
+import {
+  Fingerprint,
+  ArrowUpRight,
+  ShieldCheck,
+  Wallet,
+  Layers,
+  LoaderCircle,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Language } from "@/components/language";
+import { Logo } from "@/components/logo";
+import { msg, t } from "@/i18n";
+import { report } from "@/lib/errors";
+import { passkey, passwordLogin } from "./sign-in";
+
+export function Login({
+  initial,
+  live,
+  siteKey,
+}: {
+  initial: boolean;
+  live: boolean;
+  siteKey?: string;
+}) {
+  const widget = useRef<TurnstileInstance>(null);
+  const [captcha, complete] = useState("");
+  const invite = new URLSearchParams(location.search).get("invite");
+  const register = initial || !!invite;
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [mfa, setMfa] = useState(false);
+  const title = register ? "Create Account" : "Sign In";
+  async function login(data?: FormData) {
+    setBusy(true);
+    try {
+      if (data)
+        await passwordLogin(
+          name,
+          data.get("password") as string,
+          (data.get("code") as string | null) ?? "",
+          register,
+          invite,
+          captcha,
+        );
+      else await passkey(name, captcha);
+      location.reload();
+    } catch (e) {
+      complete("");
+      widget.current?.reset();
+      if (e instanceof Error && e.message === "TOTP_REQUIRED") setMfa(true);
+      else report(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <main className="auth">
+      <div className="art">
+        <Logo />
+        <div className="orbit">
+          <span>
+            <Layers />
+          </span>
+          <span>
+            <Wallet />
+          </span>
+          <span>
+            <ArrowUpRight />
+          </span>
+          <span>
+            <ShieldCheck />
+          </span>
+          <div className="core">
+            <Logo />
+          </div>
+        </div>
+        {!live && <small>{t("Local Testnet")}</small>}
+      </div>
+      <section>
+        <header>
+          <Logo />
+          <Language />
+        </header>
+        <div className="login">
+          <h1>{t(title)}</h1>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void login(new FormData(e.currentTarget));
+            }}
+          >
+            <label>
+              {t("Username")}
+              <Input
+                autoFocus
+                autoComplete="username"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+                pattern="[a-zA-Z0-9@._\-]{1,64}"
+              />
+            </label>
+            <label>
+              {t("Password")}
+              <Input
+                name="password"
+                autoComplete={register ? "new-password" : "current-password"}
+                type="password"
+                required
+                minLength={register ? 12 : 1}
+                placeholder={register ? t("At Least 12 Characters") : ""}
+              />
+            </label>
+            {mfa && (
+              <label>
+                {msg.twoFactorAuthentication}
+                <Input
+                  name="code"
+                  inputMode="numeric"
+                  autoFocus
+                  autoComplete="one-time-code"
+                  required
+                />
+              </label>
+            )}
+            {siteKey && (
+              <Turnstile
+                siteKey={siteKey}
+                ref={widget}
+                options={{
+                  action: "admin_login",
+                  size: "flexible",
+                  theme: "light",
+                }}
+                onSuccess={complete}
+                onExpire={() => complete("")}
+                onError={() => complete("")}
+              />
+            )}
+            <Button disabled={busy || (!!siteKey && !captcha)} size="lg">
+              {busy && <LoaderCircle className="animate-spin" />}
+              {t(title)}
+            </Button>
+            {!register && (
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                disabled={busy || !name || (!!siteKey && !captcha)}
+                onClick={() => login()}
+              >
+                <Fingerprint />
+                {msg.signInWithPasskey}
+              </Button>
+            )}
+          </form>
+        </div>
+      </section>
+    </main>
+  );
+}

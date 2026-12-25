@@ -1,0 +1,280 @@
+pub(crate) mod candidates;
+pub mod reconciliation;
+pub mod wallets;
+use crate::{App, chain, field, jobs, rates, storage};
+use alloy::{
+    primitives::{U256, hex},
+    sol,
+    sol_types::SolCall,
+};
+use anyhow::{Context, Result};
+use bigdecimal::BigDecimal;
+use candidates::{Candidate, Item};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+sol! {
+ struct Request { bytes32 salt; address asset; }
+ function sweep(bytes32 salt, address asset);
+ function sweepAsset(address asset, bytes32[] salts);
+ function batchSweep(Request[] items);
+}
+
+fn transaction(network: &Value, rows: &[Item]) -> Result<Value> {
+    let items: Vec<_> = rows
+        .iter()
+        .map(|row| Request {
+            salt: row.salt.0,
+            asset: row.contract.0,
+        })
+        .collect();
+    let first = items.first().context("NO_BALANCE")?;
+    let asset = first.asset;
+    let (target, input) = if items.len() == 1 {
+        (
+            "deployer",
+            sweepCall {
+                salt: first.salt,
+                asset,
+            }
+            .abi_encode(),
+        )
+    } else if items.iter().all(|item| item.asset == asset) {
+        let salts = items.into_iter().map(|item| item.salt).collect();
+        ("deployer", sweepAssetCall { asset, salts }.abi_encode())
+    } else {
+        ("factory", batchSweepCall { items }.abi_encode())
+    };
+    Ok(json!({
+        "from": network["executor"],
+        "to": network[target],
+        "data": hex::encode_prefixed(input)
+    }))
+}
+
+const BATCH_SIZE: usize = 16;
+
+// Candidates are ordered by asset. Keep the minimum transaction count, prefer
+// a token boundary, and otherwise balance the remaining work across batches.
+fn batch_len(rows: &[Candidate]) -> usize {
+    let batches = rows.len().div_ceil(BATCH_SIZE);
+    if batches <= 1 {
+        return rows.len();
+    }
+    let target = rows.len().div_ceil(batches);
+    let minimum = rows.len() - (batches - 1) * BATCH_SIZE;
+    (minimum..=BATCH_SIZE)
+        .filter(|&i| rows[i - 1].item.contract != rows[i].item.contract)
+        .min_by_key(|i| i.abs_diff(target))
+        .unwrap_or(target)
+}
+
+async fn submit(
+    app: &App,
+    items: &[Item],
+    tx: Value,
+    fees: &reconciliation::Fees,
+    automatic: bool,
+) -> Result<Value> {
+    let result = reconciliation::submit(app, items[0].chain, tx, fees, items, automatic).await?;
+    if result["deferred"] != true {
+        metrics::counter!("rillpay_sweeps_total").increment(items.len() as u64);
+    }
+    Ok(result)
+}
+
+pub async fn manual(app: &App, m: &str, id: &str) -> Result<Value> {
+    let item = candidates::find(&app.db, m, id)
+        .await?
+        .context("NO_BALANCE")?;
+    let chain = item.chain;
+    chain::check_destinations(app, chain).await?;
+    let fees = reconciliation::Fees::load(app, chain).await?;
+    let items = [item];
+    let tx = transaction(&app.networks.get(chain)?.deployment, &items)?;
+    submit(app, &items, tx, &fees, false).await
+}
+
+async fn sweep_chain(
+    app: &App,
+    mut batch: Vec<Candidate>,
+    config: &storage::entity::config::Model,
+) -> Result<()> {
+    let chain = batch[0].item.chain;
+    let network = &app.networks.get(chain)?.deployment;
+    let fees = reconciliation::Fees::load(app, chain).await?;
+    let price: BigDecimal = fees.price.to_string().parse()?;
+    if price > &config.gas_cap * 1_000_000_000 {
+        return Ok(());
+    }
+    chain::check_destinations(app, chain).await?;
+    let assets = batch.iter().map(|entry| entry.item.contract.0).collect();
+    let flags = chain::registry_availability(app, chain, assets).await?;
+    let disabled: Vec<_> = batch
+        .iter()
+        .zip(&flags)
+        .filter(|(_, enabled)| !**enabled)
+        .map(|(entry, _)| entry.item.id.as_str())
+        .collect();
+    if !disabled.is_empty() {
+        candidates::defer(&app.db, &disabled).await?;
+        let mut enabled = flags.into_iter();
+        batch.retain(|_| enabled.next() == Some(true));
+    }
+    let mut rows = batch.as_slice();
+    let mut pending = Vec::new();
+    while !rows.is_empty() {
+        let (chunk, rest) = rows.split_at(batch_len(rows));
+        rows = rest;
+        pending.push(chunk);
+        while let Some(group) = pending.pop() {
+            let items: Vec<_> = group.iter().map(|entry| entry.item.clone()).collect();
+            let mut tx = transaction(network, &items)?;
+            match chain::rpc(app, chain, "eth_estimateGas", json!([tx])).await {
+                Ok(gas) => tx["gas"] = gas,
+                Err(error) if error.is::<chain::EstimateReverted>() => {
+                    // Split only before signing. A network outage must not trigger a retry tree.
+                    if group.len() > 1 {
+                        let (left, right) = group.split_at(group.len() / 2);
+                        pending.push(right);
+                        pending.push(left);
+                    } else {
+                        let id = &group[0].item.id;
+                        candidates::defer(&app.db, &[id]).await?;
+                        tracing::warn!(chain, quote = %id, "Sweep reverted during estimation");
+                    }
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+            let units: U256 = field(&tx, "gas")?.parse()?;
+            let cost = &price * units.to_string().parse::<BigDecimal>()?
+                / BigDecimal::from(10u64.pow(18))
+                / &group[0].gas_rate;
+            let usd: BigDecimal = group.iter().map(|entry| &entry.usd).sum();
+            if cost * 10_000 > usd * config.fee_bps {
+                continue;
+            }
+            if let Err(error) = submit(app, &items, tx, &fees, true).await {
+                tracing::warn!(chain, %error, "Sweep submission deferred");
+            }
+        }
+    }
+    Ok(())
+}
+
+pub async fn automatic(app: &App, wait_secs: u32) -> Result<()> {
+    use sea_orm::EntityTrait;
+    use storage::entity::config;
+    let config = config::Entity::find_by_id(true)
+        .one(&app.db)
+        .await?
+        .context("NO_CONFIG")?;
+    if !config.auto_sweep {
+        return Ok(());
+    }
+    if config.mode == "auto"
+        && let Err(error) = rates::refresh(app, "USD", config.ttl).await
+    {
+        // Pairs with fixed prices for both the asset and gas can still be swept.
+        tracing::warn!(%error, "USD feed refresh failed");
+    }
+    let mut batches = std::collections::BTreeMap::<_, Vec<Candidate>>::new();
+    for entry in candidates::due(&app.db, wait_secs, &config.threshold).await? {
+        batches.entry(entry.item.chain).or_default().push(entry);
+    }
+    for (chain, batch) in batches {
+        if let Err(error) = sweep_chain(app, batch, &config).await {
+            tracing::warn!(chain, %error, "Sweep deferred");
+        }
+    }
+    Ok(())
+}
+async fn enqueue_all(app: &App) -> Result<()> {
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, SelectExt};
+    use storage::entity::config;
+    if config::Entity::find_by_id(true)
+        .filter(config::Column::AutoSweep.eq(true))
+        .exists(&app.db)
+        .await?
+    {
+        jobs::enqueue(&app.db, "sweeps", None, "*").await?;
+    }
+    Ok(())
+}
+// Fees and quiet windows also change without a new transfer. Multiple schedulers
+// coalesce into one outstanding evaluation, using the same worker as event-driven jobs.
+pub async fn schedule(app: App) {
+    loop {
+        if let Err(err) = enqueue_all(&app).await {
+            tracing::warn!(%err,"Sweep scheduling delayed");
+        }
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloy::primitives::{Address, B256};
+    use storage::bytes::Bytes32;
+
+    #[test]
+    fn prefer_whole_assets_without_adding_transactions() {
+        let make = |i: usize| Candidate {
+            item: Item {
+                id: i.to_string(),
+                chain: 1,
+                salt: Bytes32(B256::ZERO),
+                contract: storage::bytes::Address(Address::repeat_byte(u8::from(i >= 8))),
+            },
+            usd: 1.into(),
+            gas_rate: 1.into(),
+        };
+        let rows: Vec<_> = (0..=32).map(make).collect();
+        assert_eq!(batch_len(&rows[..16]), 16);
+        assert_eq!(batch_len(&rows[..24]), 8);
+        assert_eq!(batch_len(&rows[8..25]), 9);
+        assert_eq!(batch_len(&rows[..32]), 16);
+        for size in 1..=rows.len() {
+            let mut remaining = &rows[..size];
+            let mut batches = 0;
+            while !remaining.is_empty() {
+                let len = batch_len(remaining);
+                assert!((1..=16).contains(&len));
+                remaining = &remaining[len..];
+                batches += 1;
+            }
+            assert_eq!(batches, size.div_ceil(16));
+        }
+    }
+
+    #[test]
+    fn route_sweeps_by_deployment_and_asset() -> Result<()> {
+        let network = json!({"executor":"sender","deployer":"direct","factory":"proxy"});
+        let salts = [B256::repeat_byte(2), B256::repeat_byte(3)];
+        let mut rows = salts.map(|salt| Item {
+            id: String::new(),
+            chain: 1,
+            salt: Bytes32(salt),
+            contract: storage::bytes::Address(Address::ZERO),
+        });
+        let data = |tx: &Value| hex::decode(tx["data"].as_str().unwrap());
+
+        let single = transaction(&network, &rows[..1])?;
+        assert_eq!(single["to"], "direct");
+        assert_eq!(sweepCall::abi_decode(&data(&single)?)?.salt, salts[0]);
+
+        let compact = transaction(&network, &rows)?;
+        assert_eq!(compact["to"], "direct");
+        let call = sweepAssetCall::abi_decode(&data(&compact)?)?;
+        assert_eq!((call.asset, call.salts), (Address::ZERO, salts.to_vec()));
+
+        rows[1].contract = storage::bytes::Address(Address::repeat_byte(4));
+        let mixed = transaction(&network, &rows)?;
+        assert_eq!(mixed["to"], "proxy");
+        let items = batchSweepCall::abi_decode(&data(&mixed)?)?.items;
+        assert_eq!(items[1].asset, Address::repeat_byte(4));
+        Ok(())
+    }
+}

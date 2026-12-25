@@ -1,0 +1,83 @@
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
+services:
+  postgres:
+    image: postgres:19
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_USER: rillpay
+      POSTGRES_DB: rillpay
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rillpay", "-d", "rillpay"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  valkey:
+    image: valkey/valkey:9
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      VALKEYCLI_AUTH: "${VALKEY_PASSWORD:?Set VALKEY_PASSWORD}"
+    command:
+      - valkey-server
+      - --requirepass
+      - "${VALKEY_PASSWORD:?Set VALKEY_PASSWORD}"
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rillpay:
+    image: "${RILLPAY_IMAGE:-rillpay:local}"
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 30s
+    logging: *logging
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      valkey: {condition: service_healthy}
+    environment:
+      DATABASE_URL: "postgresql://rillpay:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/rillpay"
+      REDIS_URL: "redis://:${VALKEY_PASSWORD:?Set VALKEY_PASSWORD}@valkey:6379/"
+      RILLPAY_ORIGIN: "${RILLPAY_ORIGIN:?Set RILLPAY_ORIGIN}"
+      RILLPAY_SWEEP_WAIT_SECS:
+      RILLPAY_TELEGRAM_BOT_TOKEN:
+      RILLPAY_TELEGRAM_CHAT_ID:
+      TURNSTILE_SITE_KEY:
+      TURNSTILE_SECRET_KEY:
+      RATE_API_URL:
+      RUST_LOG:
+    ports:
+      - "127.0.0.1:${RILLPAY_PORT:-5173}:5173"
+    volumes:
+      - rillpay-state:/var/lib/rillpay
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5173/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+
+volumes:
+  postgres-data:
+  valkey-data:
+  rillpay-state:

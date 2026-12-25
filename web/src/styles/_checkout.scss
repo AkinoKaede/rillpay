@@ -1,0 +1,454 @@
+@use "mixins" as *;
+html:has(.checkout:not(.embedded)) {
+  scrollbar-gutter: stable;
+}
+// During iframe resizing, a transient vertical scrollbar must not change
+// the available width or trigger another layout breakpoint.
+html:has(.checkout.embedded, .deposit-widget) {
+  scrollbar-width: none;
+}
+.checkout {
+  min-height: 100dvh;
+  padding: 0 20px 48px;
+  background: var(--color-secondary);
+  header {
+    max-width: 1060px;
+    height: 84px;
+    margin: 0 auto;
+  }
+}
+.pay-card {
+  width: 100%;
+  max-width: 1060px;
+  margin: 24px auto;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 22px;
+  background: white;
+  box-shadow:
+    0 12px 50px #0000000b,
+    0 2px 6px #00000006;
+  .pair {
+    color: var(--color-muted-foreground);
+    font-size: 13px;
+    b {
+      color: var(--color-foreground);
+      font-weight: 560;
+      overflow-wrap: anywhere;
+    }
+  }
+  progress {
+    width: 100%;
+    height: 6px;
+    @include progress-bar(var(--color-foreground));
+  }
+}
+.pay-head {
+  padding: 23px 24px 22px;
+  text-align: center;
+  .eyebrow {
+    width: fit-content;
+    margin: 0 auto 10px;
+  }
+  h1 {
+    overflow-wrap: anywhere;
+    font-size: 16px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+  strong {
+    display: block;
+    font-size: 35px;
+    font-weight: 620;
+    line-height: 1.3;
+    letter-spacing: -0.05em;
+    overflow-wrap: anywhere;
+    span {
+      color: var(--color-muted-foreground);
+      font-size: 21px;
+      font-weight: 480;
+      letter-spacing: 0;
+    }
+    .order-total {
+      display: inline-block;
+      max-width: 100%;
+      font-size: 0.56em;
+    }
+  }
+}
+.details,
+.summary,
+.outcome {
+  padding: 20px 25px;
+  border-top: 1px solid var(--color-border);
+}
+.summary h3 {
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+.details,
+.summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+// Amount and state on the first line, network and transaction ID on the second.
+.payments {
+  display: grid;
+  gap: 18px;
+  li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 14px;
+    font-size: 13px;
+  }
+  .coin {
+    grid-row: span 2;
+  }
+  b {
+    font-size: 14px;
+    font-weight: 560;
+    overflow-wrap: anywhere;
+    // Its value in the currency of the account, or why it is under review.
+    span {
+      display: inline-block;
+      margin-inline-start: 8px;
+      color: var(--color-muted-foreground);
+      font-size: 13px;
+      font-weight: 400;
+    }
+  }
+  li > small {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 10px;
+  }
+  .state,
+  .tx {
+    justify-self: end;
+  }
+  .state {
+    font-weight: 560;
+  }
+  .settled,
+  .tx {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .settled {
+    color: var(--color-success);
+  }
+  .review {
+    color: var(--color-warning);
+  }
+  .tx {
+    // Lines the copy icon up with the text edge above it.
+    margin: -4px -8px -4px 0;
+    gap: 0;
+    color: var(--color-muted-foreground);
+  }
+  progress {
+    grid-column: 1 / -1;
+    height: 4px;
+    margin-top: 10px;
+  }
+}
+// The exact amount to send, next to the address it goes to.
+.due {
+  text-align: center;
+  > span {
+    &:not([role="alert"]) {
+      color: var(--color-muted-foreground);
+    }
+    font-size: 13px;
+  }
+  b {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.025em;
+    overflow-wrap: anywhere;
+  }
+}
+.qr {
+  margin: 4px auto;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+}
+.address {
+  gap: 6px;
+  padding: 11px 13px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-secondary);
+  code {
+    flex: 1;
+    font-size: 15px;
+    text-align: center;
+  }
+}
+.outcome {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding-block: 36px;
+  text-align: center;
+  > svg {
+    color: var(--color-muted-foreground);
+    stroke-width: 1.6;
+  }
+  &[data-status="confirming"] > svg {
+    color: #737373;
+  }
+  &[data-status="paid"] {
+    overflow-wrap: anywhere;
+    > svg {
+      color: var(--color-success);
+    }
+    > button {
+      max-width: 100%;
+      height: auto;
+      min-height: 40px;
+      white-space: normal;
+    }
+  }
+  p {
+    max-width: 34ch;
+    text-wrap: pretty;
+  }
+  .actions {
+    margin-top: 6px;
+  }
+}
+// Holds the height of a quote so the page does not jump while one loads.
+.loading-quote {
+  min-height: 370px;
+  .qr {
+    width: 212px;
+    aspect-ratio: 1;
+    background: var(--color-secondary);
+  }
+}
+body:has(.deposit-widget, .checkout.embedded) {
+  background: transparent;
+}
+.checkout.embedded {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  header {
+    display: none;
+  }
+}
+.checkout.embedded,
+.deposit-widget {
+  .pay-card {
+    max-width: 864px;
+    margin: 0 auto;
+    border-radius: 18px;
+    box-shadow: none;
+  }
+}
+.checkout,
+.deposit-widget {
+  container-type: inline-size;
+}
+.pay-card {
+  --inset: clamp(14px, 3cqi, 28px);
+  .details,
+  .summary,
+  .widget-options,
+  .widget-facts {
+    padding: var(--inset);
+  }
+  .details {
+    align-content: start;
+  }
+  .qr {
+    max-width: 100%;
+    svg {
+      height: auto;
+      max-width: 100%;
+    }
+  }
+  .address code {
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  .funding-options,
+  .widget-facts {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pay-side .funding-options {
+    padding: 0 var(--inset) var(--inset);
+  }
+  .widget-options h2 {
+    margin-bottom: 16px;
+  }
+  .widget-facts {
+    border-top: 1px solid var(--color-border);
+  }
+  .recipient {
+    margin: -6px -6px -8px 0;
+  }
+  .widget-facts:empty {
+    display: none;
+  }
+  .widget-facts {
+    gap: 9px;
+  }
+  .history {
+    grid-column: 1 / -1;
+    gap: 16px;
+  }
+  .history .payments {
+    max-height: 380px;
+    overflow-y: auto;
+    padding: 2px 8px 2px 2px;
+  }
+  .widget-choice,
+  .pay-main > p {
+    display: grid;
+    place-content: center;
+    text-align: center;
+    text-wrap: balance;
+    padding: var(--inset);
+  }
+  .due {
+    min-height: 55px;
+  }
+  &[data-inline] {
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    .widget-options {
+      padding-top: 2px;
+    }
+    .widget-options,
+    .widget-facts,
+    .details,
+    .history {
+      padding-inline: 2px;
+    }
+    .history {
+      padding-bottom: 0;
+    }
+  }
+}
+// The first row anchors the selectors. Only the rows below them grow as
+// transfers arrive. On phones the same DOM order puts history last.
+@container (min-width: 620px) {
+  .pay-card {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr auto;
+    .pay-facts {
+      grid-area: 2 / 1;
+    }
+    > .pay-main,
+    > .details,
+    > .widget-choice {
+      grid-area: 1 / 2 / 3 / 3;
+      border-top: 0;
+      border-inline-start: 1px solid var(--color-border);
+      min-height: 460px;
+    }
+    .pay-main {
+      min-height: 565px;
+      > :first-child {
+        border-top: 0;
+      }
+      > .outcome,
+      > p {
+        height: 100%;
+        align-content: center;
+      }
+    }
+    .pay-head {
+      padding: var(--inset);
+      text-align: start;
+      .eyebrow {
+        margin-inline: 0;
+      }
+    }
+    .history {
+      grid-row: 3;
+    }
+    &[data-inline] {
+      .widget-options,
+      .widget-facts {
+        padding-inline-end: var(--inset);
+      }
+      .details {
+        padding: 0 2px var(--inset) var(--inset);
+      }
+    }
+  }
+}
+.payment-terms,
+.minimum-progress {
+  display: grid;
+  gap: 7px;
+  align-content: start;
+}
+.payment-terms {
+  min-height: 88px;
+}
+@container (width < 620px) {
+  .pay-main:has(.loading-quote) {
+    min-height: calc(660px + 2 * var(--inset));
+  }
+}
+@container (max-width: 480px) {
+  .pay-card {
+    .pay-head {
+      padding: 16px;
+    }
+    .pay-head strong {
+      font-size: 30px;
+    }
+    .pair {
+      flex-wrap: wrap;
+    }
+    .history .payments {
+      li {
+        row-gap: 3px;
+        column-gap: 8px;
+      }
+      .coin {
+        grid-row: span 3;
+        align-self: start;
+      }
+      small,
+      .tx {
+        grid-column: 2/-1;
+        justify-self: start;
+      }
+      .tx {
+        margin: -4px 0 -4px -8px;
+      }
+    }
+  }
+}
+@media (max-width: 860px) {
+  .checkout:not(.embedded) {
+    padding: 0 12px 18px;
+    header {
+      height: 64px;
+      padding: 0 6px;
+    }
+    .pay-card {
+      margin: 8px auto;
+    }
+  }
+}

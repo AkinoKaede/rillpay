@@ -1,0 +1,57 @@
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+  body {
+    margin: 0;
+    color: var(--color-foreground);
+    background: #fafafa;
+    font: 14px/1.55 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+  h1,
+  h2,
+  h3 {
+    font-weight: 600;
+    letter-spacing: -0.035em;
+  }
+  h1 {
+    font-size: 29px;
+  }
+  h2 {
+    font-size: 21px;
+  }
+  h3 {
+    font-size: 16px;
+  }
+  small,
+  p {
+    display: block;
+    color: var(--color-muted-foreground);
+    line-height: 1.55;
+    font-size: 13px;
+  }
+  label,
+  form {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  form {
+    gap: 18px;
+  }
+  input {
+    font-weight: 400;
+  }
+  code {
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+}

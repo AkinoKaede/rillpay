@@ -1,0 +1,57 @@
+// Shadows at the edges show that a scroll area has more content.
+// The white covers move with the content and hide the shadow at each end.
+@mixin scroll-cue($axis) {
+  $shade: rgb(0 0 0 / 0.16);
+  @if $axis == y {
+    overflow: hidden auto;
+    background:
+      linear-gradient(white 40%, transparent) top / 100% 36px local,
+      linear-gradient(transparent, white 60%) bottom / 100% 36px local,
+      radial-gradient(farthest-side at 50% 0, $shade, transparent)
+        top /
+        100%
+        12px
+        scroll,
+      radial-gradient(farthest-side at 50% 100%, $shade, transparent)
+        bottom /
+        100%
+        12px
+        scroll,
+      white;
+  } @else {
+    overflow: auto hidden;
+    background:
+      linear-gradient(90deg, white 40%, transparent) left / 36px 100% local,
+      linear-gradient(90deg, transparent, white 60%) right / 36px 100% local,
+      radial-gradient(farthest-side at 0 50%, $shade, transparent)
+        left /
+        12px
+        100%
+        scroll,
+      radial-gradient(farthest-side at 100% 50%, $shade, transparent)
+        right /
+        12px
+        100%
+        scroll,
+      white;
+  }
+  background-repeat: no-repeat;
+}
+
+// Browsers differ in how they draw a native progress bar, so draw it here.
+@mixin progress-bar($fill) {
+  appearance: none;
+  border: 0;
+  border-radius: 99px;
+  overflow: hidden;
+  background: var(--color-secondary);
+  &::-webkit-progress-bar {
+    background: var(--color-secondary);
+  }
+  &::-webkit-progress-value {
+    background: $fill;
+  }
+  &::-moz-progress-bar {
+    background: $fill;
+  }
+}

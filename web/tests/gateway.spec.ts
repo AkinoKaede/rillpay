@@ -1,0 +1,1771 @@
+import { expect, test } from "@playwright/test";
+import { apiPort, devnets, origin } from "../../scripts/local-ports.ts";
+import type { Asset } from "../src/lib/types";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+
+const backend = `http://127.0.0.1:${apiPort}`;
+
+/** The code an authenticator app shows, `offset` 30-second steps from now. */
+function authenticatorCode(secret: string, offset: number) {
+  const bits = [...secret]
+    .map((c) =>
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+        .indexOf(c)
+        .toString(2)
+        .padStart(5, "0"),
+    )
+    .join("");
+  const key = Buffer.from(
+    bits.match(/.{8}/g)!.map((byte) => parseInt(byte, 2)),
+  );
+  const step = Buffer.alloc(8);
+  step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + offset));
+  const hash = createHmac("sha1", key).update(step).digest();
+  const value = hash.readUInt32BE(hash[19] & 15) & 0x7fffffff;
+  return String(value % 1000000).padStart(6, "0");
+}
+
+test("A shared receiver credits each transfer once across network and address changes", async ({
+  page,
+  request,
+}) => {
+  test.slow();
+  const post = async (path: string, data: unknown = {}) => {
+    // Keep fixture traffic from the customer and the operator separate from the live browser.
+    const customer = path.startsWith("/api/checkout/v1/");
+    const reply = customer
+      ? await request.post(backend + path, {
+          data,
+          headers: { "X-Forwarded-For": "198.51.100.20" },
+        })
+      : await page.request.post(`http://localhost:${apiPort}${path}`, {
+          data,
+          headers: { origin, "X-Forwarded-For": "203.0.113.21" },
+        });
+    if (!reply.ok()) throw new Error(await reply.text());
+    return reply.json();
+  };
+  const depositDetails = (id: string, options: object = {}) =>
+    post("/api/admin/v1/deposit-address", { id, ...options });
+  async function paymentWidget(url: string) {
+    const host = await page.context().newPage();
+    await host.goto(backend + "/health");
+    await host.addScriptTag({ url: origin + "/rillpay.js" });
+    await host.evaluate((url) => {
+      const container = document.createElement("div");
+      document.body.append(container);
+      const sdk = (
+        window as unknown as {
+          RillPay: {
+            mountPayment: (
+              el: HTMLElement,
+              options: object,
+            ) => { destroy: () => void };
+          };
+        }
+      ).RillPay;
+      const widget = sdk.mountPayment(container, {
+        url,
+        lang: "en-US",
+        onStatus(payment: {
+          status: string;
+          confirming: boolean;
+          paid: string;
+        }) {
+          container.dataset.status = payment.status;
+          container.dataset.confirming = String(payment.confirming);
+          container.dataset.paid = payment.paid;
+        },
+      });
+      const close = document.createElement("button");
+      close.textContent = "Unmount";
+      close.onclick = widget.destroy;
+      document.body.prepend(close);
+    }, url);
+    return host;
+  }
+  const anvil = async (chain: number, method: string, params: unknown[]) => {
+    const { port } = devnets.find((n) => n.id === chain)!;
+    const res = await page.request.post("http://127.0.0.1:" + port, {
+      data: { jsonrpc: "2.0", id: 1, method, params },
+    });
+    const reply = await res.json();
+    expect(reply.error).toBeUndefined();
+    return reply.result;
+  };
+  const send = async (asset: Asset, receiver: string, amount: string) => {
+    const [from] = await anvil(asset.chain, "eth_accounts", []);
+    const [whole, fraction = ""] = amount.split(".");
+    const units = BigInt(whole + fraction.padEnd(asset.decimals, "0")).toString(
+      16,
+    );
+    const transfer =
+      BigInt(asset.contract) === 0n
+        ? { to: receiver, value: "0x" + units }
+        : {
+            to: asset.contract,
+            data:
+              "0xa9059cbb" +
+              receiver.slice(2).padStart(64, "0") +
+              units.padStart(64, "0"),
+          };
+    return anvil(asset.chain, "eth_sendTransaction", [{ from, ...transfer }]);
+  };
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  expect(await post("/api/admin/v1/auth-status")).toMatchObject({
+    initial: true,
+    testing: true,
+  });
+  await page.goto("/");
+  await page.getByLabel("Username").fill("test-admin");
+  const password = randomBytes(32).toString("hex");
+  await page.getByLabel("Password").fill(password);
+  await button("Create Account").click();
+  await expect(
+    page.getByRole("heading", { name: "Recent Orders" }),
+  ).toBeVisible({ timeout: 15000 });
+  await test.step("An account manages its authenticator app and passkeys", async () => {
+    const device = await page.context().newCDPSession(page);
+    await device.send("WebAuthn.enable");
+    await device.send("WebAuthn.addVirtualAuthenticator", {
+      options: {
+        protocol: "ctap2",
+        transport: "internal",
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+      },
+    });
+    const code = page.getByLabel("Verification Code");
+    const dialog = page.getByRole("dialog");
+    await button("Security").click();
+    await button("Configure").click();
+    const secret = (await page.locator(".totp-setup code").textContent())!;
+    // Each step is accepted once, so every use below takes a later one.
+    await code.fill(authenticatorCode(secret, 5));
+    await button("Confirm").click();
+    await expect(page.getByText(/^That code is incorrect/)).toBeVisible();
+    await code.fill(authenticatorCode(secret, -1));
+    await button("Confirm").click();
+    await expect(button("Disable")).toBeVisible();
+
+    await button("Add").click();
+    await page.getByLabel("Passkey Name").fill("Test Key");
+    await button("Continue").click();
+    const passkey = page.getByRole("listitem").filter({ hasText: "Test Key" });
+    await expect(passkey).toContainText("Not Used Yet");
+
+    await button("Sign Out").click();
+    await page.getByLabel("Username").fill("test-admin");
+    await page.getByLabel("Password").fill(password);
+    await button("Sign In").click();
+    await page
+      .getByLabel("Two-Factor Authentication")
+      .fill(authenticatorCode(secret, 0));
+    await button("Sign In").click();
+    await button("Sign Out").click();
+    await page.getByLabel("Username").fill("test-admin");
+    await page.getByRole("button", { name: /passkey/i }).click();
+    await button("Security").click();
+    await expect(passkey).toContainText("Last Used");
+
+    await button("Disable").click();
+    await code.fill(authenticatorCode(secret, 1));
+    await dialog.getByRole("button", { name: "Disable" }).click();
+    await expect(button("Configure")).toBeVisible();
+    await button("Delete Test Key").click();
+    await dialog.getByRole("button", { name: "Delete" }).click();
+    await expect(passkey).toHaveCount(0);
+    await device.detach();
+    await button("Dashboard").click();
+  });
+  await test.step("Dashboard, public catalog and gas wallets", async () => {
+    await expect(
+      page.getByRole("heading", { name: "Recent Orders" }),
+    ).toBeVisible();
+    const schema = await (await page.request.get("/openapi/v1.json")).json();
+    expect(schema.info.title).toBe("RillPay Application API");
+    expect(schema.paths["/api/v1/payments"].post).toBeDefined();
+    expect(schema.paths["/api/v1/transactions"].post).toBeDefined();
+    expect(schema.paths["/api/v1/orders/{id}"].get).toBeDefined();
+    expect(schema.paths["/api/v1/orders/{id}/transactions"].get).toBeDefined();
+    expect(schema.paths["/api/v1/addresses"].post).toBeDefined();
+    expect(
+      schema.components.schemas.OrderDetails.properties.pending_transactions,
+    ).toBeDefined();
+    expect(schema.components.schemas.Order.oneOf).toHaveLength(2);
+    expect((await page.request.get("/docs/v1")).ok()).toBeTruthy();
+    expect(
+      await (await page.request.get("/api/v1/networks")).json(),
+    ).toHaveLength(devnets.length);
+    const wallets = await post("/api/admin/v1/gas-wallets", { refresh: true });
+    expect(wallets).toHaveLength(devnets.length);
+    expect(
+      wallets.every(
+        (w: { wallet: { balance: string } }) => Number(w.wallet.balance) > 0,
+      ),
+    ).toBe(true);
+    const inventory = await post("/api/admin/v1/rpc-nodes");
+    expect(inventory.nodes.length).toBeGreaterThan(500);
+    expect(
+      inventory.nodes.filter((n: { chain: number }) => n.chain === 56).length,
+    ).toBeGreaterThanOrEqual(60);
+    const urls = "https://fixture.invalid/rpc";
+    const summary = await page.request.get("/api/admin/v1/dashboard/overview");
+    expect(summary.ok()).toBe(true);
+    expect((await summary.json()).networks).toHaveLength(devnets.length);
+    expect(
+      (
+        await (
+          await page.request.get("/api/admin/v1/sweeps/wallets/56/balance")
+        ).json()
+      ).wallet.symbol,
+    ).toBe("BNB");
+    await post("/api/admin/v1/rpc-save", { chain: 56, urls, key: "fixture" });
+    const saved = (await post("/api/admin/v1/rpc-nodes")).nodes.find(
+      (n: { url: string }) => n.url === urls,
+    );
+    expect(saved.keyed).toBe(true);
+    expect(saved).not.toHaveProperty("credential");
+    const node = "/api/admin/v1/rpc/nodes/" + saved.id;
+    const headers = { origin };
+    expect(
+      (
+        await page.request.patch(node, {
+          headers,
+          data: { weight: 3, pinned: true },
+        })
+      ).ok(),
+    ).toBe(true);
+    await post(node + "/test");
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get("/api/admin/v1/rpc/nodes");
+          const item = (await response.json()).nodes.find(
+            (n: { id: number }) => n.id === saved.id,
+          );
+          return item.health;
+        },
+        { timeout: 12000, intervals: [1000] },
+      )
+      .toBe("degraded");
+    await post("/api/admin/v1/rpc-toggle", {
+      chain: 56,
+      ids: [saved.id],
+      enabled: false,
+    });
+    expect((await page.request.delete(node, { headers })).ok()).toBe(true);
+    await button("RPC").click();
+    await page.getByRole("button", { name: /BNB Smart Chain/ }).click();
+    await expect(button("Add")).toBeVisible();
+    await button("Confirmations: 15").click();
+    await page.getByRole("spinbutton").fill("3");
+    await button("Save").click();
+    await expect(button("Confirmations: 3")).toBeVisible();
+    await button("Dashboard").click();
+    await page
+      .getByRole("heading", { name: "Sweep Fees" })
+      .locator("..")
+      .getByRole("button", { name: "View" })
+      .click();
+    await expect(button("Sweeps")).toHaveAttribute("aria-current", "page");
+    await expect(
+      page.getByRole("tab", { name: "Fee Wallets" }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("Executor", { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 360, height: 800 });
+    await expect(
+      page.getByRole("heading", { name: "Native Token Balances" }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(360);
+    await page.getByRole("tab", { name: "Pending Sweep" }).click();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(
+      page.getByRole("heading", { name: "Hot Wallets" }),
+    ).toBeVisible();
+    const walletPanel = page.locator("section.panel").filter({
+      has: page.getByRole("heading", { name: "Hot Wallets" }),
+    });
+    await expect(walletPanel.locator("code.full-address")).toHaveCount(2);
+    await page.getByRole("tab", { name: "Sweep Settings" }).click();
+    await expect(page.getByLabel("Threshold (USD)")).toHaveValue("50");
+  });
+  const dashboard = await post("/api/admin/v1/overview");
+  expect(
+    dashboard.assets
+      .filter((a: { enabled: boolean }) => a.enabled)
+      .map((a: { id: string }) => a.id),
+  ).toEqual(["1-ETH"]);
+  const { signedPost, readOrder } =
+    await test.step("Application IP rules use the gateway's client address", async () => {
+      await button("Settings").click();
+      const field = page.getByLabel("API IP Allowlist");
+      await expect(field).toHaveValue("");
+      await field.fill("192.0.2.8/24\n::ffff:192.0.2.5/120\n2001:db8::1/128");
+      await button("Save").click();
+      await expect(field).toHaveValue("192.0.2.0/24\n2001:db8::1/128");
+
+      const settings = {
+        auto_sweep: false,
+        threshold: "20",
+        gas_cap: "50",
+        fee_bps: 100,
+      };
+      const invalid = await page.request.post("/api/admin/v1/settings", {
+        headers: { origin },
+        data: { ...settings, ip_allowlist: ["192.0.2.5/33"] },
+      });
+      expect(await invalid.json()).toEqual({ error: "INVALID_IP_ALLOWLIST" });
+      await post("/api/admin/v1/sweep-settings", settings);
+      expect(
+        (await post("/api/admin/v1/overview")).applications[0].ip_allowlist,
+      ).toEqual(["192.0.2.0/24", "2001:db8::1/128"]);
+
+      const { keyid, secret } = await post("/api/admin/v1/keys");
+      expect(keyid).toBe("default");
+      const hook = await post("/api/admin/v1/keys", { replace: "webhook" });
+      expect(Object.keys(hook)).toEqual(["webhookSecret"]);
+      const unknown = await page.request.post("/api/admin/v1/keys", {
+        headers: { origin },
+        data: { replace: "all" },
+      });
+      expect(await unknown.json()).toEqual({ error: "INVALID_INPUT" });
+      const order_id = randomBytes(12).toString("hex");
+      const destination =
+        "https://shop.example/orders/" + order_id + "?source=checkout#receipt";
+      const data = JSON.stringify({
+        order_id,
+        redirect_url: destination,
+        currency: "USD",
+        amount: "24.99",
+      });
+      const signedPayment = (
+        forwarded: string,
+        gateway = backend,
+        path = "/api/v1/payments",
+        body = data,
+        key = order_id,
+      ) => {
+        const digest =
+          "sha-256=:" +
+          createHash("sha256").update(body).digest("base64") +
+          ":";
+        const params =
+          '("@method" "@target-uri" "content-type" "content-digest" "idempotency-key");created=' +
+          Math.floor(Date.now() / 1000) +
+          ';nonce="' +
+          randomBytes(16).toString("hex") +
+          '";alg="hmac-sha256";keyid="' +
+          keyid +
+          '"';
+        const input = [
+          '"@method": POST',
+          '"@target-uri": ' + origin + path,
+          '"content-type": application/json',
+          '"content-digest": ' + digest,
+          '"idempotency-key": ' + key,
+          '"@signature-params": ' + params,
+        ].join("\n");
+        const signature = createHmac("sha256", Buffer.from(secret, "base64"))
+          .update(input)
+          .digest("base64");
+        return page.request.post(gateway + path, {
+          data: body,
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Digest": digest,
+            "Idempotency-Key": key,
+            "Signature-Input": "sig1=" + params,
+            Signature: "sig1=:" + signature + ":",
+            "X-Forwarded-For": forwarded,
+          },
+        });
+      };
+      const signedOrder = (id: string, signedPath = "/api/v1/orders/" + id) => {
+        const params =
+          '("@method" "@target-uri");created=' +
+          Math.floor(Date.now() / 1000) +
+          ';nonce="' +
+          randomBytes(16).toString("hex") +
+          '";alg="hmac-sha256";keyid="' +
+          keyid +
+          '"';
+        const signature = createHmac("sha256", Buffer.from(secret, "base64"))
+          .update(
+            [
+              '"@method": GET',
+              '"@target-uri": ' + origin + signedPath,
+              '"@signature-params": ' + params,
+            ].join("\n"),
+          )
+          .digest("base64");
+        return {
+          path: "/api/v1/orders/" + id,
+          headers: {
+            "Signature-Input": "sig1=" + params,
+            Signature: "sig1=:" + signature + ":",
+          },
+        };
+      };
+      const getOrder = ({ path, headers }: ReturnType<typeof signedOrder>) =>
+        request.get(backend + path, {
+          headers: { ...headers, "X-Forwarded-For": "192.0.2.7" },
+        });
+      const permitted = await signedPayment("192.0.2.7, 198.51.100.5");
+      expect(permitted.status()).toBe(200);
+      const { id: paymentId } = await permitted.json();
+      expect(paymentId).toMatch(/^pay_[a-zA-Z0-9]{24}$/);
+      const assign = (source: string, client_ip: string) =>
+        signedPayment(
+          source,
+          backend,
+          "/api/v1/addresses",
+          JSON.stringify({
+            id: paymentId,
+            chain_id: 1,
+            token: "ETH",
+            client_ip,
+          }),
+          "ip-test",
+        );
+      expect((await assign("192.0.2.7", "203.0.113.7")).status()).toBe(200);
+      expect((await assign("203.0.113.7", "192.0.2.7")).status()).toBe(403);
+      expect(
+        await (await assign("192.0.2.7", "192.0.2.7, 203.0.113.7")).json(),
+      ).toEqual({ error: "INVALID_CLIENT_IP" });
+      const denied = await signedPayment("198.51.100.5, 192.0.2.7");
+      expect(denied.status()).toBe(403);
+      expect(await denied.json()).toEqual({ error: "IP_NOT_ALLOWED" });
+      expect((await signedPayment("192.0.2.7", origin)).status()).toBe(403);
+      await post("/api/admin/v1/settings", { ip_allowlist: [] });
+      expect((await signedPayment("198.51.100.5", origin)).status()).toBe(200);
+      await post("/api/admin/v1/settings", { enabled: false });
+      const disabled = await signedPayment("198.51.100.5", origin);
+      expect(disabled.status()).toBe(403);
+      expect(await disabled.json()).toEqual({ error: "APPLICATION_DISABLED" });
+      await post("/api/admin/v1/settings", { enabled: true });
+      expect((await signedPayment("198.51.100.5", origin)).status()).toBe(200);
+      const signedPost = async (
+        op: string,
+        payload: object,
+      ): Promise<Record<string, string>> => {
+        const response = await signedPayment(
+          "192.0.2.7",
+          backend,
+          "/api/v1/" + op,
+          JSON.stringify(payload),
+          randomBytes(12).toString("hex"),
+        );
+        expect(response.ok(), op).toBeTruthy();
+        return response.json();
+      };
+      const invalidRedirect = await signedPayment(
+        "192.0.2.7",
+        backend,
+        "/api/v1/payments",
+        JSON.stringify({
+          order_id: "bad-return",
+          currency: "USD",
+          amount: "10",
+          redirect_url: "/relative",
+        }),
+        "bad-return",
+      );
+      expect(await invalidRedirect.json()).toEqual({
+        error: "INVALID_REDIRECT_URL",
+      });
+      await test.step("Mined payments stay pending through confirmation 11 of 12", async () => {
+        const payment = await permitted.json();
+        const path = "/api/checkout/v1/" + payment.token;
+        const { quote } = await post(path, { asset: "1-ETH" });
+        const { tx } = await post("/api/admin/v1/simulate", {
+          id: quote.id,
+          amount: quote.due,
+        });
+        const status = async () => {
+          const response = await getOrder(signedOrder(payment.id));
+          expect(response.status()).toBe(200);
+          return response.json();
+        };
+        expect(await status()).toMatchObject({
+          id: payment.id,
+          order_id,
+          kind: "payment",
+          currency: "USD",
+          amount: "24.99",
+          url: payment.url,
+        });
+        const once = signedOrder(payment.id);
+        expect((await getOrder(once)).status()).toBe(200);
+        expect((await getOrder(once)).status()).toBe(401);
+        const missingId = "pay_3Rx7Km9Nq2Vb5Lc8Yw4Ht6Za";
+        const moved = signedOrder(payment.id, "/api/v1/orders/" + missingId);
+        expect((await getOrder(moved)).status()).toBe(401);
+        expect((await page.request.get(once.path)).status()).toBe(401);
+        expect((await getOrder(signedOrder(missingId))).status()).toBe(404);
+        await expect
+          .poll(async () => (await status()).pending_transactions)
+          .toMatchObject([
+            { tx, chain_id: 1, confirmations: 1, required_confirmations: 12 },
+          ]);
+        expect(
+          await post(path + "/transactions", { quote: quote.id, tx }),
+        ).toMatchObject({ status: "pending" });
+        expect(
+          await signedPost("transactions", { id: payment.id, chain_id: 1, tx }),
+        ).toMatchObject({ status: "pending", tx });
+        const pendingQuote = await signedPost("addresses", {
+          id: payment.id,
+          chain_id: 1,
+          token: "ETH",
+        });
+        expect(pendingQuote).toMatchObject({
+          address: quote.address,
+          amount_due: quote.due,
+          amount_to_send: "0",
+          other_pending: false,
+        });
+        expect(await status()).toMatchObject({
+          assets: expect.arrayContaining([
+            expect.objectContaining({ token: "ETH", chain_id: 1 }),
+          ]),
+          addresses: [{ slot: 1, address: quote.address }],
+          address_limit: 3,
+          mixed: true,
+          tolerance: "0",
+        });
+        const host = await paymentWidget(payment.url);
+        const embedded = host.frameLocator("iframe");
+        await expect(host.locator('[data-confirming="true"]')).toHaveCount(1);
+        await expect(
+          embedded.getByText("Confirming Your Payment"),
+        ).toBeVisible();
+        await expect(embedded.locator(".qr")).toHaveCount(0);
+        const checkoutPage = await page.context().newPage();
+        await checkoutPage.route("https://shop.example/**", (route) =>
+          route.fulfill({ body: "Receipt" }),
+        );
+        await checkoutPage.goto(payment.url);
+        await expect(
+          checkoutPage.getByText("Return to Default Application"),
+        ).toHaveCount(0);
+        await expect(checkoutPage.getByTitle(tx)).toBeVisible();
+        const mine = (count: string) => anvil(1, "anvil_mine", [count]);
+        await mine("0xa");
+        await expect(checkoutPage.getByText("11 / 12")).toBeVisible();
+        expect(await status()).toMatchObject({
+          paid: "0",
+          status: "open",
+        });
+        await mine("0x1");
+        await expect
+          .poll(status)
+          .toMatchObject({ status: "paid", pending_transactions: [] });
+        const back = checkoutPage.getByRole("button", {
+          name: "Return to Default Application",
+        });
+        await expect(back).toBeVisible();
+        await expect(
+          checkoutPage.getByText(/Returning to Default Application in \ds/),
+        ).toBeVisible();
+        await expect(checkoutPage.getByTitle(tx)).toBeVisible();
+        await expect(checkoutPage).toHaveURL(destination);
+        await checkoutPage.goto(payment.url);
+        await back.click();
+        await expect(checkoutPage).toHaveURL(destination);
+        await checkoutPage.close();
+        await expect(host.locator('[data-status="paid"]')).toHaveCount(1);
+        await expect(embedded.getByText("Payment Received")).toBeVisible();
+        await expect(
+          embedded.getByText("Return to Default Application"),
+        ).toHaveCount(0);
+        await host.getByText("Unmount").click();
+        await expect(host.locator("iframe")).toHaveCount(0);
+        await host.close();
+        const history = async (id: string, query = "") => {
+          const response = await getOrder(
+            signedOrder(id + "/transactions" + query),
+          );
+          return { status: response.status(), body: await response.json() };
+        };
+        expect(await history(payment.id)).toMatchObject({
+          status: 200,
+          body: {
+            transactions: [
+              { tx, chain_id: 1, status: "confirmed", token: "ETH" },
+            ],
+            next: null,
+          },
+        });
+        expect((await history(payment.id, "?cursor=x")).body).toEqual({
+          error: "INVALID_CURSOR",
+        });
+        expect((await history(missingId)).status).toBe(404);
+        const cancellable = await signedPost("payments", {
+          order_id: "cancel-test",
+          currency: "USD",
+          amount: "20",
+          tolerance: "0.01",
+          mixed: false,
+          payment_options: [{ chain_id: 1, token: "ETH" }],
+        });
+        const widgetPage = await paymentWidget(cancellable.url);
+        const paymentFrame = widgetPage.frameLocator("iframe");
+        const address = await signedPost("addresses", {
+          id: cancellable.id,
+          chain_id: 1,
+          token: "ETH",
+        });
+        await expect(paymentFrame.locator(".address code")).toHaveText(
+          address.address,
+        );
+        await expect(paymentFrame.locator(".due")).toContainText(
+          address.amount_to_send,
+        );
+        await expect(paymentFrame.getByText("Simulate Payment")).toHaveCount(0);
+        await expect
+          .poll(() =>
+            widgetPage
+              .locator("iframe")
+              .evaluate((frame) => frame.clientHeight),
+          )
+          .toBeGreaterThan(300);
+        await widgetPage.setViewportSize({ width: 360, height: 800 });
+        await expect
+          .poll(() =>
+            paymentFrame
+              .locator("body")
+              .evaluate((body) => body.scrollWidth <= body.clientWidth),
+          )
+          .toBe(true);
+        const cancel = (id: string, key: string) =>
+          signedPayment(
+            "192.0.2.7",
+            backend,
+            "/api/v1/payment-cancellations",
+            JSON.stringify({ id }),
+            key,
+          );
+        expect((await cancel(payment.id, "cancel-paid")).status()).toBe(400);
+        for (let attempt = 0; attempt < 2; attempt++) {
+          expect(
+            await (await cancel(cancellable.id, "retry-cancel")).json(),
+          ).toEqual({ id: cancellable.id, status: "closed" });
+        }
+        await expect(widgetPage.locator('[data-status="closed"]')).toHaveCount(
+          1,
+        );
+        await expect(paymentFrame.locator(".qr")).toHaveCount(0);
+        await widgetPage.close();
+        // Headless and embedded deposits share the same primary receiver.
+        const invalidCurrency = await signedPayment(
+          "127.0.0.1",
+          origin,
+          "/api/v1/deposits",
+          JSON.stringify({ order_id: "own-page", currency: "USD" }),
+          randomBytes(12).toString("hex"),
+        );
+        expect(await invalidCurrency.json()).toEqual({
+          error: "INVALID_INPUT",
+        });
+        const account = await signedPost("deposits", {
+          order_id: "own-page",
+        });
+        expect((await cancel(account.id, "cancel-deposit")).status()).toBe(404);
+        const choice = { id: account.id, chain_id: 1, token: "ETH" };
+        const assigned = await signedPost("addresses", choice);
+        expect(assigned).toMatchObject({
+          id: account.id,
+          slot: 1,
+          amount_due: null,
+          rate_locked_until: null,
+        });
+        expect(Number(assigned.minimum)).toBeGreaterThan(0);
+        expect(await signedPost("addresses", choice)).toEqual(assigned);
+        expect(Object.keys(account)).toEqual(["id"]);
+        const snapshot = await (await getOrder(signedOrder(account.id))).json();
+        expect(snapshot).toMatchObject({
+          kind: "deposit",
+          currency: "USD",
+          received: "0",
+          credited: "0",
+          credit_precision: 2,
+          convert_other_tokens: true,
+          pending_transactions: [],
+        });
+        for (const key of [
+          "url",
+          "amount",
+          "paid",
+          "mixed",
+          "tolerance",
+          "account_minimum",
+        ])
+          expect(snapshot).not.toHaveProperty(key);
+        expect(snapshot.assets).toContainEqual(
+          expect.objectContaining({ chain_id: 1, token: "ETH" }),
+        );
+        expect(assigned.remaining).toBe(assigned.minimum);
+        const session = await signedPost("deposit-sessions", {
+          id: account.id,
+        });
+        const token = new URL(session.url).hash.slice(1);
+        const widget = await post("/api/widget/v1/deposit", {
+          session: token,
+          asset: "1-ETH",
+        });
+        expect(widget.quote.address).toBe(assigned.address);
+        expect(widget.recent_transactions).toEqual([]);
+        expect(widget).not.toHaveProperty("next");
+        for (const suffix of ["", "/history", "/transactions"]) {
+          const denied = await request.post(
+            origin + "/api/checkout/v1/" + token + suffix,
+            { data: {} },
+          );
+          expect(denied.status()).toBe(404);
+        }
+        const invalid = await request.post(origin + "/api/widget/v1/deposit", {
+          data: { session: payment.token },
+        });
+        expect(invalid.status()).toBe(404);
+        expect((await history(account.id)).body).toEqual({
+          transactions: [],
+          next: null,
+        });
+        // Subsequent single-block fixtures only mine on demand.
+        for (const chain of [1, 56]) {
+          await post("/api/admin/v1/rpc-confirmations", {
+            chain,
+            mode: "confirmations",
+            depth: 1,
+          });
+        }
+      });
+      return {
+        signedPost,
+        readOrder: async (id: string) =>
+          (await getOrder(signedOrder(id))).json(),
+      };
+    });
+
+  await test.step("Login limits group IPv6 clients by /64", async () => {
+    const login = (ip: string) =>
+      page.request.post(backend + "/api/admin/v1/auth-login", {
+        data: {},
+        headers: { origin, "X-Forwarded-For": ip },
+      });
+    for (let i = 0; i < 20; i++) {
+      expect((await login("2001:db8:1::1")).status()).toBe(400);
+    }
+    const limited = await login("2001:db8:1::2");
+    expect(limited.status()).toBe(429);
+    expect(Number(limited.headers()["retry-after"])).toBeGreaterThan(0);
+    expect((await login("2001:db8:2::1")).status()).toBe(400);
+  });
+
+  await test.step("Only manually selected pairs override the market", async () => {
+    expect(dashboard.config.mode).toBe("auto");
+    expect(dashboard.rates).toEqual([]);
+    const stablecoins = [
+      "1-USDT",
+      "1-USDC",
+      "8453-USDC",
+      "10-USDC.e",
+      "9745-USDT0",
+    ];
+    for (const id of stablecoins)
+      await post("/api/admin/v1/asset", { id, enabled: true });
+    const usdOrder = async () => {
+      const order = await post("/api/admin/v1/create", {
+        amount: "100",
+        fiat: "USD",
+      });
+      return "/api/checkout/v1/" + order.token;
+    };
+    const market = await usdOrder();
+    for (const [asset, due] of [
+      ["1-USDT", "100.2"],
+      ["1-USDC", "99.9"],
+      ["10-USDC.e", "99.9"],
+      ["9745-USDT0", "100.2"],
+    ]) {
+      expect((await post(market, { asset })).quote).toMatchObject({
+        due,
+        source: "auto",
+      });
+    }
+    await button("Exchange Rates").click();
+    for (const coin of ["USDT", "USDC"]) {
+      const row = page
+        .getByRole("row")
+        .filter({ has: page.getByRole("cell", { name: coin, exact: true }) });
+      await row.getByText("Lock").click();
+      await page.getByLabel("Asset Units per Fiat Unit").fill("1");
+      await button("Save").click();
+      await expect(row).toContainText(`1 USD = 1 ${coin}`);
+    }
+    const path = await usdOrder();
+    const eth = (await post(path, { asset: "1-ETH" })).quote;
+    expect(eth).toMatchObject({ due: "0.05", source: "auto" });
+    expect(eth.locked_until).toBeTruthy();
+    for (const asset of ["1-USDT", "1-USDC"]) {
+      expect((await post(path, { asset })).quote).toMatchObject({
+        due: "100",
+        source: "fixed",
+        locked_until: null,
+      });
+    }
+    const usdc = page
+      .getByRole("row")
+      .filter({ has: page.getByRole("cell", { name: "USDC", exact: true }) });
+    await usdc.getByText("Use Market Rate").click();
+    await expect(usdc).toContainText("1 USD = 0.999 USDC");
+    const next = await usdOrder();
+    expect((await post(next, { asset: "1-USDC" })).quote).toMatchObject({
+      due: "99.9",
+      source: "auto",
+    });
+    expect((await post(next, { asset: "1-USDT" })).quote.source).toBe("fixed");
+    expect((await post(path, { asset: "8453-USDC" })).quote.due).toBe("100");
+    await button("Automatic").click();
+    await page.getByRole("menuitem", { name: "Fixed" }).click();
+    await expect(button("Fixed")).toBeVisible();
+    for (const id of stablecoins)
+      await post("/api/admin/v1/asset", { id, enabled: false });
+    for (const coin of ["USDT", "USDC"])
+      await post("/api/admin/v1/rate", { fiat: "USD", coin, rate: "1" });
+  });
+
+  const payment = await post("/api/admin/v1/create", {
+    amount: "100",
+    fiat: "USD",
+  });
+  const checkout = "/api/checkout/v1/" + payment.token;
+  await page.goto(payment.url);
+  await expect(button("Copy Address")).toBeVisible();
+  const original = await page.locator(".address code").innerText();
+  for (const id of ["1-USDT", "1-USDC", "8453-USDC", "8453-ETH"])
+    await post("/api/admin/v1/asset", { id, enabled: true });
+  await page.reload();
+  await expect(button("USDC")).toBeVisible();
+  await expect(button("Base")).toHaveCount(0);
+  await button("ETH").click();
+  await button("Base").click();
+  await expect(page.locator(".address code")).toHaveText(original);
+  await button("USDC").click();
+  await expect(page.locator(".qr svg")).toHaveCount(0);
+  await button("Base").click();
+  await expect(page.locator(".details .notice")).toContainText(
+    "Send only USDC on Base.",
+  );
+  await expect(page.locator(".recipient")).toHaveText("Recipient Address");
+  await button("Ethereum").click();
+  await expect(page.locator(".address code")).toHaveText(original);
+  await test.step("A rejected address change keeps the current QR code", async () => {
+    const path = "**/api/checkout/v1/" + payment.token;
+    await page.route(path, (route) => {
+      if (route.request().postDataJSON()?.slot !== 2) return route.continue();
+      return route.fulfill({
+        status: 429,
+        headers: { "Retry-After": "60" },
+        json: { error: "TOO_MANY_ADDRESSES" },
+      });
+    });
+    await button("Change Address").click();
+    await page.getByText("Add Address").click();
+    await expect(
+      page.getByText("Please wait before adding another address."),
+    ).toBeVisible();
+    await expect(page.locator(".qr title")).toHaveText(original);
+    await expect(page.locator(".address code")).toHaveText(original);
+    await page.unroute(path);
+    await page.reload();
+    await expect(page.locator(".address code")).toHaveText(original);
+  });
+  await button("Change Address").click();
+  await page.getByText("Add Address").click();
+  await expect(button("Copy Address")).toBeVisible();
+  await expect(page.locator(".address code")).not.toHaveText(original);
+  await expect(page.locator(".recipient")).toHaveText("Recipient Address 2");
+  const second = await page.locator(".address code").innerText();
+  await test.step("Payment slots share their cooldown and lifetime cap across clients", async () => {
+    const add = (slot: number) =>
+      request.post(backend + checkout, {
+        data: { asset: "1-USDC", slot },
+        headers: { "X-Forwarded-For": "198.51.100.31" },
+      });
+    const blocked = await add(3);
+    expect(blocked.status()).toBe(429);
+    expect(await blocked.json()).toEqual({ error: "TOO_MANY_ADDRESSES" });
+    expect(Number(blocked.headers()["retry-after"])).toBeGreaterThan(0);
+    expect(Number(blocked.headers()["retry-after"])).toBeLessThanOrEqual(600);
+    expect(await (await add(4)).json()).toEqual({ error: "ADDRESS_LIMIT" });
+    expect((await (await add(2)).json()).quote.address).toBe(second);
+    await expect(page.locator(".address code")).toHaveText(second);
+  });
+  await page.reload();
+  await expect(page.locator(".address code")).toHaveText(second);
+  const first = (await post(checkout, { asset: "1-ETH" })).quote;
+  await post("/api/admin/v1/rate", {
+    fiat: "USD",
+    coin: "ETH",
+    rate: "0.0008",
+  });
+  expect((await post(checkout, { asset: "8453-ETH" })).quote.due).toEqual(
+    "0.04",
+  );
+  const eth = await post("/api/admin/v1/simulate", {
+    id: first.id,
+    amount: "0.02",
+  });
+  await post(checkout + "/transactions", { quote: first.id, tx: eth.tx });
+  const { quote } = await post(checkout, { asset: "1-USDC", slot: 2 });
+  expect(quote.due).toEqual("50");
+  const { tx } = await post("/api/admin/v1/simulate", {
+    id: quote.id,
+    amount: "12.3456",
+  });
+  await Promise.all(
+    [1, 2, 3].map(() =>
+      post(checkout + "/transactions", { tx, quote: quote.id }),
+    ),
+  );
+  await button("Submit Transaction ID").click();
+  await page.getByPlaceholder("0x…").fill(tx);
+  await button("Submit").click();
+  await expect(page.locator("[data-sonner-toast]")).toHaveText("Confirmed");
+  const listed = page
+    .locator(".payments li")
+    .filter({ has: page.getByTitle(tx) });
+  await expect(listed).toHaveCount(1);
+  await expect(listed).toContainText("Confirmed");
+  const other = (await post(checkout, { asset: "1-USDC", slot: 1 })).quote;
+  const mismatch = await page.request.post(checkout + "/transactions", {
+    data: { tx, quote: other.id },
+  });
+  expect(await mismatch.json()).toMatchObject({ error: "TX_MISMATCH" });
+  expect((await post(checkout)).order.paid).toEqual("62.3456");
+  await post("/api/admin/v1/simulate", { id: quote.id, amount: "40" });
+  await expect
+    .poll(async () => (await post(checkout)).order.paid)
+    .toEqual("102.3456");
+  await expect(page.locator(".checkout")).toContainText("102.34 USD");
+  await post("/api/admin/v1/sweep", { id: quote.id });
+  await expect
+    .poll(async () =>
+      (await post("/api/admin/v1/overview")).balances.some(
+        (b: { id: string }) => b.id === quote.id,
+      ),
+    )
+    .toBe(false);
+  await test.step("A 10 USD order accepts 5 USDT on Ethereum and 5 USDC on Base without switching", async () => {
+    const order = await post("/api/admin/v1/create", {
+      amount: "10",
+      fiat: "USD",
+    });
+    const path = "/api/checkout/v1/" + order.token;
+    const { quote } = await post(path, { asset: "1-USDT" });
+    await post("/api/admin/v1/simulate", { id: quote.id, amount: "5" });
+    await expect
+      .poll(async () => (await post(path, { asset: "1-USDT" })).quote.due)
+      .toBe("5");
+    expect(
+      await signedPost("addresses", {
+        id: order.id,
+        chain_id: 1,
+        token: "USDT",
+      }),
+    ).toMatchObject({
+      amount_due: "5",
+      amount_to_send: "5",
+      other_pending: false,
+    });
+    const base = dashboard.assets.find(
+      (asset: { id: string }) => asset.id === "8453-USDC",
+    );
+    await post("/api/admin/v1/rpc-confirmations", {
+      chain: 8453,
+      mode: "confirmations",
+      depth: 2,
+    });
+    const tx = await send(base, quote.address, "5");
+    await expect
+      .poll(async () => (await post(path)).pending_transactions)
+      .toMatchObject([
+        {
+          chain_id: 8453,
+          token: "USDC",
+          amount: "5",
+          tx,
+          confirmations: 1,
+          required_confirmations: 2,
+        },
+      ]);
+    expect((await post(path)).order).toMatchObject({
+      paid: "5",
+      status: "open",
+    });
+    expect(
+      await signedPost("addresses", {
+        id: order.id,
+        chain_id: 1,
+        token: "USDT",
+      }),
+    ).toMatchObject({
+      amount_due: "5",
+      amount_to_send: "5",
+      other_pending: true,
+    });
+    await anvil(8453, "anvil_mine", ["0x1"]);
+    await expect
+      .poll(async () => (await post(path)).order)
+      .toMatchObject({
+        id: order.id,
+        paid: "10",
+        status: "paid",
+      });
+    expect(
+      await post(path + "/transactions", { chain_id: 8453, tx }),
+    ).toMatchObject({ status: "confirmed" });
+    expect((await post(path)).order.paid).toBe("10");
+    await post("/api/admin/v1/rpc-confirmations", {
+      chain: 8453,
+      mode: "confirmations",
+      depth: 1,
+    });
+    const entries = (await post("/api/admin/v1/overview")).transfers.filter(
+      (row: { order_id: string }) => row.order_id === order.id,
+    );
+    expect(entries).toHaveLength(2);
+    expect(entries.map((row: { asset: string }) => row.asset).sort()).toEqual([
+      "1-USDT",
+      "8453-USDC",
+    ]);
+  });
+
+  await test.step("Direct payments preserve disabled and unpriced amounts for review", async () => {
+    const order = await post("/api/admin/v1/create", {
+      amount: "10",
+      fiat: "ETH",
+    });
+    const path = "/api/checkout/v1/" + order.token;
+    const { quote } = await post(path, { asset: "1-ETH" });
+    for (const [id, reason] of [
+      ["1-DAI", "asset_disabled"],
+      ["8453-USDC", "unpriced"],
+    ]) {
+      const asset = dashboard.assets.find((row: Asset) => row.id === id);
+      const tx = await send(asset, quote.address, "3");
+      await expect
+        .poll(async () =>
+          (await post("/api/admin/v1/overview")).transfers.find(
+            (row: { tx: string }) => row.tx === tx,
+          ),
+        )
+        .toMatchObject({
+          status: "review",
+          reason,
+          amount: "3",
+          order_id: order.id,
+        });
+      expect(
+        await post(path + "/transactions", { tx, chain_id: asset.chain }),
+      ).toMatchObject({ status: "review" });
+    }
+    expect((await post(path)).order.paid).toBe("0");
+  });
+
+  await test.step("Direct ETH deposits and full-balance sweeps on both chains", async () => {
+    await post("/api/admin/v1/settings", {
+      deposit_currency: "ETH",
+      deposit_precision: 18,
+      deposit_convert: false,
+    });
+    for (const id of ["1-ETH", "8453-ETH"])
+      await post("/api/admin/v1/asset-minimum", { id, amount: "0.01" });
+    const native = await post("/api/admin/v1/create", { kind: "deposit" });
+    const details = (data?: object) => depositDetails(native.id, data);
+    const destinations = await post("/api/admin/v1/destinations", { chain: 1 });
+    expect(destinations).toHaveLength(2);
+    const [first, second] = destinations;
+    for (const [asset, chain] of [
+      ["1-ETH", 1],
+      ["8453-ETH", 8453],
+    ] as const) {
+      // Base receives ETH before the payer has ever selected that network.
+      let earlyTx: string | undefined;
+      const earlyAmount = 1_000_000_000_000_000n;
+      if (asset === "8453-ETH") {
+        const [from] = await anvil(chain, "eth_accounts", []);
+        const { slots } = await details();
+        earlyTx = await anvil(chain, "eth_sendTransaction", [
+          {
+            from,
+            to: slots[0].address,
+            value: "0x" + earlyAmount.toString(16),
+          },
+        ]);
+        expect(
+          await anvil(chain, "eth_getTransactionReceipt", [earlyTx]),
+        ).toMatchObject({ status: "0x1" });
+      }
+      if (earlyTx) {
+        await expect
+          .poll(async () => (await details()).order.paid)
+          .toBe("0.006");
+      }
+      const { quote } = await details({ asset });
+      if (earlyTx) {
+        expect(
+          await signedPost("transactions", {
+            id: native.id,
+            chain_id: 8453,
+            tx: earlyTx,
+          }),
+        ).toMatchObject({ status: "confirmed" });
+        expect((await details()).order).toMatchObject({
+          paid: "0.006",
+          credited: "0",
+        });
+      }
+      const balance = async (address: string) =>
+        BigInt(await anvil(chain, "eth_getBalance", [address, "latest"]));
+      const initial = (await balance(first)) + (await balance(second));
+      await post("/api/admin/v1/simulate", { id: quote.id, amount: "0.005" });
+      const pending = async () =>
+        (await post("/api/admin/v1/overview")).balances.find(
+          (item: { id: string }) => item.id === quote.id,
+        )?.balance;
+      await expect.poll(pending).toEqual(earlyTx ? "0.006" : "0.005");
+      const amount = 5_000_000_000_000_000n + (earlyTx ? earlyAmount : 0n);
+      expect(await balance(quote.address)).toBe(amount);
+      await post("/api/admin/v1/sweep", { id: quote.id });
+      await expect.poll(pending).toBeUndefined();
+      expect(await balance(quote.address)).toBe(0n);
+      expect((await balance(first)) + (await balance(second))).toBe(
+        initial + amount,
+      );
+    }
+    expect((await details()).order.credited).toBe("0");
+    expect((await details({ asset: "1-ETH" })).quote.remaining).toBe("0.005");
+    expect((await details({ asset: "8453-ETH" })).quote.remaining).toBe(
+      "0.004",
+    );
+  });
+
+  await test.step("Shared CREATE2 address and per-chain balances for every preset", async () => {
+    const assets: Asset[] = dashboard.assets;
+    expect(
+      [...new Set(assets.map((a) => a.chain))].sort((a, b) => a - b),
+    ).toEqual([
+      1, 10, 25, 56, 100, 130, 137, 143, 146, 196, 204, 480, 1329, 5000, 8453,
+      9745, 42161, 42220, 43114, 57073, 59144, 80094, 81457, 534352,
+    ]);
+    for (const asset of assets) {
+      expect(asset.connected, asset.id).toBe(true);
+      await post("/api/admin/v1/asset", { id: asset.id, enabled: true });
+    }
+    const payment = await post("/api/admin/v1/create", {
+      amount: "100000000",
+      fiat: "USD",
+      mixed: true,
+    });
+    const path = "/api/checkout/v1/" + payment.token;
+    await page.goto(payment.url);
+    await button("USDC").click();
+    await button("BNB Smart Chain").click();
+    await expect(button("Copy Address")).toBeVisible();
+    const receiver = await page.locator(".address code").innerText();
+    // Stop live checkout refreshes during the bulk API fixture.
+    await page.goto("about:blank");
+    const expected: Record<string, string> = {};
+    const { rates } = await post("/api/admin/v1/overview");
+    for (const asset of assets) {
+      const { rate } = rates.find(
+        (r: { fiat: string; coin: string }) =>
+          r.fiat === "USD" && r.coin === asset.symbol,
+      );
+      // Each actual chain pays the same address without selecting a new option.
+      const amount =
+        asset.id === "56-USDC"
+          ? "6.123456789012345678"
+          : String(Math.max(40, Math.ceil(6 * Number(rate))));
+      const tx = await send(asset, receiver, amount);
+      if (asset.id === "56-USDC") {
+        const { quote } = await post(path, { asset: asset.id });
+        expect(quote.address).toBe(receiver);
+        await post(path + "/transactions", { quote: quote.id, tx });
+      }
+      expected[asset.id] = amount;
+    }
+    await expect
+      .poll(async () => {
+        const { balances } = await post("/api/admin/v1/overview");
+        return Object.fromEntries(
+          balances
+            .filter((b: { order_id: string }) => b.order_id === payment.id)
+            .map((b: { asset: string; balance: string }) => [
+              b.asset,
+              b.balance,
+            ]),
+        );
+      })
+      .toEqual(expected);
+  });
+
+  await test.step("Dashboard totals use confirmed transfers across all networks", async () => {
+    const now = Date.now();
+    const summary = await post("/api/admin/v1/dashboard", {
+      start: new Date(now - 86400000).toISOString(),
+      end: new Date(now + 60000).toISOString(),
+      timezone: "Asia/Shanghai",
+      group: "network",
+    });
+    expect(summary.distribution).toHaveLength(devnets.length);
+    expect(summary.networks).toHaveLength(devnets.length);
+    expect(
+      summary.networks.every((n: { head: number | null }) => n.head !== null),
+    ).toBe(true);
+    expect(Number(summary.current.volume)).toBeGreaterThan(0);
+    expect(summary.current.missing).toBe(0);
+    expect(summary.current.paid).toBeGreaterThan(0);
+    expect(summary.recent.length).toBeGreaterThan(0);
+    expect(
+      summary.series.some((b: { volume: string }) => Number(b.volume) > 0),
+    ).toBe(true);
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { name: "Recent Orders" }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 360, height: 800 });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(360);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+  await page.goto("about:blank");
+  await post("/api/admin/v1/settings", {
+    deposit_currency: "USDC",
+    deposit_precision: 6,
+    deposit_convert: false,
+  });
+  for (const id of ["1-USDC", "8453-USDC"])
+    await post("/api/admin/v1/asset-minimum", { id, amount: "10" });
+  const deposit = await post("/api/admin/v1/create", { kind: "deposit" });
+  const details = (data?: object) => depositDetails(deposit.id, data);
+  const a = (await details({ asset: "1-USDC", slot: 1 })).quote;
+  const b = (await details({ asset: "8453-USDC", slot: 2 })).quote;
+  await post("/api/admin/v1/simulate", { id: b.id, amount: "3" });
+  await post("/api/admin/v1/rpc-confirmations", {
+    chain: 1,
+    mode: "confirmations",
+    depth: 3,
+  });
+  const { tx: depositTx } = await post("/api/admin/v1/simulate", {
+    id: a.id,
+    amount: "2",
+  });
+  await expect
+    .poll(async () => (await details()).pending_transactions)
+    .toContainEqual(
+      expect.objectContaining({
+        tx: depositTx,
+        confirmations: 1,
+        required_confirmations: 3,
+      }),
+    );
+  const progressSession = await signedPost("deposit-sessions", {
+    id: deposit.id,
+  });
+  await page.goto(backend + "/health");
+  await page.setContent(
+    `<iframe width="360" src="${progressSession.url}"></iframe>`,
+  );
+  const progressFrame = page.frameLocator("iframe");
+  await expect(progressFrame.getByTitle(depositTx)).toBeVisible();
+  await expect(progressFrame.getByText("1 / 3")).toBeVisible();
+  await anvil(1, "anvil_mine", ["0x1"]);
+  await expect(progressFrame.getByText("2 / 3")).toBeVisible();
+  await anvil(1, "anvil_mine", ["0x1"]);
+  await expect(progressFrame.getByRole("progressbar")).toHaveCount(0);
+  await progressFrame.getByRole("button", { name: /Ethereum/ }).click();
+  await expect(
+    progressFrame.locator(".details .minimum-progress [role=status]"),
+  ).toContainText("2 USDC");
+  await progressFrame.getByRole("button", { name: "Change Address" }).click();
+  await progressFrame.getByRole("menuitem", { name: /Address 2/ }).click();
+  await expect(progressFrame.locator(".address code")).toHaveText(b.address);
+  await expect(
+    progressFrame.locator(".details .minimum-progress [role=status]"),
+  ).toHaveCount(0);
+  await progressFrame.getByRole("button", { name: /Base/ }).click();
+  await expect(
+    progressFrame.locator(".details .minimum-progress [role=status]"),
+  ).toContainText("3 USDC");
+  await post("/api/admin/v1/rpc-confirmations", {
+    chain: 1,
+    mode: "confirmations",
+    depth: 1,
+  });
+  await expect.poll(async () => (await details()).order.paid).toEqual("5");
+  expect((await details()).order.credited).toEqual("0");
+  await post("/api/admin/v1/simulate", { id: a.id, amount: "6" });
+  await expect.poll(async () => (await details()).order.paid).toEqual("11");
+  expect((await details()).order.credited).toEqual("0");
+  expect((await details({ asset: "1-USDC" })).quote.remaining).toBe("2");
+  await post("/api/admin/v1/simulate", { id: a.id, amount: "2" });
+  await expect.poll(async () => (await details()).order.credited).toEqual("10");
+  await page.reload();
+  await page.setContent(
+    `<iframe width="360" src="${progressSession.url}"></iframe>`,
+  );
+  await expect(progressFrame.locator(".history .settled")).toHaveCount(3);
+  await expect(progressFrame.locator(".deposit-balance")).toHaveCount(0);
+  await test.step("The embedded widget renews without losing the chosen network", async () => {
+    const first = await signedPost("deposit-sessions", { id: deposit.id });
+    const second = await signedPost("deposit-sessions", { id: deposit.id });
+    await page.goto(backend + "/health");
+    await page.addScriptTag({ url: origin + "/rillpay.js" });
+    await page.evaluate(
+      ([first, second]) => {
+        const host = document.createElement("div");
+        document.body.append(host);
+        const sdk = (
+          window as unknown as {
+            RillPay: {
+              mountDeposit: (
+                el: HTMLElement,
+                options: object,
+              ) => { destroy: () => void };
+            };
+          }
+        ).RillPay;
+        const sessions = [
+          { ...first, expires_at: new Date(Date.now() + 62000).toISOString() },
+          second,
+        ];
+        sdk.mountDeposit(host, {
+          appearance: "inline",
+          createSession: () => sessions.shift(),
+          lang: "en-US",
+        });
+      },
+      [first, second],
+    );
+    const frame = page.frameLocator("iframe");
+    const refreshed = page.waitForRequest(
+      (req) =>
+        req.url().endsWith("/api/widget/v1/deposit") &&
+        req.postDataJSON().session === new URL(second.url).hash.slice(1),
+    );
+    await frame.getByRole("button", { name: /Ethereum/ }).click();
+    await expect(frame.locator(".address code")).toHaveText(a.address);
+    await expect(
+      frame.locator(".details").getByText("Contract Address"),
+    ).toBeVisible();
+    await refreshed;
+    await expect(frame.locator(".address code")).toHaveText(a.address);
+    await expect(frame.locator(".pay-card")).toHaveCSS(
+      "border-top-width",
+      "0px",
+    );
+    await expect(
+      frame.locator(".widget-options h2, .deposit-balance"),
+    ).toHaveCount(0);
+    await expect(frame.getByRole("heading", { name: "Recents" })).toBeVisible();
+    await expect(frame.locator(".history .payments li")).toHaveCount(4);
+    await expect(frame.locator(".history .settled")).toHaveCount(3);
+    await frame.getByRole("button", { name: "Change Address" }).click();
+    await expect(
+      frame.getByRole("menuitem", { name: /Add Address/ }),
+    ).toBeDisabled();
+    await frame.getByRole("menuitem", { name: /Address 2/ }).click();
+    await expect(frame.locator(".address code")).toHaveText(b.address);
+    await frame.getByRole("button", { name: "Submit Transaction ID" }).click();
+    await frame.getByPlaceholder("0x…").fill(depositTx);
+    await frame.getByRole("button", { name: "Submit", exact: true }).click();
+    await expect(frame.locator("[data-sonner-toast]")).toHaveText("Confirmed");
+    await page.setViewportSize({ width: 360, height: 800 });
+    await expect
+      .poll(() => frame.locator("body").evaluate((el) => el.scrollWidth))
+      .toBeLessThanOrEqual(360);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("about:blank");
+  });
+  const shared =
+    await test.step("Adding an application shares the treasury without an owner transaction", async () => {
+      const nonce = async () => {
+        const [owner] = await anvil(1, "eth_accounts", []);
+        return anvil(1, "eth_getTransactionCount", [owner, "latest"]);
+      };
+      await page.goto("/");
+      await button("Default Application").click();
+      await page.getByRole("menuitem", { name: "Add Application" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabel("Name").fill("Second application");
+      const before = await nonce();
+      const created = page.waitForResponse("**/api/admin/v1/applications");
+      await dialog.getByRole("button", { name: "Create" }).click();
+      const application = await (await created).json();
+      expect(application.id).toMatch(/^app_[A-Za-z0-9]{24}$/);
+      await button("Settings").click();
+      await expect(
+        page.getByText(application.id, { exact: true }),
+      ).toBeVisible();
+      await button("Second application").click();
+      await page.getByRole("menuitem", { name: "Default Application" }).click();
+      await expect(page.getByText("default", { exact: true })).toBeVisible();
+      await page.goto("about:blank");
+      expect(await nonce()).toEqual(before);
+      const overview = await post("/api/admin/v1/overview", {
+        application_id: application.id,
+      });
+      expect(overview.config.threshold).toBe("20");
+      expect(
+        overview.applications.find(
+          (entry: { id: string }) => entry.id === application.id,
+        ).ip_allowlist,
+      ).toEqual([]);
+      const application_id = application.id;
+      const payment = await post("/api/admin/v1/create", {
+        application_id,
+        amount: "10",
+        fiat: "USD",
+      });
+      expect(await readOrder(payment.id)).toEqual({ error: "NOT_FOUND" });
+      const { quote } = await post("/api/checkout/v1/" + payment.token, {
+        asset: "10-ETH",
+      });
+      await post("/api/admin/v1/simulate", {
+        application_id,
+        id: quote.id,
+        amount: "0.01",
+      });
+      await expect
+        .poll(
+          async () =>
+            (await post("/api/admin/v1/overview", { application_id })).balances,
+        )
+        .toMatchObject([{ id: quote.id }]);
+      const { balances } = await post("/api/admin/v1/overview");
+      expect(balances.some((row: { id: string }) => row.id === quote.id)).toBe(
+        false,
+      );
+      const first = balances.find(
+        (row: { asset: string }) => row.asset === "10-ETH",
+      );
+      expect(first.address).not.toEqual(quote.address);
+      await test.step("A disabled application stops taking payments", async () => {
+        const open = await post("/api/admin/v1/create", {
+          application_id,
+          amount: "10",
+          fiat: "USD",
+        });
+        const checkout = "/api/checkout/v1/" + open.token;
+        const failure = async (path: string, data: object) => {
+          const response = await page.request.post(path, {
+            headers: { origin },
+            data,
+          });
+          expect(response.status()).toBe(403);
+          return response.json();
+        };
+        await page.goto("/");
+        await button("Default Application").click();
+        await page
+          .getByRole("menuitem", { name: "Second application" })
+          .click();
+        await button("Settings").click();
+        const toggle = page.getByRole("switch", { name: "Enabled" });
+        await expect(toggle).toBeChecked();
+        await toggle.click();
+        await expect(toggle).not.toBeChecked();
+        await button("Second application").click();
+        await expect(
+          page.getByRole("menuitem", { name: /Second application.*Disabled/ }),
+        ).toBeVisible();
+        await page.keyboard.press("Escape");
+        // A click while the menu fades out would be ignored.
+        await expect(page.getByRole("menu")).toHaveCount(0);
+        const error = { error: "APPLICATION_DISABLED" };
+        expect(await failure(checkout, { asset: "10-ETH" })).toEqual(error);
+        expect(
+          await failure("/api/admin/v1/create", {
+            application_id,
+            amount: "10",
+            fiat: "USD",
+          }),
+        ).toEqual(error);
+        const tx = "0x" + "0".repeat(64);
+        expect(await failure(checkout + "/history", {})).toEqual(error);
+        expect(await failure(checkout + "/transactions", { tx })).toEqual(
+          error,
+        );
+        for (const [action, id] of [
+          ["sweep", quote.id],
+          ["simulate", quote.id],
+          ["cancel", open.id],
+        ])
+          expect(
+            await failure("/api/admin/v1/" + action, {
+              application_id,
+              id,
+              amount: "0.01",
+            }),
+          ).toEqual(error);
+        // Other applications keep working.
+        await post("/api/admin/v1/create", { amount: "10", fiat: "USD" });
+        await toggle.click();
+        await expect(toggle).toBeChecked();
+        await post(checkout, {});
+        await button("Second application").click();
+        await page
+          .getByRole("menuitem", { name: "Default Application" })
+          .click();
+        await page.goto("about:blank");
+      });
+      return {
+        application_id,
+        receivers: [first.address, quote.address] as string[],
+      };
+    });
+  await post("/api/admin/v1/sweep-settings", {
+    auto_sweep: true,
+    threshold: "5",
+    gas_cap: "50",
+    fee_bps: 5000,
+  });
+  await expect
+    .poll(
+      async () => {
+        const { balances } = await post("/api/admin/v1/overview");
+        return balances.map((item: { id: string }) => item.id);
+      },
+      { timeout: 40000, intervals: [3000] },
+    )
+    .toEqual([b.id]);
+  await test.step("A single sweep transaction collects both applications on Optimism", async () => {
+    await expect
+      .poll(
+        async () =>
+          (
+            await post("/api/admin/v1/overview", {
+              application_id: shared.application_id,
+            })
+          ).balances,
+      )
+      .toEqual([]);
+    const receivers = shared.receivers.map(
+      (address) => "0x" + address.slice(2).toLowerCase().padStart(64, "0"),
+    );
+    const logs: { transactionHash: string; topics: string[] }[] = await anvil(
+      10,
+      "eth_getLogs",
+      [
+        {
+          fromBlock: "0x0",
+          address: dashboard.network.deployer,
+          topics: [null, receivers, "0x" + "0".repeat(64)],
+        },
+      ],
+    );
+    expect(logs.map((l) => l.topics[1]).sort()).toEqual(receivers.sort());
+    expect(logs[0].transactionHash).toBe(logs[1].transactionHash);
+  });
+  expect((await details()).order.credited).toEqual("10");
+  await test.step("Payment minimums accumulate by address and the qualified address accepts the tail", async () => {
+    await post("/api/admin/v1/asset-minimum", { id: "1-USDC", amount: "2" });
+    await post("/api/admin/v1/asset-minimum", { id: "1-USDT", amount: "2" });
+    const options = [
+      { chain_id: 1, token: "USDC" },
+      { chain_id: 1, token: "USDT" },
+    ];
+    const low = await post("/api/admin/v1/create", {
+      amount: "1",
+      fiat: "USD",
+      payment_options: options,
+    });
+    expect(
+      await signedPost("addresses", { id: low.id, chain_id: 1, token: "USDC" }),
+    ).toMatchObject({
+      minimum: "2",
+      amount_to_send: "2",
+      remaining: "2",
+      excess: "1",
+    });
+    const order = await post("/api/admin/v1/create", {
+      amount: "3",
+      fiat: "USD",
+      payment_options: options,
+    });
+    const path = "/api/checkout/v1/" + order.token;
+    const get = async (slot: number) => post(path, { slot, asset: "1-USDC" });
+    const a = (await get(1)).quote;
+    const b = (await get(2)).quote;
+    for (const q of [a, b])
+      await post("/api/admin/v1/simulate", { id: q.id, amount: "1" });
+    await expect.poll(async () => (await get(1)).quote.accumulated).toBe("1");
+    await expect.poll(async () => (await get(2)).quote.accumulated).toBe("1");
+    expect((await get(1)).order.paid).toBe("0");
+    const address = { id: order.id, chain_id: 1, token: "USDC", slot: 2 };
+    expect(await signedPost("addresses", address)).toMatchObject({
+      minimum: "2",
+      accumulated: "1",
+      remaining: "1",
+      amount_to_send: "2",
+    });
+    const host = await paymentWidget(order.url);
+    const frame = host.frameLocator("iframe");
+    await frame.getByRole("button", { name: "USDC", exact: true }).click();
+    await expect(frame.locator(".address code")).toHaveText(a.address);
+    await expect(
+      frame.locator(".details .minimum-progress [role=status]"),
+    ).toContainText("1 USDC");
+    await expect(frame.locator(".minimum-progress small")).toHaveCount(0);
+    await post("/api/admin/v1/simulate", { id: b.id, amount: "1" });
+    await expect.poll(async () => (await post(path)).order.paid).toBe("2");
+    await expect(frame.getByRole("alert")).toContainText("overpay by 1 USD");
+    await frame.getByRole("button", { name: "Change Address" }).click();
+    await frame.getByRole("menuitem", { name: /Address 2/ }).click();
+    await expect(frame.locator(".address code")).toHaveText(b.address);
+    await expect(frame.locator(".due")).toContainText("1 USDC");
+    expect(await signedPost("addresses", address)).toMatchObject({
+      minimum: "2",
+      accumulated: "0",
+      remaining: "0",
+      amount_to_send: "1",
+    });
+    await expect(frame.getByText("Minimum Deposit")).toHaveCount(0);
+    await frame.getByRole("button", { name: "USDT", exact: true }).click();
+    await expect(frame.locator(".due")).toContainText("2 USDT");
+    expect(
+      await signedPost("addresses", { ...address, token: "USDT" }),
+    ).toMatchObject({
+      accumulated: "0",
+      remaining: "2",
+      amount_to_send: "2",
+      excess: "1",
+    });
+    await post("/api/admin/v1/simulate", { id: b.id, amount: "1" });
+    await expect(frame.getByText("Payment Received")).toBeVisible();
+    await host.close();
+    const lowPath = "/api/checkout/v1/" + low.token;
+    const lowQuote = async () => post(lowPath, { asset: "1-USDC" });
+    await post("/api/admin/v1/simulate", {
+      id: (await lowQuote()).quote.id,
+      amount: "1",
+    });
+    await expect
+      .poll(async () => (await lowQuote()).quote.accumulated)
+      .toBe("1");
+    await post("/api/admin/v1/asset-minimum", { id: "1-USDC", amount: "0.5" });
+    expect((await lowQuote()).order).toMatchObject({
+      status: "paid",
+      paid: "1",
+    });
+    expect(await readOrder(low.id)).toMatchObject({
+      status: "paid",
+      paid: "1",
+    });
+    await post("/api/admin/v1/asset-minimum", { id: "1-USDT", amount: "0.5" });
+  });
+  await test.step("Converted deposits use the rate on arrival", async () => {
+    await post("/api/admin/v1/mode", { mode: "auto" });
+    const pair = { fiat: "USD", coin: "ETH" };
+    await post("/api/admin/v1/rate", { ...pair, rate: "0.0008" });
+    await post("/api/admin/v1/settings", {
+      deposit_currency: "USD",
+      deposit_precision: 2,
+      deposit_convert: true,
+    });
+    await post("/api/admin/v1/asset-minimum", {
+      id: "8453-ETH",
+      amount: "0.001",
+    });
+    const account = await post("/api/admin/v1/create", {
+      kind: "deposit",
+      payment_options: [{ chain_id: 8453, token: "ETH" }],
+    });
+    const converted = (data?: object) => depositDetails(account.id, data);
+    const asset = { asset: "8453-ETH" };
+    const { quote } = await converted(asset);
+    expect(quote).toMatchObject({ rate: "0.0008", source: "fixed" });
+    const transfer = { id: quote.id, amount: "0.008" };
+    const first = await post("/api/admin/v1/simulate", transfer);
+    await expect.poll(async () => (await converted()).order.paid).toBe("10");
+
+    // Send to the saved address without requesting another quote.
+    await post("/api/admin/v1/remove-rate", pair);
+    await post("/api/admin/v1/simulate", transfer);
+    await expect.poll(async () => (await converted()).order.paid).toBe("26");
+    expect((await converted(asset)).quote).toMatchObject({
+      address: quote.address,
+      rate: "0.0005",
+      source: "auto",
+      locked_until: null,
+    });
+    await signedPost("transactions", {
+      id: account.id,
+      chain_id: 8453,
+      tx: first.tx,
+    });
+    expect((await converted()).recent_transactions).toMatchObject([
+      { value: "16" },
+      { value: "10" },
+    ]);
+    const session = await signedPost("deposit-sessions", { id: account.id });
+    await page.goto(backend + "/health");
+    await page.setContent(`<iframe src="${session.url}"></iframe>`);
+    await expect(
+      page.frameLocator("iframe").getByText("We convert each deposit to USD"),
+    ).toBeVisible();
+  });
+  await test.step("New deposits use the application credit settings", async () => {
+    await page.goto("/");
+    await button("Settings").click();
+    await page.getByLabel("Credit Currency").fill("usdc");
+    await page.getByLabel("Credit Decimal Places").fill("3");
+    await page.getByRole("switch", { name: "Convert Other Tokens" }).click();
+    await button("Save").click();
+    await expect(page.getByLabel("Credit Currency")).toHaveValue("USDC");
+    const account = await signedPost("deposits", { order_id: "app-defaults" });
+    const snapshot = await depositDetails(account.id);
+    expect(snapshot.order).toMatchObject({
+      fiat: "USDC",
+      mixed: false,
+      amount: "0",
+    });
+    expect(
+      (await post("/api/admin/v1/overview", { kind: "deposit" })).orders.find(
+        (row: { id: string }) => row.id === account.id,
+      ),
+    ).toMatchObject({ deposit_precision: 3 });
+  });
+  await test.step("Payments settle automatically after the quote grace period", async () => {
+    const order = await post("/api/admin/v1/create", {
+      amount: "10",
+      fiat: "USD",
+    });
+    const path = "/api/checkout/v1/" + order.token;
+    const { quote } = await post(path, { asset: "8453-USDC" });
+    await anvil(8453, "evm_increaseTime", [86400]);
+    const { tx } = await post("/api/admin/v1/simulate", {
+      id: quote.id,
+      amount: "10",
+    });
+    const history = async () => (await post(path + "/history")).transactions;
+    await expect
+      .poll(history)
+      .toMatchObject([{ tx, status: "confirmed", reason: null }]);
+    const [transfer] = await history();
+    expect((await post(path)).order).toMatchObject({
+      paid: transfer.value,
+      status: "paid",
+    });
+    expect((await post(path)).order).not.toHaveProperty("closes");
+  });
+});

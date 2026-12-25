@@ -1,0 +1,100 @@
+{
+  "en-US": {
+    "label": "English (United States)",
+    "flag": "us",
+    "dir": "ltr",
+    "messages": {
+      "paymentOptions": "Payment Options",
+      "amountDue": "Amount Due",
+      "copyAddress": "Copy Address",
+      "openInWallet": "Open in Wallet",
+      "paymentReceived": "Payment Received",
+      "signInWithPasskey": "Sign In with Passkey",
+      "twoFactorAuthentication": "Two-Factor Authentication"
+    }
+  },
+  "en-GB": {
+    "label": "English (United Kingdom)",
+    "flag": "gb",
+    "dir": "ltr",
+    "messages": {
+      "paymentOptions": "Payment Options",
+      "amountDue": "Amount Due",
+      "copyAddress": "Copy Address",
+      "openInWallet": "Open in Wallet",
+      "paymentReceived": "Payment Received",
+      "signInWithPasskey": "Sign In with Passkey",
+      "twoFactorAuthentication": "Two-Factor Authentication"
+    }
+  },
+  "zh-CN": {
+    "label": "中文（中国）",
+    "flag": "cn",
+    "dir": "ltr",
+    "messages": {
+      "paymentOptions": "支付方式",
+      "amountDue": "应付金额",
+      "copyAddress": "复制地址",
+      "openInWallet": "在钱包中打开",
+      "paymentReceived": "已收款",
+      "signInWithPasskey": "使用通行密钥登录",
+      "twoFactorAuthentication": "两步验证"
+    }
+  },
+  "zh-TW": {
+    "label": "中文（臺灣）",
+    "flag": "tw",
+    "dir": "ltr",
+    "messages": {
+      "paymentOptions": "付款方式",
+      "amountDue": "應付金額",
+      "copyAddress": "複製地址",
+      "openInWallet": "在錢包中開啟",
+      "paymentReceived": "已收款",
+      "signInWithPasskey": "使用通行金鑰登入",
+      "twoFactorAuthentication": "兩步驟驗證"
+    }
+  },
+  "ja-JP": {
+    "label": "日本語",
+    "flag": "jp",
+    "dir": "ltr",
+    "messages": {
+      "paymentOptions": "支払い方法",
+      "amountDue": "お支払い額",
+      "copyAddress": "アドレスをコピー",
+      "openInWallet": "ウォレットで開く",
+      "paymentReceived": "入金済み",
+      "signInWithPasskey": "パスキーでサインイン",
+      "twoFactorAuthentication": "2 段階認証"
+    }
+  },
+  "ru-RU": {
+    "label": "Русский",
+    "flag": "ru",
+    "dir": "ltr",
+    "messages": {
+      "paymentOptions": "Способы оплаты",
+      "amountDue": "К оплате",
+      "copyAddress": "Скопировать адрес",
+      "openInWallet": "Открыть в кошельке",
+      "paymentReceived": "Платёж получен",
+      "signInWithPasskey": "Войти с ключом доступа",
+      "twoFactorAuthentication": "Двухфакторная аутентификация"
+    }
+  },
+  "ko-KR": {
+    "label": "한국어",
+    "flag": "kr",
+    "dir": "ltr",
+    "messages": {
+      "paymentOptions": "결제 수단",
+      "amountDue": "결제 금액",
+      "copyAddress": "주소 복사",
+      "openInWallet": "지갑에서 열기",
+      "paymentReceived": "결제 완료",
+      "signInWithPasskey": "패스키로 로그인",
+      "twoFactorAuthentication": "2단계 인증"
+    }
+  }
+}

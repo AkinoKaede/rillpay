@@ -1,0 +1,140 @@
+name: build
+
+on:
+  push:
+    paths: &build-paths
+      - 'src/**'
+      - 'contracts/**'
+      - 'resources/**'
+      - 'web/**'
+      - 'scripts/**'
+      - 'Cargo.*'
+      - rust-toolchain.toml
+      - package.json
+      - 'pnpm-*.yaml'
+      - 'docs/**'
+      - README.md
+      - CONTRIBUTING.md
+      - LICENSE
+      - NOTICE
+      - compose.yaml
+      - .env.example
+      - .github/actions/setup/action.yml
+      - .github/workflows/build.yml
+  pull_request:
+    paths: *build-paths
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Draft release version matching Cargo.toml, without v'
+        required: true
+        type: string
+      prereleased:
+        description: Mark the draft as a prerelease
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.event_name }}-${{ inputs.version || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && '0' || '1' }}
+      - name: Read the package version
+        id: package
+        shell: python
+        run: |
+          import os
+          import tomllib
+          with open("Cargo.toml", "rb") as manifest:
+              version = tomllib.load(manifest)["package"]["version"]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"version={version}", file=output)
+      - name: Check the version and any existing release tag
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          VERSION: ${{ inputs.version }}
+          PACKAGE_VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          test "$VERSION" = "$PACKAGE_VERSION"
+          if git show-ref --verify --quiet "refs/tags/v$VERSION"; then
+            test "$(git rev-parse "refs/tags/v$VERSION^{commit}")" = "$GITHUB_SHA"
+          fi
+
+  package:
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: macos-15
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - name: Install musl toolchain
+        if: contains(matrix.target, 'musl')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add "${{ matrix.target }}"
+      - name: Build and test the release archive
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+        run: bash scripts/package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  draft:
+    if: github.event_name == 'workflow_dispatch'
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: dist
+      - name: Verify checksums and create a draft release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          PRERELEASE: ${{ inputs.prereleased }}
+        run: |
+          cat ./*.sha256 > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          options=(--draft --generate-notes --target "$GITHUB_SHA")
+          if [[ "$PRERELEASE" == true ]]; then
+            options+=(--prerelease)
+          fi
+          gh release create "v$VERSION" ./*.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" "${options[@]}"

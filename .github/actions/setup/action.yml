@@ -1,0 +1,16 @@
+name: Set up RillPay
+description: Install the pinned Rust and pnpm toolchains and workspace dependencies
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+    - shell: bash
+      run: |
+        npm install --global "$(node -p 'require("./package.json").packageManager')"
+        pnpm install --frozen-lockfile
+        rustup show active-toolchain
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: ${{ env.CARGO_BUILD_TARGET || 'check' }}
