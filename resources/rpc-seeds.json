@@ -671,27 +671,6 @@
       ]
     },
     {
-      "chain_id": 81457,
-      "name": "Blast",
-      "endpoints": [
-        "https://rpc.blast.io",
-        "https://rpc.ankr.com/blast",
-        "https://blast.din.dev/rpc",
-        "https://blastl2-mainnet.public.blastapi.io",
-        "https://blast.blockpi.network/v1/rpc/public",
-        "https://blast-rpc.publicnode.com",
-        "wss://blast-rpc.publicnode.com",
-        "https://lb.routeme.sh/rpc/evm/81457",
-        "https://li-fi-blast.intustechno.workers.dev/rpc",
-        "https://blast.drpc.org",
-        "wss://blast.drpc.org",
-        "https://blast.api.pocket.network",
-        "wss://blast.api.pocket.network",
-        "https://rpc.driftguard.live/blast",
-        "https://81457.rpc.thirdweb.com"
-      ]
-    },
-    {
       "chain_id": 534352,
       "name": "Scroll",
       "endpoints": [

@@ -3,7 +3,7 @@ import seeds from "../../../resources/asset-seeds.json";
 import networks from "../../../resources/networks.json";
 
 const icons = import.meta.glob<string>(
-  "../../node_modules/@web3icons/core/dist/svgs/{tokens,networks}/background/{ETH,USDT,USDC,DAI,WBTC,BNB,POL,AVAX,ethereum,optimism,binance-smart-chain,polygon,base,arbitrum-one,avalanche,CRO,XDAI,MON,S,OKB,SEI,MNT,CELO,BERA,cronos,gnosis,unichain,monad,sonic,plasma,x-layer,world,sei-network,mantle,celo,ink,linea,berachain,blast,scroll}.svg.js",
+  "../../node_modules/@web3icons/core/dist/svgs/{tokens,networks}/background/{ETH,USDT,USDC,DAI,WBTC,BNB,POL,AVAX,ethereum,optimism,binance-smart-chain,polygon,base,arbitrum-one,avalanche,CRO,XDAI,MON,S,OKB,SEI,MNT,CELO,BERA,cronos,gnosis,unichain,monad,sonic,plasma,x-layer,world,sei-network,mantle,celo,ink,linea,berachain,scroll}.svg.js",
   { eager: true, import: "default" },
 );
 const image = (name: string) => {

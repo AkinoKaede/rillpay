@@ -16,6 +16,9 @@ use url::{Host, Url};
 /// Chain ID of every bundled Anvil network. No live network may use it.
 pub const LOCAL_CHAIN_ID: i64 = 31337;
 
+/// Earlier releases included this chain in deployment journals and database rows.
+pub(crate) const RETIRED_BLAST: i32 = 81457;
+
 #[derive(serde::Deserialize)]
 struct Devnet {
     id: i32,

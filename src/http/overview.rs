@@ -341,6 +341,7 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
     let transfers: Vec<_> = receipts.into_iter().map(|(_, row)| row).collect();
     let assets = assets::Entity::find()
         .filter(assets::Column::Archived.eq(false))
+        .filter(assets::Column::Chain.ne(crate::networks::RETIRED_BLAST))
         .order_by_asc(assets::Column::Chain)
         .order_by_asc(assets::Column::Contract)
         .limit(500)
@@ -383,6 +384,7 @@ pub async fn overview(app: &App, user: &Value, application_id: &str, d: &Value) 
         .collect::<Vec<_>>();
     let network = app.networks.shared()?;
     let chains = cursor_state::Entity::find()
+        .filter(cursor_state::Column::Chain.ne(crate::networks::RETIRED_BLAST))
         .order_by_asc(cursor_state::Column::Chain)
         .all(db)
         .await?;

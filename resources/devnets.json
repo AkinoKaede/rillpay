@@ -20,7 +20,6 @@
   {"id": 57073, "port": 18563, "manifest": "ink.json", "state": "ink-chain.json"},
   {"id": 59144, "port": 18564, "manifest": "linea.json", "state": "linea-chain.json"},
   {"id": 80094, "port": 18565, "manifest": "berachain.json", "state": "berachain-chain.json"},
-  {"id": 81457, "port": 18566, "manifest": "blast.json", "state": "blast-chain.json"},
   {"id": 534352, "port": 18567, "manifest": "scroll.json", "state": "scroll-chain.json"},
   {"id": 9745, "port": 18568, "manifest": "plasma.json", "state": "plasma-chain.json"}
 ]

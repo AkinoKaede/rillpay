@@ -163,6 +163,9 @@ async fn load(
         .await?
     {
         let id = row.try_get::<i32>("", "chain")?;
+        if id == networks::RETIRED_BLAST {
+            continue;
+        }
         let public: bool = row.try_get("", "public_rpc")?;
         let sealed = row.try_get("", "encrypted_endpoints")?;
         let raw = pool::open(&key, &format!("deployment/{id}/{public}"), sealed)?;
@@ -175,6 +178,9 @@ async fn load(
         manifests.insert(id, data);
     }
     bundle.validate()?;
+    if bundle.chains.is_empty() {
+        return Ok(None);
+    }
     Ok(Some((bundle, networks::from_manifests(manifests, urls)?)))
 }
 

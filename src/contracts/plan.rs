@@ -196,7 +196,14 @@ impl Bundle {
     }
 
     pub fn read(path: &Path) -> Result<Self> {
-        let data: Self = serde_json::from_slice(&fs::read(path)?)?;
+        let mut data: Self = serde_json::from_slice(&fs::read(path)?)?;
+        if data.chains.remove(&networks::RETIRED_BLAST).is_some() {
+            // An empty selection could turn a resumed --all deployment into every network.
+            ensure!(
+                !data.chains.is_empty(),
+                "No supported deployments in this file"
+            );
+        }
         data.validate()?;
         Ok(data)
     }
@@ -223,6 +230,28 @@ pub fn save(path: &Path, data: &impl Serialize) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_handoff_keeps_supported_chains_and_rejects_an_empty_selection() -> Result<()> {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let mut bundle = Bundle {
+            version: 1,
+            plan: Plan::new(Address::repeat_byte(1)),
+            executor: Address::repeat_byte(2),
+            chains: BTreeMap::new(),
+        };
+        let retired = networks::RETIRED_BLAST;
+        bundle.chains.insert(retired, bundle.manifest(retired, 17));
+        save(&path, &bundle)?;
+        let retired_only = Bundle::read(&path);
+        bundle.chains.insert(1, bundle.manifest(1, 17));
+        save(&path, &bundle)?;
+        let mixed = Bundle::read(&path);
+        fs::remove_file(&path)?;
+        assert!(retired_only.is_err());
+        assert_eq!(mixed?.chains.keys().copied().collect::<Vec<_>>(), [1]);
+        Ok(())
+    }
 
     #[test]
     fn handoff_pins_creation_code_and_cross_chain_executor() -> Result<()> {

@@ -9,12 +9,12 @@
 | Web app            | HTTP port `5173`         |
 | API in development | HTTP port `17890`        |
 | Redis              | 127.0.0.1:16379          |
-| Anvil              | 127.0.0.1:18545 to 18568 |
+| Anvil              | [Per-network ports](../resources/devnets.json) on 127.0.0.1 |
 | PostgreSQL         | Private Unix socket      |
 
 The database, chain state, contract addresses, sign-in keys and RPC keys live in `.local/devnet`. Back it up and move it as a whole. PostgreSQL uses a private temporary socket directory so long checkout paths work. Cargo's configured target directory determines where the launcher finds the binary.
 
-`pnpm test:local` starts a separate cluster under the system temporary directory. Its web app uses port `15173`, API `27890`, Redis or Valkey `26379` and Anvil `28545` through `28568`. The launcher checks the ports before deployment and removes the test data on exit.
+`pnpm test:local` starts a separate cluster under the system temporary directory. Its web app uses port `15173`, API `27890`, Redis or Valkey `26379` and Anvil uses each network's port plus 10,000. The launcher checks the ports before deployment and removes the test data on exit.
 
 ## Go Live
 
@@ -264,7 +264,7 @@ Owners invite operators and viewers from the dashboard. An invitation is valid f
 
 Set the policy for each network under **Treasury → Networks → Settings**. New installations use the [built-in policies](../resources/networks.json). Upgrades keep saved policies. To adopt the current default for a network, choose **Reset** and then **Save**. Changes also apply to transfers that are still waiting.
 
-The inclusion block counts as the first confirmation. Most rollup defaults target about ten seconds for ordinary payments and rely on the sequencer. For irreversible payouts, choose `finalized` and use RPC providers that support the tag. A fixed count of rollup blocks cannot guarantee settlement on the parent chain.
+The inclusion block counts as the first confirmation. Base, OP Mainnet and Arbitrum One default to one confirmation, so a qualifying transfer can be credited as soon as the scanner verifies it in an L2 block. This relies on the sequencer and can precede settlement on Ethereum. For irreversible payouts, choose `finalized` and use RPC providers that support the tag.
 
 Avalanche C-Chain, Berachain, BNB Smart Chain, Cronos, Gnosis, Monad, opBNB, Plasma, Polygon, Sei and Sonic default to `finalized`. In tagged modes the scanner waits for the network's `safe` or `finalized` block. The suggested count only applies when switching to fixed confirmations. If the tag is unavailable, settlement waits for a working provider.
 

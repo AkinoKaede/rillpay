@@ -341,11 +341,11 @@ struct Network {
     /// Built-in mode for new installations and dashboard resets.
     default_confirmation_mode: ConfirmationMode,
     /// Suggested block count for fixed-depth mode. Ignored when waiting for a block tag.
-    #[schema(example = 50)]
+    #[schema(example = 1)]
     default_confirmations: i32,
     confirmation_mode: ConfirmationMode,
     /// Confirmations a transfer needs now. Null when `confirmation_mode` is `safe` or `finalized`.
-    #[schema(example = 50)]
+    #[schema(example = 1)]
     required_confirmations: Option<i32>,
 }
 

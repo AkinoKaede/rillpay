@@ -295,14 +295,17 @@ test("A shared receiver credits each transfer once across network and address ch
         required_confirmations: 1,
       }),
     );
-    expect(policies).toContainEqual(
-      expect.objectContaining({
-        chain_id: 8453,
-        default_confirmation_mode: "confirmations",
-        default_confirmations: 50,
-        required_confirmations: 1,
-      }),
-    );
+    for (const chain of [10, 8453, 42161]) {
+      expect(policies).toContainEqual(
+        expect.objectContaining({
+          chain_id: chain,
+          default_confirmation_mode: "confirmations",
+          default_confirmations: 1,
+          confirmation_mode: "confirmations",
+          required_confirmations: 1,
+        }),
+      );
+    }
     const wallets = await post("/api/admin/v1/gas-wallets", { refresh: true });
     expect(wallets).toHaveLength(devnets.length);
     expect(
@@ -367,7 +370,7 @@ test("A shared receiver credits each transfer once across network and address ch
     await page.getByRole("tab", { name: "Settings" }).click();
     await button("Mode: Confirmations").click();
     await page.getByRole("menuitem", { name: "Safe Block" }).click();
-    await button("Reset (50)").click();
+    await button("Reset (1)").click();
     await expect(button("Mode: Confirmations")).toBeVisible();
     await page.getByRole("button", { name: /BNB Smart Chain/ }).click();
     const confirmations = page.locator(".network-settings section").filter({
@@ -1456,7 +1459,7 @@ test("A shared receiver credits each transfer once across network and address ch
       [...new Set(assets.map((a) => a.chain))].sort((a, b) => a - b),
     ).toEqual([
       1, 10, 25, 56, 100, 130, 137, 143, 146, 196, 204, 480, 1329, 5000, 8453,
-      9745, 42161, 42220, 43114, 57073, 59144, 80094, 81457, 534352,
+      9745, 42161, 42220, 43114, 57073, 59144, 80094, 534352,
     ]);
     for (const asset of assets) {
       expect(asset.connected, asset.id).toBe(true);

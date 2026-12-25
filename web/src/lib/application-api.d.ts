@@ -494,7 +494,7 @@ export interface components {
       /**
        * Format: int32
        * @description Suggested block count for fixed-depth mode. Ignored when waiting for a block tag.
-       * @example 50
+       * @example 1
        */
       default_confirmations: number;
       /** @example Base */
@@ -507,7 +507,7 @@ export interface components {
       /**
        * Format: int32
        * @description Confirmations a transfer needs now. Null when `confirmation_mode` is `safe` or `finalized`.
-       * @example 50
+       * @example 1
        */
       required_confirmations?: number | null;
       /** @example base */

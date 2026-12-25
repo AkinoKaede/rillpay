@@ -59,6 +59,7 @@ fn balances() -> Select<quotes::Entity> {
         .join(JoinType::InnerJoin, quotes::Relation::Orders.def())
         .join(JoinType::InnerJoin, quotes::Relation::Receivers.def())
         .join(JoinType::InnerJoin, quotes::Relation::Assets.def())
+        .filter(assets::Column::Chain.ne(crate::networks::RETIRED_BLAST))
         .filter(sweepable())
         .select_only()
         .column(quotes::Column::Id)
