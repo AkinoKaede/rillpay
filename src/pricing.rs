@@ -38,47 +38,19 @@ pub fn code(input: &str) -> Result<String> {
     );
     Ok(input.to_ascii_uppercase())
 }
-pub async fn refresh(app: &App, fiat: &str, ttl: i32) -> Result<()> {
-    // Expire a failed fetch before the first job retry. Successful fetches
-    // extend this token to the configured cache lifetime.
-    let lease_key = format!("refresh:{fiat}:{ttl}");
-    let owner = uuid::Uuid::now_v7().to_string();
-    let lease: bool = redis::cmd("SET")
-        .arg(&lease_key)
-        .arg(&owner)
-        .arg("NX")
-        .arg("EX")
-        .arg(15)
-        .query_async::<Option<String>>(&mut app.cache.clone())
-        .await?
-        .is_some();
-    if !lease {
-        return Ok(());
-    }
-    let base = fiat.to_ascii_lowercase();
-    let custom = std::env::var("RATE_API_URL").ok();
-    // The daily feed is too old to price a volatile coin, so real payments use spot rates.
-    let spot = custom.is_none() && app.networks.live;
-    let url = if spot {
-        format!("https://api.coinbase.com/v2/exchange-rates?currency={fiat}")
-    } else {
-        let root = custom.as_deref().unwrap_or(
-            "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies",
-        );
-        format!("{}/{base}.json", root.trim_end_matches('/'))
-    };
-    let response = app.http.get(url).send().await?.error_for_status()?;
-    let payload = bounded_json(response, 524288).await?;
-    let prices = if spot {
-        &payload["data"]["rates"]
-    } else {
-        &payload[&base]
-    };
-    let prices = prices.as_object().context("RATE_UNAVAILABLE")?;
+
+fn rate_url(root: Option<&str>, base: &str) -> String {
+    let root = root
+        .filter(|url| !url.is_empty())
+        .unwrap_or("https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies");
+    format!("{}/{base}.json", root.trim_end_matches('/'))
+}
+
+fn parse_rates(payload: &Value, base: &str) -> Result<Value> {
+    let prices = payload[base].as_object().context("RATE_UNAVAILABLE")?;
     let mut valid: serde_json::Map<_, _> = prices
         .iter()
         .filter_map(|(symbol, v)| {
-            // Coinbase sends decimal strings, and the other feed sends numbers.
             let number = match v {
                 Value::String(text) => text.parse::<BigDecimal>(),
                 _ => v.as_number()?.to_string().parse(),
@@ -103,10 +75,35 @@ pub async fn refresh(app: &App, fiat: &str, ttl: i32) -> Result<()> {
         }
     }
     ensure!(!valid.is_empty(), "RATE_UNAVAILABLE");
+    Ok(Value::Object(valid))
+}
+
+pub async fn refresh(app: &App, fiat: &str, ttl: i32) -> Result<()> {
+    // Expire a failed fetch before the first job retry. Successful fetches
+    // extend this token to the configured cache lifetime.
+    let lease_key = format!("refresh:{fiat}:{ttl}");
+    let owner = uuid::Uuid::now_v7().to_string();
+    let lease: bool = redis::cmd("SET")
+        .arg(&lease_key)
+        .arg(&owner)
+        .arg("NX")
+        .arg("EX")
+        .arg(15)
+        .query_async::<Option<String>>(&mut app.cache.clone())
+        .await?
+        .is_some();
+    if !lease {
+        return Ok(());
+    }
+    let base = fiat.to_ascii_lowercase();
+    let url = rate_url(std::env::var("RATE_API_URL").ok().as_deref(), &base);
+    let response = app.http.get(url).send().await?.error_for_status()?;
+    let payload = bounded_json(response, 524288).await?;
+    let prices = parse_rates(&payload, &base)?;
     let tx = app.db.begin().await?;
     market::Entity::insert(market::ActiveModel {
         fiat: Set(fiat.into()),
-        prices: Set(Value::Object(valid)),
+        prices: Set(prices),
         updated: Set(chrono::Utc::now().fixed_offset()),
     })
     .on_conflict(
@@ -221,6 +218,32 @@ pub async fn price(app: &App, fiat: &str, coin: &str, require_fresh: bool) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rate_feed_defaults_to_currency_api() {
+        let expected =
+            "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/vnd.json";
+        assert_eq!(rate_url(None, "vnd"), expected);
+        assert_eq!(rate_url(Some(""), "vnd"), expected);
+        assert_eq!(
+            rate_url(Some("https://example.org/rates/"), "vnd"),
+            "https://example.org/rates/vnd.json"
+        );
+    }
+
+    #[test]
+    fn currency_api_rates_preserve_small_quotes_and_token_variants() -> Result<()> {
+        let feed = json!({
+            "date": "2026-12-25",
+            "vnd": {"btc": 7.7871555e-10, "usdt": 0.000038631376, "usdc": "0.00003861712"}
+        });
+        let rates = parse_rates(&feed, "vnd")?;
+        assert_eq!(rates["BTC"], "0.00000000077871555");
+        assert_eq!(rates["USDT0"], "0.000038631376");
+        assert_eq!(rates["USDC.e"], "0.00003861712");
+        assert!(parse_rates(&feed, "usd").is_err());
+        Ok(())
+    }
 
     #[test]
     fn ledger_value_floors_at_48_decimal_places() {

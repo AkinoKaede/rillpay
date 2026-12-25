@@ -186,7 +186,7 @@ The contract CLI also accepts `RILLPAY_DEPLOYER_KEY_FILE`, `RILLPAY_OWNER_KEY_FI
 | `RILLPAY_HTTP_HOST`                                      | `127.0.0.1`                                     | Listening IP address. Local launchers use loopback                                                                                       |
 | `RILLPAY_HTTP_PORT`                                      | `5173`, or `17890` in development               | Listening port                                                                                                                           |
 | `RILLPAY_SWEEP_WAIT_SECS`                                | `300`                                           | How long a balance waits for others to join its sweep                                                                                    |
-| `RATE_API_URL`                                           | Coinbase. A daily public feed in local mode     | Source of automatic exchange rates. Coinbase has no price for XDAI, OKB and CELO, so set a fixed rate before you enable them             |
+| `RATE_API_URL`                                           | @fawazahmed0/currency-api via jsDelivr          | Base URL for automatic rates. RillPay appends the lowercase currency code and `.json`, for example `vnd.json`.                           |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`             | Off                                             | Cloudflare Turnstile on sign-in. Set both                                                                                                |
 | `RILLPAY_TELEGRAM_BOT_TOKEN`, `RILLPAY_TELEGRAM_CHAT_ID` | Off                                             | Fee wallet alerts in Telegram                                                                                                            |
 | `RUST_LOG`                                               | `rillpay=info`                                  | Log level                                                                                                                                |
@@ -267,7 +267,9 @@ The scan interval and the name shown in the dashboard are under **Settings** on 
 
 ## Exchange Rates
 
-Rates follow the market. Under **Treasury → Exchange Rates**, you can fix the rate of one pair and leave the others automatic. Payments keep the rate they were quoted. Deposits use the new rate from the next confirmed transfer.
+The default [currency-api feed](https://github.com/fawazahmed0/exchange-api) publishes daily rates. Prices for volatile assets can move between updates. For more frequent quotes, set `RATE_API_URL` to a compatible feed. For example, `vnd.json` should contain a `vnd` object with the number of units of each asset per Vietnamese đồng.
+
+Under **Treasury → Exchange Rates**, you can fix the rate of one pair and leave the others automatic. Set a fixed rate before enabling assets missing from the feed, such as XDAI. Payments keep the rate they were quoted. Deposits use the new rate from the next confirmed transfer.
 
 ## Fee Wallets
 
