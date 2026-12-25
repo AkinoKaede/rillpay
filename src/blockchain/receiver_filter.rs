@@ -26,7 +26,47 @@ struct Snapshot {
 
 // A scanner already has all block headers before taking its first snapshot.
 // Empty blocks need no database work. Backfills reuse one refresh for the batch.
-pub(crate) type BatchFilter = OnceCell<Option<Arc<AtomicBloomFilter>>>;
+pub(crate) type BatchFilter = OnceCell<Option<BatchSnapshot>>;
+
+pub(crate) struct BatchSnapshot {
+    known: Arc<AtomicBloomFilter>,
+    pub(crate) destinations: Arc<Destinations>,
+}
+
+// A small, fixed-size summary of destinations before filtering. A false
+// positive only costs a rescan. No transaction data is kept in memory.
+pub(crate) struct Destinations {
+    xmin: i64,
+    addresses: AtomicBloomFilter,
+}
+
+impl Destinations {
+    // Include transactions that were in flight at preview time. Unrelated
+    // registrations on this or another network need not invalidate a batch.
+    pub(crate) async fn changed(db: &DatabaseConnection, batches: &[&Self]) -> Result<bool> {
+        let Some(xmin) = batches.iter().map(|batch| batch.xmin).min() else {
+            return Ok(false);
+        };
+        let mut rows = db
+            .stream_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT address, registered_xid FROM receivers WHERE registered_xid >= $1",
+                [xmin.into()],
+            ))
+            .await?;
+        while let Some(row) = rows.try_next().await? {
+            let address: Address = row.try_get("", "address")?;
+            let xid: i64 = row.try_get("", "registered_xid")?;
+            if batches
+                .iter()
+                .any(|batch| xid >= batch.xmin && batch.addresses.contains(&address.0))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
 
 impl ReceiverFilter {
     pub async fn retain(
@@ -40,7 +80,13 @@ impl ReceiverFilter {
         }
         let filter = batch.get_or_init(|| async {
             match self.refresh(db).await {
-                Ok(filter) => Some(filter),
+                Ok((known, xmin)) => Some(BatchSnapshot {
+                    known,
+                    destinations: Arc::new(Destinations {
+                        xmin,
+                        addresses: AtomicBloomFilter::with_num_bits(8192).hashes(4),
+                    }),
+                }),
                 Err(error) => {
                     tracing::warn!(%error, "Receiver filter unavailable, using exact address lookup");
                     None
@@ -48,25 +94,28 @@ impl ReceiverFilter {
             }
         }).await;
         if let Some(filter) = filter {
-            events.retain(|event| filter.contains(&event.address));
+            events.retain(|event| {
+                filter.destinations.addresses.insert(&event.address);
+                filter.known.contains(&event.address)
+            });
         }
     }
 
-    async fn refresh(&self, db: &DatabaseConnection) -> Result<Arc<AtomicBloomFilter>> {
+    async fn refresh(&self, db: &DatabaseConnection) -> Result<(Arc<AtomicBloomFilter>, i64)> {
         let requested = Instant::now();
         let mut state = self.state.lock().await;
         if let Some(snapshot) = state.as_mut() {
             // A concurrent chain may have started a newer read while we waited.
             if snapshot.started > requested {
-                return Ok(snapshot.bloom.clone());
+                return Ok((snapshot.bloom.clone(), snapshot.xmin));
             }
             if snapshot.inserted < snapshot.capacity {
                 snapshot.extend(db).await?;
-                return Ok(snapshot.bloom.clone());
+                return Ok((snapshot.bloom.clone(), snapshot.xmin));
             }
         }
         let snapshot = Snapshot::build(db).await?;
-        let bloom = snapshot.bloom.clone();
+        let bloom = (snapshot.bloom.clone(), snapshot.xmin);
         *state = Some(snapshot);
         Ok(bloom)
     }

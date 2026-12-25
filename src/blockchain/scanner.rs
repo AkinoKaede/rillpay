@@ -1,6 +1,9 @@
+mod preview;
+
 use super::confirmations::{self, Policy};
 use super::rpc::{
-    BLOCK_UNAVAILABLE, batch_logs, block_number, blocks, corroborate, log_filter, rpc,
+    BLOCK_UNAVAILABLE, RpcValue, batch_logs, block_number, blocks, corroborate, log_filter, rpc,
+    scan_rpc,
 };
 use super::{
     decoder::{Direction, Movement, native_event, number, token_events},
@@ -8,14 +11,20 @@ use super::{
     receiver_filter::BatchFilter,
 };
 use crate::{App, field, storage};
-use alloy::providers::{Provider, ProviderBuilder, WsConnect};
+use alloy::{
+    primitives::{Bloom, BloomInput},
+    providers::{Provider, ProviderBuilder, WsConnect},
+    sol_types::SolEvent,
+};
 use anyhow::{Context, Result, bail, ensure};
+use preview::PreviewCache;
 use sea_orm::{
     ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect, Set,
     sea_query::{Expr, OnConflict},
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
-use serde_json::{Value, json};
+use serde_json::json;
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value};
 use std::{collections::BTreeSet, time::Duration};
 use storage::bytes::Bytes32;
 use storage::entity::{
@@ -33,27 +42,12 @@ pub(super) fn default_interval(live: bool) -> Duration {
     if live { LIVE_INTERVAL } else { POLL_INTERVAL }
 }
 
-async fn collect_logs(
-    app: &App,
-    chain: i32,
-    block: &Value,
-    events: &mut Vec<Movement>,
-) -> Result<()> {
-    // An empty bloom proves that a local block has no Transfer or Swept log. Some real
-    // networks, such as Avalanche, report an empty bloom for blocks that do have logs.
-    if !app.networks.live
-        && let Some(bloom) = block["logsBloom"]
-            .as_str()
-            .and_then(|s| s.strip_prefix("0x"))
-        && bloom.len() == 512
-        && bloom.bytes().all(|b| b == b'0')
-    {
-        return Ok(());
-    }
-    // Include unregistered ERC-20 contracts in backfills as well as live receipts.
-    let logs = rpc(app, chain, "eth_getLogs", log_filter(block)).await?;
-    let deployment = &app.networks.get(chain)?.deployment;
-    token_events(field(deployment, "deployer")?, &logs, events)
+// A few live networks report an empty bloom even when the block has logs.
+fn local_empty_bloom(block: &Value) -> bool {
+    block["logsBloom"]
+        .as_str()
+        .and_then(|s| s.strip_prefix("0x"))
+        .is_some_and(|s| s.len() == 512 && s.bytes().all(|b| b == b'0'))
 }
 
 fn verified_receipts<'a>(block: &Value, receipts: &'a Value) -> Result<&'a [Value]> {
@@ -63,7 +57,7 @@ fn verified_receipts<'a>(block: &Value, receipts: &'a Value) -> Result<&'a [Valu
     for (tx, receipt) in transactions.iter().zip(receipts) {
         ensure!(
             receipt["blockHash"] == block["hash"]
-                && receipt["transactionHash"] == field(tx, "hash")?,
+                && receipt["transactionHash"] == tx.field("hash")?,
             "CHAIN_REORG"
         );
         ensure!(
@@ -74,48 +68,83 @@ fn verified_receipts<'a>(block: &Value, receipts: &'a Value) -> Result<&'a [Valu
     Ok(receipts)
 }
 
+fn filtered_events(deployer: &str, block: &Value, logs: &Value) -> Result<Vec<Movement>> {
+    let transactions = block["transactions"].as_array().context("RPC_ERROR")?;
+    let rows = logs.as_array().context("RPC_ERROR")?;
+    // Some nodes silently return [] when their log index lags the block.
+    // A positive bloom is only a hint, so check the receipts in this case.
+    if rows.is_empty()
+        && let Some(bloom) = block["logsBloom"]
+            .as_str()
+            .and_then(|value| value.parse::<Bloom>().ok())
+        && [
+            super::rpc::Transfer::SIGNATURE_HASH,
+            super::rpc::Swept::SIGNATURE_HASH,
+        ]
+        .iter()
+        .any(|topic| bloom.contains_input(BloomInput::Raw(topic.as_slice())))
+    {
+        bail!("INCOMPLETE_LOGS");
+    }
+    for log in rows {
+        let position = usize::try_from(number(&log["transactionIndex"])?)?;
+        let tx = transactions.get(position).context("INCOMPLETE_BLOCK")?;
+        ensure!(
+            log["blockHash"] == block["hash"]
+                && log["removed"] != true
+                && tx.field("hash")? == log.field("transactionHash")?,
+            "RPC_ERROR"
+        );
+    }
+    let mut events = Vec::new();
+    token_events(deployer, logs, &mut events)?;
+    Ok(events)
+}
+
 async fn match_events(
     app: &App,
     filter: &BatchFilter,
     chain: i32,
     block: &Value,
-    receipts: Option<&Value>,
     logs: Option<&Value>,
 ) -> Result<Vec<Matched>> {
-    let mut events = Vec::new();
     let transactions = block["transactions"].as_array().context("RPC_ERROR")?;
-    // Block receipts are an optimization. If they do not match the block, for example
-    // because another node answered, read the logs by block hash instead.
-    let receipts = receipts.and_then(|r| verified_receipts(block, r).ok());
-    if let Some(verified) = receipts {
-        for (tx, receipt) in transactions.iter().zip(verified) {
-            if receipt["status"] == "0x1" {
+    let deployer = field(&app.networks.get(chain)?.deployment, "deployer")?;
+    let filtered = if let Some(logs) = logs {
+        filtered_events(deployer, block, logs)
+    } else if !app.networks.live && local_empty_bloom(block) {
+        Ok(Vec::new())
+    } else {
+        scan_rpc(app, chain, "eth_getLogs", log_filter(block))
+            .await
+            .and_then(|logs| filtered_events(deployer, block, &logs))
+    };
+    // Only download whole-block receipts when the narrower request failed.
+    // Discard partial decoding before changing sources.
+    let (mut events, have_receipts) = match filtered {
+        Ok(mut events) => {
+            for tx in transactions {
                 native_event(tx, &mut events)?;
             }
+            (events, false)
         }
-        for receipt in verified {
-            if receipt["status"] == "0x1" {
-                token_events(
-                    field(&app.networks.get(chain)?.deployment, "deployer")?,
-                    &receipt["logs"],
-                    &mut events,
-                )?;
+        Err(error) => {
+            tracing::debug!(chain, %error, "Falling back to block receipts");
+            let receipts =
+                scan_rpc(app, chain, "eth_getBlockReceipts", json!([block["number"]])).await?;
+            let mut events = Vec::new();
+            for (tx, receipt) in transactions
+                .iter()
+                .zip(verified_receipts(block, &receipts)?)
+            {
+                if receipt["status"] == "0x1" {
+                    native_event(tx, &mut events)?;
+                    token_events(deployer, &receipt["logs"], &mut events)?;
+                }
             }
+            (events, true)
         }
-    } else {
-        for tx in transactions {
-            native_event(tx, &mut events)?;
-        }
-        if let Some(logs) = logs {
-            token_events(
-                field(&app.networks.get(chain)?.deployment, "deployer")?,
-                logs,
-                &mut events,
-            )?;
-        } else {
-            collect_logs(app, chain, block, &mut events).await?;
-        }
-    }
+    };
     app.receiver_filter
         .retain(&app.db, filter, &mut events)
         .await;
@@ -123,12 +152,16 @@ async fn match_events(
     let mut matches = Vec::new();
     for batch in events.chunks(256) {
         for event in ingestion::match_batch(&app.db, batch).await? {
-            if receipts.is_none() && event.movement.idx == -1 {
+            if !have_receipts && event.movement.idx == -1 {
                 let hash = event.movement.tx;
                 let r = rpc(app, chain, "eth_getTransactionReceipt", json!([hash])).await?;
                 ensure!(
-                    r["blockHash"] == block["hash"] && r["transactionHash"] == json!(hash),
+                    r["blockHash"] == block.field("hash")? && r["transactionHash"] == json!(hash),
                     "CHAIN_REORG"
+                );
+                ensure!(
+                    matches!(r["status"].as_str(), Some("0x0" | "0x1")),
+                    "RPC_ERROR"
                 );
                 if r["status"] != "0x1" {
                     continue;
@@ -170,55 +203,12 @@ async fn advance(
     Ok(())
 }
 
-async fn scan_batch(
+async fn scan_events(
     app: &App,
     chain: i32,
-    cursor: &mut Option<cursor_state::Model>,
-    head: i64,
-    policy: &Policy,
-    preview: bool,
-) -> Result<()> {
-    let start_block = app.networks.get(chain)?.start_block;
-    let first = cursor.as_ref().map_or(start_block, |c| c.height + 1);
-    // For a live head fetch execution results alongside the block. Backfills and
-    // nodes without block receipts use filtered logs and matched native receipts.
-    let (batch, receipts) = tokio::join!(blocks(app, chain, first, head), async {
-        if first != head {
-            return None;
-        }
-        rpc(
-            app,
-            chain,
-            "eth_getBlockReceipts",
-            json!([format!("0x{first:x}")]),
-        )
-        .await
-        .ok()
-        .filter(Value::is_array)
-    });
-    let batch = batch?;
-    let last = first + batch.len() as i64 - 1;
-    let mut parent = cursor.as_ref().map(|c| c.hash);
-    let mut headers = Vec::with_capacity(batch.len());
-    for (height, block) in (first..=last).zip(&batch) {
-        ensure!(number(&block["number"])? == height, "RPC_ERROR");
-        ensure!(
-            parent.is_none_or(|hash| block["parentHash"] == json!(hash)),
-            "CHAIN_REORG"
-        );
-        let hash: Bytes32 = field(block, "hash")?.parse()?;
-        parent = Some(hash);
-        let observed = number(&block["timestamp"])?;
-        headers.push((
-            cursor_state::Model {
-                chain,
-                height,
-                hash,
-            },
-            observed,
-        ));
-    }
-    let filter = BatchFilter::new();
+    batch: &[Value],
+    filter: &BatchFilter,
+) -> Result<Vec<Vec<Matched>>> {
     // Networks with several blocks a second outrun one hosted log query at a time.
     let width = if app.networks.live { 8 } else { 1 };
     let mut matched = Vec::with_capacity(batch.len());
@@ -233,15 +223,75 @@ async fn scan_batch(
         let reads = group.iter().enumerate().map(|(index, block)| {
             match_events(
                 app,
-                &filter,
+                filter,
                 chain,
                 block,
-                receipts.as_ref(),
                 logs.as_ref().map(|rows| &rows[index]),
             )
         });
         matched.extend(futures_util::future::try_join_all(reads).await?);
     }
+    Ok(matched)
+}
+
+enum Scan<'a> {
+    Preview,
+    Settle { checked_tip: Option<&'a Value> },
+}
+
+async fn scan_batch(
+    app: &App,
+    chain: i32,
+    cursor: &mut Option<cursor_state::Model>,
+    head: i64,
+    policy: &Policy,
+    cache: &mut PreviewCache,
+    scan: Scan<'_>,
+) -> Result<()> {
+    let start_block = app.networks.get(chain)?.start_block;
+    let first = cursor.as_ref().map_or(start_block, |c| c.height + 1);
+    let preview = matches!(scan, Scan::Preview);
+    let cached = match scan {
+        Scan::Preview => None,
+        Scan::Settle { checked_tip } => {
+            cache
+                .confirmed(app, chain, first, head, checked_tip)
+                .await?
+        }
+    };
+    let reused = cached.is_some();
+    let batch = match cached {
+        Some(headers) => headers,
+        None => blocks(app, chain, first, head, true).await?,
+    };
+    let last = first + batch.len() as i64 - 1;
+    let mut parent = cursor.as_ref().map(|c| c.hash);
+    let mut headers = Vec::with_capacity(batch.len());
+    for (height, block) in (first..=last).zip(&batch) {
+        ensure!(number(&block["number"])? == height, "RPC_ERROR");
+        ensure!(
+            parent.is_none_or(|hash| block["parentHash"] == hash.to_string()),
+            "CHAIN_REORG"
+        );
+        let hash: Bytes32 = block.field("hash")?.parse()?;
+        parent = Some(hash);
+        let observed = number(&block["timestamp"])?;
+        headers.push((
+            cursor_state::Model {
+                chain,
+                height,
+                hash,
+            },
+            observed,
+        ));
+    }
+    let filter = BatchFilter::new();
+    // Cached payments go through the same corroborate / take path as manual submissions.
+    let matched = if reused {
+        (0..batch.len()).map(|_| Vec::new()).collect()
+    } else {
+        scan_events(app, chain, &batch, &filter).await?
+    };
     let mut observations: Vec<_> = headers
         .into_iter()
         .zip(matched)
@@ -272,7 +322,7 @@ async fn scan_batch(
                 }
             }
             let payments: Vec<_> = payments.iter().collect();
-            corroborate(app, chain, &json!(block.hash), &payments).await?;
+            corroborate(app, chain, &json!(block.hash), &payments, reused).await?;
             vetted.extend(payments.iter().map(|m| (m.tx, m.idx)));
         }
         let incoming = observations
@@ -348,6 +398,11 @@ async fn scan_batch(
             .increment(batch.len() as u64);
     }
     tx.commit().await?;
+    if preview {
+        cache.remember(&batch, &filter)?;
+    } else {
+        cache.discard_through(last);
+    }
     *cursor = Some(next);
     Ok(())
 }
@@ -462,7 +517,7 @@ pub(crate) async fn initialize_cursor(app: &App, chain: i32) -> Result<()> {
         .map_or(app.networks.get(chain)?.start_block - 1, |c| c.height);
     ensure!(ready > 0 && ready >= last, BLOCK_UNAVAILABLE);
     let boundary = if height > last {
-        let block = rpc(
+        let block = scan_rpc(
             app,
             chain,
             "eth_getBlockByNumber",
@@ -472,7 +527,7 @@ pub(crate) async fn initialize_cursor(app: &App, chain: i32) -> Result<()> {
         Some(cursor_state::Model {
             chain,
             height,
-            hash: field(&block, "hash")?.parse()?,
+            hash: block.field("hash")?.parse()?,
         })
     } else {
         None
@@ -498,6 +553,22 @@ pub(crate) async fn initialize_cursor(app: &App, chain: i32) -> Result<()> {
     Ok(())
 }
 
+// Even a stationary tip can be replaced. Throttle only idle polls, and
+// always refresh before extending the window or settling a new block.
+fn needs_tip_check(
+    previous: &Option<(cursor_state::Model, std::time::Instant)>,
+    tip: &cursor_state::Model,
+    head: i64,
+    ready: i64,
+    settled: i64,
+) -> bool {
+    head != tip.height
+        || ready > settled
+        || !previous
+            .as_ref()
+            .is_some_and(|(last, at)| last == tip && at.elapsed() < Duration::from_secs(5))
+}
+
 async fn follow(app: &App, chain: i32, heads: &mut watch::Receiver<i64>) -> Result<()> {
     initialize_cursor(app, chain).await?;
     let mut cursor = cursor_state::Entity::find_by_id(chain).one(&app.db).await?;
@@ -506,23 +577,48 @@ async fn follow(app: &App, chain: i32, heads: &mut watch::Receiver<i64>) -> Resu
     let live = app.networks.live;
     let mine = !live && std::env::var("RILLPAY_MINE_PENDING").as_deref() == Ok("1");
     let origin = app.networks.get(chain)?.start_block - 1;
+    let mut cache = PreviewCache::default();
+    let mut last_check = None;
     loop {
         heads.changed().await?;
         let head = *heads.borrow_and_update();
         let policy = Policy::load(&app.db, chain).await?;
         let settled = cursor.as_ref().map_or(0, |c| c.height);
         let mut seen = policy.seen.clone().filter(|c| c.height > settled);
-        if let Some(tip) = &seen {
-            let canonical = rpc(
-                app,
-                chain,
-                "eth_getBlockByNumber",
-                json!([format!("0x{:x}", tip.height), false]),
-            )
-            .await?;
+        cache.sync(&policy);
+        let (ready, final_header) = match policy
+            .ready_with_header(app, chain, head, Some(settled))
+            .await
+        {
+            Ok(boundary) => boundary,
+            Err(e) => {
+                tracing::warn!(chain,%e,"Waiting for finality");
+                (settled, None)
+            }
+        };
+        let mut checked_tip = None;
+        if let Some(tip) = &seen
+            && needs_tip_check(&last_check, tip, head, ready, settled)
+        {
+            let canonical = if let Some(header) = &final_header
+                && number(&header["number"])? == tip.height
+            {
+                header
+            } else {
+                checked_tip = Some(
+                    scan_rpc(
+                        app,
+                        chain,
+                        "eth_getBlockByNumber",
+                        json!([format!("0x{:x}", tip.height), false]),
+                    )
+                    .await?,
+                );
+                checked_tip.as_ref().context(BLOCK_UNAVAILABLE)?
+            };
             // A node that is behind does not know the tip yet. That is not a reorg.
             ensure!(!live || canonical.is_object(), BLOCK_UNAVAILABLE);
-            if canonical["hash"] != json!(tip.hash) {
+            if canonical["hash"] != tip.hash.to_string() {
                 // The unsettled window can be rebuilt without reversing any ledger entries.
                 let tx = app.db.begin().await?;
                 ensure!(policy.lock(&tx, chain).await? == settled, "CURSOR_CONFLICT");
@@ -540,25 +636,46 @@ async fn follow(app: &App, chain: i32, heads: &mut watch::Receiver<i64>) -> Resu
                 .await?;
                 tx.commit().await?;
                 seen = None;
+                cache = PreviewCache::default();
+                cache.sync(&policy);
+                last_check = None;
+            } else {
+                last_check = Some((tip.clone(), std::time::Instant::now()));
             }
         }
-        let ready = match policy.ready(app, chain, head).await {
-            Ok(height) => height,
-            Err(e) => {
-                tracing::warn!(chain,%e,"Waiting for finality");
-                settled
-            }
-        };
         // cursor_state tracks settled blocks only. A second pass exposes live receipts
         // without making unconfirmed funds available to the ledger or sweeper.
         while cursor.as_ref().map_or(origin, |c| c.height) < ready {
-            scan_batch(app, chain, &mut cursor, ready, &policy, false).await?;
+            scan_batch(
+                app,
+                chain,
+                &mut cursor,
+                ready,
+                &policy,
+                &mut cache,
+                Scan::Settle {
+                    checked_tip: final_header.as_ref().or(checked_tip.as_ref()),
+                },
+            )
+            .await?;
         }
         if seen.as_ref().is_none_or(|c| c.height <= ready) {
             seen = cursor.clone();
         }
         while seen.as_ref().map_or(origin, |c| c.height) < head {
-            scan_batch(app, chain, &mut seen, head, &policy, true).await?;
+            scan_batch(
+                app,
+                chain,
+                &mut seen,
+                head,
+                &policy,
+                &mut cache,
+                Scan::Preview,
+            )
+            .await?;
+            if let Some(tip) = &seen {
+                last_check = Some((tip.clone(), std::time::Instant::now()));
+            }
         }
         lag.set((head - seen.as_ref().map_or(origin, |c| c.height)).max(0) as f64);
         if mine && policy.pending && last_mined.elapsed() >= Duration::from_secs(1) {
@@ -605,6 +722,37 @@ async fn run(app: &App, chain: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sonic_rs::json;
+
+    #[test]
+    fn repeated_head_can_only_skip_recent_idle_checks() {
+        let tip = cursor_state::Model {
+            chain: 56,
+            height: 100,
+            hash: Bytes32(alloy::primitives::B256::ZERO),
+        };
+        let now = std::time::Instant::now();
+        let last = Some((tip.clone(), now));
+        assert!(!needs_tip_check(&last, &tip, 100, 90, 90));
+        assert!(needs_tip_check(&last, &tip, 101, 90, 90));
+        assert!(needs_tip_check(&last, &tip, 100, 91, 90));
+        let old = Some((tip.clone(), now - Duration::from_secs(6)));
+        assert!(needs_tip_check(&old, &tip, 100, 90, 90));
+    }
+
+    #[test]
+    fn invalid_log_evidence_requires_receipt_fallback() {
+        let mut block = json!({"hash":"block", "transactions":[{"hash":"tx"}]});
+        let logs = json!([{"blockHash":"block","transactionIndex":"0x0","transactionHash":"other","topics":[]}]);
+        assert!(filtered_events("", &block, &logs).is_err());
+        assert!(filtered_events("", &block, &json!([])).is_ok());
+        let mut bloom = Bloom::default();
+        bloom.accrue(BloomInput::Raw(
+            crate::blockchain::rpc::Transfer::SIGNATURE_HASH.as_slice(),
+        ));
+        block["logsBloom"] = json!(bloom);
+        assert!(filtered_events("", &block, &json!([])).is_err());
+    }
 
     #[test]
     fn block_receipts_must_cover_the_same_transactions_and_fork() {

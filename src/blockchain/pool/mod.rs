@@ -23,7 +23,7 @@ use std::{
     sync::{LazyLock, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
-pub use transport::local_read;
+pub(crate) use transport::local_read;
 
 pub fn key(path: &std::path::Path) -> Result<LessSafeKey> {
     use std::{io::Write, os::unix::fs::OpenOptionsExt};

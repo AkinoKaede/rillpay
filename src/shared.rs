@@ -33,11 +33,19 @@ pub fn key() -> String {
     B64.encode(rand::random::<[u8; 32]>())
 }
 pub fn field<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
-    v[k].as_str()
+    checked_field(v[k].as_str())
+}
+pub(crate) fn checked_field(value: Option<&str>) -> Result<&str> {
+    value
         .filter(|s| !s.is_empty() && s.len() <= 4096)
         .context("INVALID_INPUT")
 }
-pub async fn bounded_json(mut response: reqwest::Response, max: usize) -> Result<Value> {
+pub async fn bounded_json(response: reqwest::Response, max: usize) -> Result<Value> {
+    Ok(serde_json::from_slice(
+        &bounded_bytes(response, max).await?,
+    )?)
+}
+pub(crate) async fn bounded_bytes(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     // Request URLs can contain credentials, so errors never carry them.
     while let Some(chunk) = response
@@ -48,7 +56,7 @@ pub async fn bounded_json(mut response: reqwest::Response, max: usize) -> Result
         ensure!(bytes.len() + chunk.len() <= max, "RESPONSE_TOO_LARGE");
         bytes.extend_from_slice(&chunk);
     }
-    Ok(serde_json::from_slice(&bytes)?)
+    Ok(bytes)
 }
 
 #[cfg(test)]

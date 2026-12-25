@@ -1,11 +1,10 @@
-use super::rpc::{Swept, Transfer};
-use crate::field;
+use super::rpc::{RpcValue, Swept, Transfer};
 use alloy::{
     primitives::{Address, B256, U256, hex},
     sol_types::SolEvent,
 };
 use anyhow::{Context, Result};
-use serde_json::{Value, json};
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Direction {
@@ -24,28 +23,28 @@ pub struct Movement {
     pub position: i64,
 }
 
-pub(crate) fn number(v: &Value) -> Result<i64> {
+pub(crate) fn number(v: &impl RpcValue) -> Result<i64> {
     Ok(i64::from_str_radix(
-        v.as_str().context("RPC_ERROR")?.trim_start_matches("0x"),
+        v.text().context("RPC_ERROR")?.trim_start_matches("0x"),
         16,
     )?)
 }
-fn address(topic: &Value) -> Result<Address> {
-    let bytes = topic.as_str().context("RPC_ERROR")?.parse::<B256>()?;
+fn address(topic: &impl RpcValue) -> Result<Address> {
+    let bytes = topic.text().context("RPC_ERROR")?.parse::<B256>()?;
     Ok(Address::from_slice(&bytes[12..]))
 }
-pub(super) fn native_event(tx: &Value, events: &mut Vec<Movement>) -> Result<()> {
-    if tx["to"] == Value::Null || tx["value"] == "0x0" {
+pub(super) fn native_event(tx: &impl RpcValue, events: &mut Vec<Movement>) -> Result<()> {
+    if tx["to"].null() || tx["value"].text() == Some("0x0") {
         return Ok(());
     }
-    let to: Address = field(tx, "to")?.parse()?;
-    let units: U256 = field(tx, "value")?.parse()?;
+    let to: Address = tx.field("to")?.parse()?;
+    let units: U256 = tx.field("value")?.parse()?;
     if !units.is_zero() {
         events.push(Movement {
             address: to,
             contract: Address::ZERO,
             units,
-            tx: field(tx, "hash")?.parse()?,
+            tx: tx.field("hash")?.parse()?,
             idx: -1,
             direction: Direction::Incoming,
             position: number(&tx["transactionIndex"])?,
@@ -53,20 +52,26 @@ pub(super) fn native_event(tx: &Value, events: &mut Vec<Movement>) -> Result<()>
     }
     Ok(())
 }
-pub(super) fn token_events(deployer: &str, logs: &Value, events: &mut Vec<Movement>) -> Result<()> {
-    for log in logs.as_array().context("RPC_ERROR")? {
-        let topics = log["topics"].as_array().context("RPC_ERROR")?;
-        let [signature, first, second] = topics.as_slice() else {
+pub(super) fn token_events(
+    deployer: &str,
+    logs: &impl RpcValue,
+    events: &mut Vec<Movement>,
+) -> Result<()> {
+    static SWEPT: LazyLock<String> = LazyLock::new(|| Swept::SIGNATURE_HASH.to_string());
+    static TRANSFER: LazyLock<String> = LazyLock::new(|| Transfer::SIGNATURE_HASH.to_string());
+    for log in logs.items().context("RPC_ERROR")? {
+        let topics = log["topics"].items().context("RPC_ERROR")?;
+        let [signature, first, second] = topics else {
             continue;
         };
-        let outgoing = *signature == json!(Swept::SIGNATURE_HASH)
-            && field(log, "address")?.eq_ignore_ascii_case(deployer);
-        if !outgoing && *signature != json!(Transfer::SIGNATURE_HASH) {
+        let outgoing = signature.text() == Some(SWEPT.as_str())
+            && log.field("address")?.eq_ignore_ascii_case(deployer);
+        if !outgoing && signature.text() != Some(TRANSFER.as_str()) {
             continue;
         }
         // Anyone can emit this signature with data of any length. Skip it rather than
         // fail, or one hostile contract could stop the scan of a public network.
-        let data = log["data"].as_str().context("RPC_ERROR")?;
+        let data = log["data"].text().context("RPC_ERROR")?;
         if data.len() != if outgoing { 130 } else { 66 } {
             continue;
         }
@@ -79,13 +84,13 @@ pub(super) fn token_events(deployer: &str, logs: &Value, events: &mut Vec<Moveme
         let (receiver, contract) = if outgoing {
             (address(first)?, address(second)?)
         } else {
-            (address(second)?, field(log, "address")?.parse()?)
+            (address(second)?, log.field("address")?.parse()?)
         };
         events.push(Movement {
             address: receiver,
             contract,
             units,
-            tx: field(log, "transactionHash")?.parse()?,
+            tx: log.field("transactionHash")?.parse()?,
             idx: i32::try_from(number(&log["logIndex"])?)?,
             direction: if outgoing {
                 Direction::Swept
@@ -101,6 +106,7 @@ pub(super) fn token_events(deployer: &str, logs: &Value, events: &mut Vec<Moveme
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn hostile_transfer_data_is_skipped_without_hiding_real_transfers() {
@@ -119,5 +125,10 @@ mod tests {
         token_events(&Address::ZERO.to_string(), &logs, &mut events).unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!((events[0].idx, events[0].units), (2, U256::from(5)));
+
+        let scan_logs = sonic_rs::Value::parse(&serde_json::to_vec(&logs).unwrap()).unwrap();
+        let mut scanned = Vec::new();
+        token_events(&Address::ZERO.to_string(), &scan_logs, &mut scanned).unwrap();
+        assert_eq!(scanned, events);
     }
 }

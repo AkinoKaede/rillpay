@@ -6,7 +6,7 @@ use crate::{
     blockchain::{
         decoder::{Direction, Movement},
         ingestion::{self, Matched},
-        receiver_filter::BatchFilter,
+        receiver_filter::{BatchFilter, Destinations},
     },
     bootstrap::context,
     client_ip::ClientIp,
@@ -293,7 +293,18 @@ async fn check_receiver_filter(
     app.receiver_filter.retain(db, &batch, &mut newer).await;
     assert!(matches!(batch.get(), Some(Some(_))));
     assert_eq!(newer.len(), 1);
+    let pending_batch = BatchFilter::new();
+    let mut pending = vec![movement(Address::repeat_byte(0x11))];
+    app.receiver_filter
+        .retain(db, &pending_batch, &mut pending)
+        .await;
+    let preview = pending_batch.get().and_then(Option::as_ref).unwrap();
+    let destinations = [preview.destinations.as_ref()];
+    assert!(!Destinations::changed(db, &destinations).await?);
+    // A destination that missed the initial receiver lookup must still
+    // invalidate the preview when its earlier transaction commits.
     first.commit().await?;
+    assert!(Destinations::changed(db, &destinations).await?);
     let mut both = vec![movement(Address::repeat_byte(0x11)), newer.remove(0)];
     // A failed refresh must pass the entire batch through, even addresses
     // definitely absent from the old snapshot. The next batch must retry.

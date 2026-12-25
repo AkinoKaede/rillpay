@@ -105,10 +105,12 @@ pub async fn summary(app: &App, application_id: &str, d: &Value) -> Result<Value
     // independently of the paginated order and transfer feeds.
     use receiver_observations::Column as Observation;
     use sea_orm::PaginatorTrait;
+    // Unsolicited tokens stay in the payment history without triggering a dashboard alert.
     let mut review = receiver_observations::Entity::find()
         .filter(Observation::ApplicationId.eq(application_id))
         .filter(Observation::Observed.gte(start))
         .filter(Observation::Observed.lt(end))
+        .filter(Observation::Reason.is_not_in(["unknown_asset", "asset_disabled"]))
         .count(&db)
         .await?;
     {

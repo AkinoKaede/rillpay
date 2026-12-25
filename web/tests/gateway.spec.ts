@@ -3,6 +3,7 @@ import { apiPort, devnets, origin } from "../../scripts/local-ports.ts";
 import type { Asset } from "../src/lib/types";
 import { client, ready } from "@serenity-kit/opaque";
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const backend = `http://127.0.0.1:${apiPort}`;
 
@@ -94,7 +95,11 @@ test("A shared receiver credits each transfer once across network and address ch
     expect(reply.error).toBeUndefined();
     return reply.result;
   };
-  const send = async (asset: Asset, receiver: string, amount: string) => {
+  const send = async (
+    asset: Pick<Asset, "chain" | "contract" | "decimals">,
+    receiver: string,
+    amount: string,
+  ) => {
     const [from] = await anvil(asset.chain, "eth_accounts", []);
     const [whole, fraction = ""] = amount.split(".");
     const units = BigInt(whole + fraction.padEnd(asset.decimals, "0")).toString(
@@ -1169,13 +1174,50 @@ test("A shared receiver credits each transfer once across network and address ch
     ]);
   });
 
-  await test.step("Direct payments preserve disabled and unpriced amounts for review", async () => {
+  await test.step("Only the unpriced payment needs dashboard review", async () => {
     const order = await post("/api/admin/v1/create", {
       amount: "10",
       fiat: "ETH",
     });
     const path = "/api/checkout/v1/" + order.token;
     const { quote } = await post(path, { asset: "1-ETH" });
+    const period = {
+      start: new Date(Date.now() - 86400000).toISOString(),
+      end: new Date(Date.now() + 3600000).toISOString(),
+    };
+    const reviewCount = async () =>
+      (await post("/api/admin/v1/dashboard", period)).review;
+    const before = await reviewCount();
+
+    // Deploy a token outside the gateway's asset list.
+    const artifact = new URL(
+      "../../contracts/out/FeeTestToken.json",
+      import.meta.url,
+    );
+    const { evm } = JSON.parse(readFileSync(artifact, "utf8"));
+    const [from] = await anvil(1, "eth_accounts", []);
+    const deploy = await anvil(1, "eth_sendTransaction", [
+      { from, data: "0x" + evm.bytecode.object },
+    ]);
+    const { contractAddress } = await anvil(1, "eth_getTransactionReceipt", [
+      deploy,
+    ]);
+    const unknown = await send(
+      { chain: 1, contract: contractAddress, decimals: 6 },
+      quote.address,
+      "3",
+    );
+    const reviews = async () =>
+      (
+        await post("/api/admin/v1/overview", {
+          search_payments: true,
+          filter: { id: order.id, status: "review" },
+        })
+      ).transfers;
+    await expect
+      .poll(reviews)
+      .toMatchObject([{ tx: unknown, reason: "unknown_asset" }]);
+    expect(await reviewCount()).toBe(before);
     for (const [id, reason] of [
       ["1-DAI", "asset_disabled"],
       ["8453-USDC", "unpriced"],
@@ -1197,7 +1239,11 @@ test("A shared receiver credits each transfer once across network and address ch
       expect(
         await post(path + "/transactions", { tx, chain_id: asset.chain }),
       ).toMatchObject({ status: "review" });
+      expect(await reviewCount()).toBe(
+        before + (reason === "unpriced" ? 1 : 0),
+      );
     }
+    expect(await reviews()).toHaveLength(3);
     expect((await post(path)).order.paid).toBe("0");
   });
 

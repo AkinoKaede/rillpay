@@ -145,7 +145,7 @@ pub async fn verify_order(
     );
     if height <= ready {
         let payments: Vec<_> = matches.iter().map(|event| &event.movement).collect();
-        super::rpc::corroborate(app, chain, &block["hash"], &payments).await?;
+        super::rpc::corroborate(app, chain, &block["hash"], &payments, false).await?;
         ingestion::refresh_rates(app, [order].into()).await?;
     }
     let settled = policy.lock(db, chain).await?;

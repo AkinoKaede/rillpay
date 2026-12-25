@@ -1,7 +1,7 @@
 use super::{
     decoder::{Direction, number},
     ingestion::Matched,
-    rpc::rpc,
+    rpc::scan_rpc,
 };
 use crate::{
     App, field, networks,
@@ -20,6 +20,7 @@ use sea_orm::{
     sea_query::{Expr, Func, OnConflict, Query},
 };
 use serde_json::{Value, json};
+use sonic_rs::JsonValueTrait;
 
 pub async fn seed(db: &impl ConnectionTrait) -> Result<()> {
     let rows = networks::CATALOG
@@ -117,10 +118,22 @@ impl Policy {
     }
 
     pub async fn ready(&self, app: &App, chain: i32, head: i64) -> Result<i64> {
+        Ok(self.ready_with_header(app, chain, head, None).await?.0)
+    }
+
+    // The scanner can use this same numbered response for its canonical
+    // hash check. Tagged finality still needs a fresh sample on every poll.
+    pub(crate) async fn ready_with_header(
+        &self,
+        app: &App,
+        chain: i32,
+        head: i64,
+        settled: Option<i64>,
+    ) -> Result<(i64, Option<sonic_rs::Value>)> {
         if self.mode == "confirmations" {
-            return Ok(confirmed_height(head, self.depth));
+            return Ok((confirmed_height(head, self.depth), None));
         }
-        let block = rpc(
+        let block = scan_rpc(
             app,
             chain,
             "eth_getBlockByNumber",
@@ -128,8 +141,13 @@ impl Policy {
         )
         .await?;
         let height = number(&block["number"])?;
-        ensure!(height >= 0 && block["hash"].is_string(), "RPC_ERROR");
-        let canonical = rpc(
+        ensure!(height >= 0 && block["hash"].is_str(), "RPC_ERROR");
+        // The tagged height can move independently of the head. A repeated
+        // boundary cannot release new funds, so it needs no numbered read.
+        if settled.is_some_and(|cursor| height.min(head) <= cursor) {
+            return Ok((height.min(head), None));
+        }
+        let canonical = scan_rpc(
             app,
             chain,
             "eth_getBlockByNumber",
@@ -138,7 +156,7 @@ impl Policy {
         .await?;
         ensure!(canonical["hash"] == block["hash"], "CHAIN_REORG");
         // Networks with instant finality can finalize a block after the head was read.
-        Ok(height.min(head))
+        Ok((height.min(head), Some(canonical)))
     }
 
     // Serialize manual verification and the two scan passes against policy edits.

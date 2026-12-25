@@ -112,3 +112,149 @@ async fn first_activation_and_resume() -> Result<()> {
     assert!(!settings::accepting(&db).await?.contains(&10));
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires the isolated pnpm test:local environment"]
+async fn preview_reuses_the_tip_and_only_falls_back_for_failed_logs() -> Result<()> {
+    use super::entity::{confirmation_policies, cursor_state};
+    use crate::blockchain::{confirmations::Policy, networks, scanner, settings};
+    use alloy::primitives::B256;
+    use axum::{Json, Router, routing::post};
+    use serde_json::{Value, json};
+    use std::{
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    ensure!(std::env::var("RILLPAY_TEST_INSTANCE")? == "1");
+    let mut url = url::Url::parse(&std::env::var("DATABASE_URL")?)?;
+    let admin = Database::connect(url.as_str()).await?;
+    admin
+        .execute_unprepared("CREATE DATABASE preview_tests")
+        .await?;
+    url.set_path("/preview_tests");
+    let db = Database::connect(url.as_str()).await?;
+    create_schema(&db).await?;
+    let mut app = crate::bootstrap::context::build(db.clone()).await?;
+    db.execute_unprepared(
+        "UPDATE confirmation_policies SET depth=2 WHERE chain=10;
+         UPDATE rpc_networks SET disabled=false, start_at_head=false, poll_interval_ms=900 WHERE chain=10",
+    ).await?;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let mut deployment = app.networks.get(10)?.deployment.clone();
+    deployment["chain_id"] = json!(10);
+    deployment["start_block"] = json!(1);
+    Arc::get_mut(&mut app).unwrap().networks =
+        networks::from_manifests([(10, deployment)].into(), [(10, vec![endpoint])].into())?;
+    settings::refresh(&app).await?;
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let recorded = requests.clone();
+    let route = post(move |Json(request): Json<Value>| {
+        let recorded = recorded.clone();
+        async move {
+            let mut calls = recorded.lock().unwrap();
+            let params = &request["params"];
+            let method = request["method"].as_str().unwrap();
+            calls.push((method.to_owned(), params.clone()));
+            let result = match method {
+                "eth_chainId" => json!("0xa"),
+                // Hold the head still for a poll, then confirm block one.
+                "eth_blockNumber" => {
+                    let polls = calls.iter().filter(|(m, _)| m == method).count();
+                    if polls <= 2 {
+                        json!("0x1")
+                    } else {
+                        json!("0x2")
+                    }
+                }
+                "eth_getBlockByNumber" if params[0] == "safe" || params[0] == "finalized" => {
+                    json!({"number":"0x1", "hash":B256::with_last_byte(1), "transactions":[B256::repeat_byte(1)]})
+                }
+                "eth_getBlockByNumber" => {
+                    let height = if params[0] == "0x1" { 1 } else { 2 };
+                    let tx = B256::repeat_byte(height);
+                    let transactions = if params[1] == true {
+                        json!([{"hash":tx, "to":alloy::primitives::Address::repeat_byte(1),
+                            "value":"0x1","transactionIndex":"0x0"}])
+                    } else {
+                        json!([tx])
+                    };
+                    json!({"number":params[0],"hash":B256::with_last_byte(height),
+                        "parentHash":B256::with_last_byte(height-1),"timestamp":"0x1","transactions":transactions})
+                }
+                "eth_getLogs" if params[0]["blockHash"] == json!(B256::with_last_byte(1)) => {
+                    json!([])
+                }
+                "eth_getLogs" => return Json(json!({"id":1,"error":{"code":-32601}})),
+                "eth_getBlockReceipts" => json!([{"blockHash":B256::with_last_byte(2),
+                    "transactionHash":B256::repeat_byte(2),"status":"0x1","logs":[]}]),
+                _ => panic!("Unexpected scanner request {method}"),
+            };
+            Json(json!({"jsonrpc":"2.0","id":1,"result":result}))
+        }
+    });
+    let server = tokio::spawn(axum::serve(listener, Router::new().route("/", route)).into_future());
+    let finished = async {
+        loop {
+            let policy = confirmation_policies::Entity::find_by_id(10)
+                .one(&db)
+                .await?
+                .unwrap();
+            if policy.seen == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        anyhow::Ok(())
+    };
+    tokio::select! {
+        () = scanner::watch(app.clone(), 10) => anyhow::bail!("scanner stopped"),
+        result = tokio::time::timeout(Duration::from_secs(8), finished) => result??,
+    }
+    assert_eq!(
+        cursor_state::Entity::find_by_id(10)
+            .one(&db)
+            .await?
+            .unwrap()
+            .height,
+        1
+    );
+    // A previously settled tag needs no second lookup by number.
+    let mut policy = Policy::load(&db, 10).await?;
+    for mode in ["safe", "finalized"] {
+        policy.mode = mode.into();
+        let (ready, header) = policy.ready_with_header(&app, 10, 2, Some(1)).await?;
+        assert_eq!(ready, 1);
+        assert!(header.is_none());
+    }
+    server.abort();
+    let calls = requests.lock().unwrap();
+    let params = |method| {
+        calls
+            .iter()
+            .filter(|(m, _)| m == method)
+            .map(|(_, p)| p.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        params("eth_getBlockByNumber"),
+        [
+            json!(["0x1", true]),
+            json!(["0x1", false]),
+            json!(["0x2", true]),
+            json!(["safe", false]),
+            json!(["finalized", false])
+        ]
+    );
+    assert_eq!(params("eth_getBlockReceipts"), [json!(["0x2"])]);
+    let logs = params("eth_getLogs");
+    assert_eq!(logs.len(), 2);
+    assert!(
+        logs.iter()
+            .all(|p| p[0]["topics"][0].as_array().unwrap().len() == 2)
+    );
+    Ok(())
+}

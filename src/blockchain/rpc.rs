@@ -1,9 +1,11 @@
+mod value;
+
 use super::{
     decoder::{Movement, number},
     networks::{Chain, Endpoint, LOCAL_CHAIN_ID},
     providers::{SPARE_DELAY, candidates, operation, voters},
 };
-use crate::{App, bounded_json, field, rates, storage};
+use crate::{App, field, rates, shared::bounded_bytes, storage};
 use alloy::{
     primitives::{Address, U256, hex},
     sol,
@@ -13,12 +15,14 @@ use anyhow::{Context, Result, bail, ensure};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value as ScanValue};
 use std::{
     collections::BTreeSet,
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 use storage::bytes::{self, Bytes32};
+pub(crate) use value::RpcValue;
 
 pub(super) const BLOCK_UNAVAILABLE: &str = "BLOCK_UNAVAILABLE";
 
@@ -49,7 +53,7 @@ fn request(method: &str, params: &Value) -> Value {
 }
 
 // Endpoint URLs can contain API keys, so transport errors are stripped of them.
-async fn exchange(app: &App, endpoint: &Endpoint, payload: &Value) -> Result<Value> {
+async fn exchange<T: RpcValue>(app: &App, endpoint: &Endpoint, payload: &Value) -> Result<T> {
     let client = endpoint
         .managed
         .as_ref()
@@ -77,35 +81,36 @@ async fn exchange(app: &App, endpoint: &Endpoint, payload: &Value) -> Result<Val
     } else {
         MAX_MANAGED_REPLY
     };
-    bounded_json(response, limit).await
+    T::parse(&bounded_bytes(response, limit).await?)
 }
 
-fn valid_result(request: &Value, reply: &Value) -> bool {
-    if reply["id"] != request["id"] || !reply["error"].is_null() {
+fn valid_result(request: &Value, reply: &impl RpcValue) -> bool {
+    if reply["id"].integer() != request["id"].as_i64() || !reply["error"].null() {
         return false;
     }
-    let Some(result) = reply.get("result") else {
+    let Some(result) = reply.member("result") else {
         return false;
     };
     match request["method"].as_str() {
         Some("eth_blockNumber") => number(result).is_ok_and(|n| n >= 0),
-        Some("eth_getLogs") => result.as_array().is_some_and(|logs| {
+        Some("eth_getLogs") => result.items().is_some_and(|logs| {
             logs.iter().all(|log| {
-                log["blockHash"] == request["params"][0]["blockHash"] && log["removed"] != true
+                log["blockHash"].text() == request["params"][0]["blockHash"].as_str()
+                    && log["removed"] != true
             })
         }),
-        Some("eth_getBlockReceipts") => result.is_array(),
+        Some("eth_getBlockReceipts") => result.items().is_some(),
         Some("eth_getBlockByNumber") => {
             let Ok(height) = number(&result["number"]) else {
                 return false;
             };
             number(&request["params"][0]).map_or(true, |requested| requested == height)
-                && result["hash"].is_string()
-                && result["transactions"].is_array()
+                && result["hash"].text().is_some()
+                && result["transactions"].items().is_some()
         }
         Some("eth_call") => valid_call(result),
         Some("eth_getBalance" | "eth_getTransactionCount" | "eth_gasPrice" | "eth_estimateGas") => {
-            result.as_str().is_some_and(|s| s.parse::<U256>().is_ok())
+            result.text().is_some_and(|s| s.parse::<U256>().is_ok())
         }
         _ => true,
     }
@@ -113,10 +118,10 @@ fn valid_result(request: &Value, reply: &Value) -> bool {
 
 // A batch may arrive out of order. Match every ID to the requested height
 // or block hash before recording success or advancing a cursor.
-fn validate_batch(requests: &[Value], reply: &mut Value) -> Result<()> {
-    let replies = reply.as_array_mut().context("RPC_ERROR")?;
+fn validate_batch(requests: &[Value], reply: &mut impl RpcValue) -> Result<()> {
+    let replies = reply.items_mut().context("RPC_ERROR")?;
     ensure!(requests.len() == replies.len(), "RPC_ERROR");
-    replies.sort_unstable_by_key(|r| r["id"].as_i64());
+    replies.sort_unstable_by_key(|r| r["id"].integer());
     ensure!(
         requests
             .iter()
@@ -127,14 +132,14 @@ fn validate_batch(requests: &[Value], reply: &mut Value) -> Result<()> {
     Ok(())
 }
 
-async fn verified_exchange(
+async fn verified_exchange<T: RpcValue>(
     app: &App,
     chain: &Chain,
     endpoint: &Endpoint,
     payload: &Value,
-) -> Result<Value> {
+) -> Result<T> {
     if !endpoint.verified.load(Ordering::Acquire) {
-        let reply = exchange(app, endpoint, &request("eth_chainId", &json!([]))).await?;
+        let reply: Value = exchange(app, endpoint, &request("eth_chainId", &json!([]))).await?;
         ensure!(
             reply["id"] == 1
                 && reply["error"].is_null()
@@ -143,33 +148,37 @@ async fn verified_exchange(
         );
         endpoint.verified.store(true, Ordering::Release);
     }
-    let mut reply = exchange(app, endpoint, payload).await?;
+    let reply = exchange(app, endpoint, payload).await?;
+    validate_reply(payload, reply)
+}
+
+fn validate_reply<T: RpcValue>(payload: &Value, mut reply: T) -> Result<T> {
     if let Some(requests) = payload.as_array() {
         validate_batch(requests, &mut reply)?;
-    } else if reply["error"].is_null() {
-        if payload["method"] == "eth_getBlockByNumber" && reply["result"].is_null() {
+    } else if reply["error"].null() {
+        if payload["method"] == "eth_getBlockByNumber" && reply["result"].null() {
             bail!(BLOCK_UNAVAILABLE);
         }
         ensure!(valid_result(payload, &reply), "RPC_ERROR");
     } else {
-        ensure!(reply["id"] == payload["id"], "RPC_ERROR");
+        ensure!(reply["id"].integer() == payload["id"].as_i64(), "RPC_ERROR");
     }
     Ok(reply)
 }
 
-async fn post_to(
+async fn post_to<T: RpcValue>(
     app: &App,
     chain: &Chain,
     endpoint: Arc<Endpoint>,
     payload: &Value,
-) -> Result<Value> {
+) -> Result<T> {
     ensure!(chain.runtime.running(), "NETWORK_UNAVAILABLE");
     let method = operation(payload);
     let in_flight = endpoint.health.start(method);
-    let result = verified_exchange(app, chain, &endpoint, payload).await;
+    let result = verified_exchange::<T>(app, chain, &endpoint, payload).await;
     let ok = result
         .as_ref()
-        .is_ok_and(|v| v["error"].is_null() || (method == "eth_estimateGas" && reverted(v)));
+        .is_ok_and(|v| v["error"].null() || (method == "eth_estimateGas" && reverted(v)));
     let tip = if method == "eth_blockNumber" && ok {
         result.as_ref().ok().and_then(|v| number(&v["result"]).ok())
     } else {
@@ -193,7 +202,7 @@ pub(crate) async fn matching_reserves(
         if !node.health.available("eth_blockNumber") {
             return None;
         }
-        let read = post_to(app, chain, node.clone(), &payload);
+        let read = post_to::<Value>(app, chain, node.clone(), &payload);
         let reply = tokio::time::timeout(Duration::from_secs(3), read)
             .await
             .ok()?
@@ -220,7 +229,7 @@ pub(crate) async fn matching_reserves(
 /// providers agree on.
 pub(super) async fn follows_chain(app: &App, chain: &Chain, node: Arc<Endpoint>) -> Result<()> {
     let payload = request("eth_blockNumber", &json!([]));
-    let reply = match post_to(app, chain, node, &payload).await {
+    let reply = match post_to::<Value>(app, chain, node, &payload).await {
         Err(e) if e.to_string() == "WRONG_CHAIN" => return Err(e),
         reply => reply.ok().context("RPC_UNREACHABLE")?,
     };
@@ -243,13 +252,13 @@ fn corroborated_height(heights: &[Option<i64>], index: usize) -> bool {
         .any(|(i, other)| i != index && other.is_some_and(|h| h.abs_diff(height) <= 12))
 }
 
-async fn post_rpc(app: &App, chain: i32, payload: &Value) -> Result<Value> {
+async fn post_rpc<T: RpcValue>(app: &App, chain: i32, payload: &Value) -> Result<T> {
     let network = app.networks.get(chain)?;
     let mut result = Err(anyhow::anyhow!("NETWORK_UNAVAILABLE"));
     ensure!(network.runtime.running(), "NETWORK_UNAVAILABLE");
     for (offset, endpoint) in candidates(network, payload).into_iter().enumerate() {
-        let reply = post_to(app, network, endpoint, payload).await;
-        if reply.as_ref().is_ok_and(|v| v["error"].is_null()) {
+        let reply = post_to::<T>(app, network, endpoint, payload).await;
+        if reply.as_ref().is_ok_and(|v| v["error"].null()) {
             return reply;
         }
         if app.networks.live {
@@ -283,11 +292,8 @@ async fn post_rpc(app: &App, chain: i32, payload: &Value) -> Result<Value> {
             ))
     {
         // The paired local WS transport is bound to the same Anvil deployment.
-        let mut reply = super::pool::local_read(ws, payload).await?;
-        if let Some(requests) = payload.as_array() {
-            validate_batch(requests, &mut reply)?;
-        }
-        return Ok(reply);
+        let reply = super::pool::local_read(ws, payload).await?;
+        return validate_reply(payload, reply);
     }
     result
 }
@@ -296,18 +302,18 @@ async fn post_rpc(app: &App, chain: i32, payload: &Value) -> Result<Value> {
 #[error("REVERTED")]
 pub(crate) struct EstimateReverted;
 
-fn reverted(reply: &Value) -> bool {
+fn reverted(reply: &impl RpcValue) -> bool {
     let error = &reply["error"];
-    error["code"] == 3
+    error["code"].integer() == Some(3)
         || error["message"]
-            .as_str()
+            .text()
             .is_some_and(|m| m.to_ascii_lowercase().contains("revert"))
 }
 
-fn valid_call(result: &Value) -> bool {
+fn valid_call(result: &impl RpcValue) -> bool {
     // All gateway calls return one or more ABI words.
     result
-        .as_str()
+        .text()
         .and_then(|s| s.strip_prefix("0x"))
         .is_some_and(|data| {
             !data.is_empty()
@@ -440,7 +446,7 @@ pub async fn rpc(app: &App, chain: i32, method: &str, params: Value) -> Result<V
             }
         });
     }
-    let mut data = post_rpc(app, chain, &request(method, &params)).await?;
+    let mut data: Value = post_rpc(app, chain, &request(method, &params)).await?;
     if method == "eth_estimateGas" && reverted(&data) {
         return Err(EstimateReverted.into());
     }
@@ -526,17 +532,19 @@ pub(crate) fn agree(method: &str, values: &[Value]) -> Result<Value> {
 /// provider can then delay a settlement, but it cannot invent one. One of the two must be an imported endpoint or
 /// a bundled reserve, so dashboard access alone cannot invent one either.
 ///
-/// A network with a single endpoint has nothing to compare with and trusts it.
+/// A single trusted endpoint still needs a fresh read for cached payments.
 pub(super) async fn corroborate(
     app: &App,
     chain: i32,
     block: &Value,
     payments: &[&Movement],
+    cached: bool,
 ) -> Result<()> {
     let network = app.networks.get(chain)?;
-    if network.http.len() < 2 || payments.is_empty() {
+    if payments.is_empty() || (!cached && network.http.len() < 2) {
         return Ok(());
     }
+    let required = if network.http.len() == 1 { 1 } else { 2 };
     let deployer = field(&network.deployment, "deployer")?;
     let hashes: BTreeSet<_> = payments.iter().map(|m| m.tx).collect();
     for hash in hashes {
@@ -549,7 +557,7 @@ pub(super) async fn corroborate(
             let trusted = endpoint.trusted();
             let read = async |method: &str| -> Result<Value> {
                 let payload = request(method, &json!([hash]));
-                let mut reply = post_to(app, network, endpoint.clone(), &payload).await?;
+                let mut reply: Value = post_to(app, network, endpoint.clone(), &payload).await?;
                 ensure!(reply["error"].is_null(), "RPC_ERROR");
                 Ok(reply["result"].take())
             };
@@ -566,6 +574,7 @@ pub(super) async fn corroborate(
             };
             ensure!(
                 receipt["status"] == "0x1"
+                    && receipt["transactionHash"] == json!(hash)
                     && receipt["blockHash"] == *block
                     && tx["blockHash"] == *block
                     && tx["hash"] == json!(hash),
@@ -584,7 +593,7 @@ pub(super) async fn corroborate(
         let settled = |needed: &[(&Movement, i32, bool)]| {
             needed
                 .iter()
-                .all(|(_, votes, trusted)| *votes >= 2 && *trusted)
+                .all(|(_, votes, trusted)| *votes >= required && *trusted)
         };
         let mut reports = futures_util::stream::iter(witnesses).buffer_unordered(3);
         while let Some(report) = reports.next().await {
@@ -613,29 +622,48 @@ pub async fn block_number(app: &App, chain: i32) -> Result<i64> {
     Ok(height)
 }
 
-async fn batch_results(app: &App, chain: i32, requests: Vec<Value>) -> Result<Vec<Value>> {
-    let Value::Array(mut replies) = post_rpc(app, chain, &Value::Array(requests)).await? else {
-        bail!("RPC_ERROR");
-    };
-    for reply in &mut replies {
-        *reply = reply["result"].take();
-    }
-    Ok(replies)
+// Only the scanner's block, log and block-receipt reads use this path.
+// Single-transaction receipts still go through rpc() for provider agreement.
+pub(super) async fn scan_rpc(
+    app: &App,
+    chain: i32,
+    method: &str,
+    params: Value,
+) -> Result<ScanValue> {
+    let reply: ScanValue = post_rpc(app, chain, &request(method, &params)).await?;
+    ensure!(reply["error"].is_null(), "RPC_ERROR");
+    Ok(reply["result"].clone())
 }
 
-pub(super) fn log_filter(block: &Value) -> Value {
+async fn batch_results(app: &App, chain: i32, requests: Vec<Value>) -> Result<Vec<ScanValue>> {
+    let reply: ScanValue = post_rpc(app, chain, &Value::Array(requests)).await?;
+    let replies = reply.items().context("RPC_ERROR")?;
+    Ok(replies.iter().map(|r| r["result"].clone()).collect())
+}
+
+pub(super) fn log_filter(block: &ScanValue) -> Value {
     use alloy::sol_types::SolEvent;
     json!([{"blockHash":block["hash"], "topics":[[Transfer::SIGNATURE_HASH,Swept::SIGNATURE_HASH]]}])
 }
 
-pub(super) async fn batch_logs(app: &App, chain: i32, blocks: &[Value]) -> Result<Vec<Value>> {
+pub(super) async fn batch_logs(
+    app: &App,
+    chain: i32,
+    blocks: &[ScanValue],
+) -> Result<Vec<ScanValue>> {
     let requests = blocks.iter().enumerate().map(|(id, block)| {
         json!({"jsonrpc":"2.0", "id":id, "method":"eth_getLogs", "params":log_filter(block)})
     }).collect();
     batch_results(app, chain, requests).await
 }
 
-pub(super) async fn blocks(app: &App, chain: i32, first: i64, head: i64) -> Result<Vec<Value>> {
+pub(super) async fn blocks(
+    app: &App,
+    chain: i32,
+    first: i64,
+    head: i64,
+    full: bool,
+) -> Result<Vec<ScanValue>> {
     // Hosted nodes limit both the calls in a batch and the size of its reply.
     let batch_size = if app.networks.live { 16 } else { 128 };
     let mut last = head.min(first.saturating_add(batch_size - 1));
@@ -644,7 +672,7 @@ pub(super) async fn blocks(app: &App, chain: i32, first: i64, head: i64) -> Resu
             .map(|height| {
                 json!({
                     "jsonrpc": "2.0", "id": height, "method": "eth_getBlockByNumber",
-                    "params": [format!("0x{height:x}"), true]
+                    "params": [format!("0x{height:x}"), full]
                 })
             })
             .collect();
@@ -665,8 +693,8 @@ pub(super) async fn blocks(app: &App, chain: i32, first: i64, head: i64) -> Resu
             }
         }
     }
-    let params = json!([format!("0x{first:x}"), true]);
-    let block = rpc(app, chain, "eth_getBlockByNumber", params).await?;
+    let params = json!([format!("0x{first:x}"), full]);
+    let block = scan_rpc(app, chain, "eth_getBlockByNumber", params).await?;
     // A load-balanced provider can announce a height before every node has the block.
     ensure!(block.is_object(), BLOCK_UNAVAILABLE);
     Ok(vec![block])
@@ -1057,35 +1085,63 @@ mod tests {
     }
 
     #[test]
+    fn scan_replies_reject_ambiguous_or_malformed_evidence() {
+        for input in [
+            r#"{"id":1,"id":2,"result":[]}"#,
+            r#"{"id":1,"result":[],"result":null}"#,
+            r#"[{"id":1,"result":[{"status":"0x1","st\u0061tus":"0x0"}]}]"#,
+            r#"{"id":1,"result":[]} trailing"#,
+        ] {
+            assert!(ScanValue::parse(input.as_bytes()).is_err());
+        }
+        let request = request("eth_getBlockReceipts", &json!(["0x7"]));
+        for input in [
+            r#"{"id":"1","result":[]}"#,
+            r#"{"id":1.5,"result":[]}"#,
+            r#"{"id":1}"#,
+            r#"{"id":1,"result":{}}"#,
+        ] {
+            let reply = ScanValue::parse(input.as_bytes()).unwrap();
+            assert!(validate_reply(&request, reply).is_err());
+        }
+    }
+
+    fn scan_batch(requests: &[Value], response: &Value) -> Result<ScanValue> {
+        let mut reply = ScanValue::parse(&serde_json::to_vec(response)?)?;
+        validate_batch(requests, &mut reply)?;
+        Ok(reply)
+    }
+
+    #[test]
     fn block_batch_requires_one_success_per_height_in_any_order() {
         let requests = [7,8].map(|id| json!({"id":id, "method":"eth_getBlockByNumber", "params":[format!("0x{id:x}"),true]}));
         let first = json!({"id": 7, "result": {"number": "0x7","hash":"0xa","transactions":[]}});
         let last = json!({"id": 8, "result": {"number": "0x8","hash":"0xb","transactions":[]}});
-        let mut response = json!([last, first]);
-        validate_batch(&requests, &mut response).unwrap();
-        assert_eq!(response, json!([first, last]));
-        for mut invalid in [
+        let response = scan_batch(&requests, &json!([last, first])).unwrap();
+        assert_eq!(response[0]["result"]["hash"], "0xa");
+        assert_eq!(response[1]["result"]["hash"], "0xb");
+        for invalid in [
             json!([first]),
             json!([first, first]),
             json!([first, {"id": 8, "error": {}}]),
             json!([first, {"id": 8, "result": null}]),
             json!([first, {"id": 8, "result":first["result"]}]),
         ] {
-            assert!(validate_batch(&requests, &mut invalid).is_err());
+            assert!(scan_batch(&requests, &invalid).is_err());
         }
     }
 
     #[test]
     fn log_batch_matches_each_block_hash() {
         let requests = [json!({"id":0,"method":"eth_getLogs","params":[{"blockHash":"0xa"}]})];
-        for mut invalid in [
+        for invalid in [
             json!([]),
             json!([{"id":0,"result":null}]),
             json!([{"id":0,"result":[{"blockHash":"0xb"}]}]),
             json!([{"id":0,"result":[{"blockHash":"0xa","removed":true}]}]),
         ] {
-            assert!(validate_batch(&requests, &mut invalid).is_err());
+            assert!(scan_batch(&requests, &invalid).is_err());
         }
-        validate_batch(&requests, &mut json!([{"id":0,"result":[]}])).unwrap();
+        scan_batch(&requests, &json!([{"id":0,"result":[]}])).unwrap();
     }
 }

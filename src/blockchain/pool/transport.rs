@@ -1,3 +1,4 @@
+use crate::blockchain::rpc::RpcValue;
 use crate::{
     App,
     blockchain::decoder::number,
@@ -189,20 +190,20 @@ pub(super) fn live(key: Option<&str>) -> Result<reqwest::Client> {
 }
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
-async fn exchange(ws: &mut Socket, payload: &Value) -> Result<Value> {
+async fn exchange<T: RpcValue>(ws: &mut Socket, payload: &Value) -> Result<T> {
     ws.send(Message::text(payload.to_string())).await?;
     while let Some(frame) = ws.next().await {
         if let Message::Text(text) = frame? {
             ensure!(text.len() <= 8 * 1024 * 1024, "RESPONSE_TOO_LARGE");
-            let response: Value = serde_json::from_str(&text)?;
-            if payload.is_array() || response["id"] == payload["id"] {
+            let response = T::parse(text.as_bytes())?;
+            if payload.is_array() || response["id"].integer() == payload["id"].as_i64() {
                 return Ok(response);
             }
         }
     }
     bail!("RPC_CLOSED")
 }
-pub async fn local_read(url: &Url, payload: &Value) -> Result<Value> {
+pub(crate) async fn local_read<T: RpcValue>(url: &Url, payload: &Value) -> Result<T> {
     timeout(Duration::from_secs(5), async {
         let (mut ws, _) = tokio_tungstenite::connect_async(url.as_str()).await?;
         exchange(&mut ws, payload).await
