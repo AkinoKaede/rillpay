@@ -83,6 +83,7 @@ pub async fn run() -> Result<()> {
         .init();
     let db = storage::connect().await?;
     let app = context::build(db).await?;
+    crate::blockchain::settings::refresh(&app).await?;
     let networks: Vec<_> = app.networks.iter().map(|net| net.id).collect();
     tracing::info!(live = app.networks.live, ?networks, "Networks loaded");
     if app.networks.live

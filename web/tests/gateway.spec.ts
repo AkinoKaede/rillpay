@@ -1604,7 +1604,13 @@ test("A shared receiver credits each transfer once across network and address ch
       poll_interval_ms: 1500,
       accepting: true,
     });
-    for (const data of [{ poll_interval_ms: 10 }, { mode: "safe" }, {}])
+    for (const data of [
+      { poll_interval_ms: 10 },
+      { mode: "safe" },
+      { accepting: true, disabled: true },
+      { disabled: true },
+      {},
+    ])
       expect((await page.request.patch(path, { headers, data })).status()).toBe(
         400,
       );
@@ -1618,14 +1624,31 @@ test("A shared receiver credits each transfer once across network and address ch
     await dialog.getByRole("button", { name: "Cancel" }).click();
     expect((await setting()).accepting).toBe(true);
     await accept.click();
-    await dialog.getByRole("button", { name: "Disable", exact: true }).click();
+    await dialog
+      .getByRole("button", { name: "Pause Payments", exact: true })
+      .click();
     await expect(accept).not.toBeChecked();
+    expect(await setting()).toMatchObject({
+      accepting: false,
+      disabled: false,
+    });
     await expect(
       page.getByText("This network takes no new payments.", {
         exact: false,
       }),
     ).toBeVisible();
     expect(await offered()).toBe(false);
+    const status = page.getByRole("combobox", { name: "Network Status" });
+    await status.selectOption("disabled");
+    await dialog.getByRole("button", { name: "Disable", exact: true }).click();
+    await expect(status).toHaveValue("disabled");
+    expect(await setting()).toMatchObject({ accepting: false, disabled: true });
+    await expect(
+      page.getByRole("switch", { name: "Monitoring", exact: true }),
+    ).toBeDisabled();
+    expect(await offered()).toBe(false);
+    await page.reload();
+    await expect(status).toHaveValue("disabled");
     await accept.click();
     await expect(accept).toBeChecked();
     expect(await offered()).toBe(true);

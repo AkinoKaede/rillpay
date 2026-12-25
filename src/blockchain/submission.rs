@@ -15,7 +15,9 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
 use storage::bytes::Bytes32;
-use storage::entity::{assets, cursor_state, pending_transfers, quotes, receiver_observations};
+use storage::entity::{
+    assets, cursor_state, pending_transfers, quotes, receiver_observations, rpc_networks,
+};
 
 pub async fn submit(
     State(app): State<App>,
@@ -67,6 +69,14 @@ pub async fn verify_order(
     ensure!(input.starts_with("0x") && input.len() == 66, "INVALID_TX");
     let id: Bytes32 = input.parse().context("INVALID_TX")?;
     let hash = id.to_string();
+    let network = rpc_networks::Entity::find_by_id(chain)
+        .one(db)
+        .await?
+        .context("INVALID_CHAIN")?;
+    ensure!(
+        !network.disabled && !network.start_at_head,
+        "NETWORK_UNAVAILABLE"
+    );
     let policy = Policy::load(db, chain).await?;
     let reply = |status: &str, confirmations: i64| {
         json!({

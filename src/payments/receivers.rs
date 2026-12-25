@@ -145,18 +145,20 @@ pub async fn registration(
     order: &orders::Model,
     chosen: &assets::Model,
 ) -> Result<(Vec<(i32, Option<i64>)>, Value)> {
-    let heads = join_all(app.networks.iter().map(|network| async move {
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            chain::block_number(app, network.id),
-        )
-        .await;
-        let height = result.ok().and_then(Result::ok);
-        if height.is_none() {
-            tracing::warn!(chain = network.id, "Receiver registration head unavailable");
-        }
-        (network.id, height)
-    }));
+    let heads = join_all(app.networks.iter().filter(|net| net.runtime.running()).map(
+        |network| async move {
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                chain::block_number(app, network.id),
+            )
+            .await;
+            let height = result.ok().and_then(Result::ok);
+            if height.is_none() {
+                tracing::warn!(chain = network.id, "Receiver registration head unavailable");
+            }
+            (network.id, height)
+        },
+    ));
     let (heads, prices) = tokio::join!(heads, prices(app, order, chosen));
     Ok((heads, prices?))
 }

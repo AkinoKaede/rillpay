@@ -66,7 +66,7 @@ async fn locked_snapshot(
 /// The catalog and checkout queries order assets by chain. A slow chain only
 /// hides its own options while the other registries remain usable.
 pub async fn available_assets(app: &App, mut assets: Vec<assets::Model>) -> Vec<assets::Model> {
-    assets.retain(connected);
+    assets.retain(|a| connected(a) && app.networks.running(a.chain));
     let groups = assets.chunk_by(|a, b| a.chain == b.chain);
     let checks = groups.map(|rows| async move {
         let chain = rows[0].chain;

@@ -13,9 +13,12 @@ pub struct Model {
     pub gas_checked: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text")]
     pub gas_state: Option<String>,
-    /// Whether new payments may use this network. Scanning, settlement and
-    /// sweeps continue either way, because issued addresses stay payable.
+    /// Pausing new payments keeps issued addresses under observation.
     pub accepting: bool,
+    /// Fully disabled networks do no background work.
+    pub disabled: bool,
+    /// Only for unused networks awaiting their first safe scan boundary.
+    pub start_at_head: bool,
     #[sea_orm(column_type = "Text")]
     pub display_name: Option<String>,
     pub poll_interval_ms: Option<i32>,

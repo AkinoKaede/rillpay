@@ -366,6 +366,14 @@ async fn reconcile(app: &App) -> Result<()> {
     let tx = app.db.begin().await?;
     let rows = sweep_transactions::Entity::find()
         .filter(T::State.is_in(OUTSTANDING))
+        .filter(
+            T::Chain.is_in(
+                app.networks
+                    .iter()
+                    .filter(|net| net.runtime.running())
+                    .map(|net| net.id),
+            ),
+        )
         .filter(sea_query::ExprTrait::lte(
             Expr::col(T::CheckAfter),
             Expr::current_timestamp(),
@@ -392,7 +400,7 @@ async fn reconcile(app: &App) -> Result<()> {
     } in rows
     {
         // This network was switched off. Its sweeps continue when it is configured again.
-        if !app.networks.contains(chain) {
+        if !app.networks.running(chain) {
             continue;
         }
         let result = async {

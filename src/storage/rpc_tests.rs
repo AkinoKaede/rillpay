@@ -60,3 +60,55 @@ async fn upgrade_unversioned_nodes_and_reseed_concurrently() -> Result<()> {
     assert!(Migrator::get_pending_migrations(&db).await?.is_empty());
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires the isolated pnpm test:local environment"]
+async fn first_activation_and_resume() -> Result<()> {
+    use super::entity::cursor_state;
+    use crate::blockchain::{rpc, scanner, settings};
+    ensure!(std::env::var("RILLPAY_TEST_INSTANCE")? == "1");
+    let mut url = url::Url::parse(&std::env::var("DATABASE_URL")?)?;
+    let admin = Database::connect(url.as_str()).await?;
+    admin
+        .execute_unprepared("CREATE DATABASE activation_tests")
+        .await?;
+    url.set_path("/activation_tests");
+    let db = Database::connect(url.as_str()).await?;
+    create_schema(&db).await?;
+    let app = crate::bootstrap::context::build(db.clone()).await?;
+    db.execute_unprepared(
+        "UPDATE confirmation_policies SET depth=2 WHERE chain=10;
+        UPDATE rpc_networks SET start_at_head=true, disabled=true, accepting=false WHERE chain=10",
+    )
+    .await?;
+    settings::refresh(&app).await?;
+    assert!(rpc::block_number(&app, 10).await.is_err());
+    assert!(scanner::initialize_cursor(&app, 10).await.is_err());
+    db.execute_unprepared("UPDATE rpc_networks SET disabled=false, accepting=true WHERE chain=10")
+        .await?;
+    settings::refresh(&app).await?;
+    assert!(!settings::accepting(&db).await?.contains(&10));
+    let head = rpc::block_number(&app, 10).await?;
+    scanner::initialize_cursor(&app, 10).await?;
+    assert!(settings::accepting(&db).await?.contains(&10));
+    let saved = cursor_state::Entity::find_by_id(10)
+        .one(&db)
+        .await?
+        .unwrap();
+    assert_eq!(saved.height, head - 2);
+    db.execute_unprepared("UPDATE rpc_networks SET disabled=true, accepting=false WHERE chain=10")
+        .await?;
+    settings::refresh(&app).await?;
+    assert!(!app.networks.running(10));
+    db.execute_unprepared("UPDATE rpc_networks SET disabled=false WHERE chain=10")
+        .await?;
+    settings::refresh(&app).await?;
+    rpc::rpc(&app, 10, "anvil_mine", serde_json::json!(["0x3"])).await?;
+    scanner::initialize_cursor(&app, 10).await?;
+    assert_eq!(
+        cursor_state::Entity::find_by_id(10).one(&db).await?,
+        Some(saved)
+    );
+    assert!(!settings::accepting(&db).await?.contains(&10));
+    Ok(())
+}

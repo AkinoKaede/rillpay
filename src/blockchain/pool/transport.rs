@@ -400,6 +400,14 @@ pub(super) async fn check_due(app: &App) -> Result<()> {
         .all(&tx)
         .await?;
     let mut nodes = nodes::Entity::find()
+        .filter(
+            N::Chain.is_in(
+                app.networks
+                    .iter()
+                    .filter(|net| net.runtime.running())
+                    .map(|net| net.id),
+            ),
+        )
         .filter(N::Enabled.eq(true))
         .filter(N::Removed.eq(false))
         .filter(
@@ -439,6 +447,9 @@ pub(super) async fn check_due(app: &App) -> Result<()> {
     }
     stream::iter(nodes)
         .for_each_concurrent(8, |node| async move {
+            if !app.networks.running(node.chain) {
+                return;
+            }
             if let Err(e) = check(app, node).await {
                 tracing::warn!(%e,"RPC status update failed");
             }

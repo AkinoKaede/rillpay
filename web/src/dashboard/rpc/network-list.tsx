@@ -43,7 +43,7 @@ export function NetworkList({
         onChange={(e) => setSearch(e.target.value)}
       />
       <ul>
-        {networks.map(({ chain, accepting }) => {
+        {networks.map(({ chain, accepting, disabled, starting }) => {
           const nodes = data.nodes.filter((n) => n.chain === chain);
           const row = local.get(chain);
           const state = row ? chainState(row) : "testing";
@@ -58,12 +58,20 @@ export function NetworkList({
                 <span>
                   <b>{chainName(chain)}</b>
                   <small>
-                    <i className="state" data-status={state} />
-                    {t(title(state))}
-                    <span title={t("Healthy Endpoints")}>
-                      {healthy} / {nodes.length}
-                    </span>
-                    {!accepting && <span>{t("Disabled")}</span>}
+                    {disabled ? (
+                      t("Disabled")
+                    ) : starting ? (
+                      t("Starting")
+                    ) : (
+                      <>
+                        <i className="state" data-status={state} />
+                        {t(title(state))}
+                        <span title={t("Healthy Endpoints")}>
+                          {healthy} / {nodes.length}
+                        </span>
+                        {!accepting && <span>{t("Payments Paused")}</span>}
+                      </>
+                    )}
                   </small>
                 </span>
               </button>

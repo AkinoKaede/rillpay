@@ -26,6 +26,8 @@ const NAME_LENGTH: usize = 40;
 pub async fn accepting(db: &impl ConnectionTrait) -> Result<BTreeSet<i32>> {
     Ok(chains::Entity::find()
         .filter(C::Accepting.eq(true))
+        .filter(C::Disabled.eq(false))
+        .filter(C::StartAtHead.eq(false))
         .select_only()
         .column(C::Chain)
         .into_tuple::<i32>()
@@ -44,8 +46,29 @@ pub(super) async fn configure(db: &impl ConnectionTrait, chain: i32, data: &Valu
     };
     let mut changed = false;
     if let Some(value) = data.get("accepting") {
-        row.accepting = Set(value.as_bool().context("INVALID_INPUT")?);
+        let accepting = value.as_bool().context("INVALID_INPUT")?;
+        let disabled = data
+            .get("disabled")
+            .unwrap_or(&Value::Bool(false))
+            .as_bool()
+            .context("INVALID_INPUT")?;
+        ensure!(!(disabled && accepting), "INVALID_INPUT");
+        row.accepting = Set(accepting);
+        row.disabled = Set(disabled);
+        if disabled {
+            row.gas_checked = Set(None);
+            row.gas_state = Set(None);
+            row.gas_snapshot = Set(None);
+            nodes::Entity::update_many()
+                .filter(N::Chain.eq(chain))
+                .filter(N::Requested.eq(true))
+                .col_expr(N::Requested, sea_orm::sea_query::Expr::val(false))
+                .exec(db)
+                .await?;
+        }
         changed = true;
+    } else {
+        ensure!(data.get("disabled").is_none(), "INVALID_INPUT");
     }
     if let Some(value) = data.get("display_name") {
         row.display_name = Set(display_name(value)?);
@@ -85,7 +108,11 @@ pub async fn worker(app: App) {
     }
 }
 
-async fn refresh(app: &App) -> Result<()> {
+pub(crate) async fn refresh(app: &App) -> Result<()> {
+    // An admin save and the periodic refresh can run concurrently. Apply
+    // snapshots in read order so a stale refresh cannot restart a stopped chain.
+    static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = REFRESH.lock().await;
     let settings = chains::Entity::find().all(&app.db).await?;
     let rows = nodes::Entity::find()
         .filter(N::Role.is_in(["live", "fallback"]))
@@ -94,10 +121,17 @@ async fn refresh(app: &App) -> Result<()> {
         .all(&app.db)
         .await?;
     for net in app.networks.iter() {
-        let poll = settings
+        let row = settings
             .iter()
             .find(|row| row.chain == net.id)
-            .and_then(|row| row.poll_interval_ms)
+            .context("INVALID_CHAIN")?;
+        net.runtime.disabled.send_if_modified(|old| {
+            let changed = *old != row.disabled;
+            *old = row.disabled;
+            changed
+        });
+        let poll = row
+            .poll_interval_ms
             .and_then(|ms| u64::try_from(ms).ok())
             .unwrap_or(0);
         net.runtime.poll_ms.store(poll, Ordering::Relaxed);

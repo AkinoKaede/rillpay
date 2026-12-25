@@ -122,6 +122,7 @@ pub async fn worker(app: App) {
         use chains::Column as C;
         if let Ok(rows) = chains::Entity::find()
             .filter(C::Monitoring.eq(true))
+            .filter(C::Disabled.eq(false))
             .filter(
                 Condition::any()
                     .add(C::DiscoveredAt.is_null())

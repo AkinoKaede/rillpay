@@ -2,7 +2,7 @@
 
 use crate::storage::{
     bytes::{Address, Bytes32},
-    entity::{assets, orders, pending_transfers, quotes, receivers, usd_rates},
+    entity::{assets, orders, pending_transfers, quotes, receivers, rpc_networks, usd_rates},
     from_now,
 };
 use anyhow::Result;
@@ -100,7 +100,13 @@ pub async fn due(
             .add(waited(quotes::Column::PendingSince, MAX_WAIT_SECS))
     };
 
+    let disabled = rpc_networks::Entity::find()
+        .select_only()
+        .column(rpc_networks::Column::Chain)
+        .filter(rpc_networks::Column::Disabled.eq(true))
+        .into_query();
     let select = balances()
+        .filter(Expr::col((assets::Entity, assets::Column::Chain)).not_in_subquery(disabled))
         .filter(
             Condition::any()
                 .add(quotes::Column::SweepRetryAt.is_null())

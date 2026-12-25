@@ -77,7 +77,7 @@ rillpay contracts import handoff.rillpay --owner "$SAFE"
 rillpay contracts status --all
 ```
 
-Check the fingerprint, wallets, balances and chain list against the workstation. Import rebuilds the expected addresses from the embedded release, checks runtime code, both ERC-1967 implementation slots, receiver predictions and recorded receipts on the target chains, then records the deployment and encrypted RPC endpoints in PostgreSQL in one transaction. Repeat imports preserve start blocks and added networks. Restart the gateway and workers to pick up changes. Create the dashboard owner before opening public access. Test a small payment and sweep on each chain.
+Check the fingerprint, wallets, balances and chain list against the workstation. Import rebuilds the expected addresses from the embedded release, checks runtime code, both ERC-1967 implementation slots, receiver predictions and recorded receipts on the target chains, then records the deployment and encrypted RPC endpoints in PostgreSQL in one transaction. Repeat imports preserve start blocks and added networks. Restart the gateway and workers to pick up changes. Newly imported networks start disabled. Enable each network under **Treasury → Networks** when ready to accept payments. Create the dashboard owner before opening public access. Test a small payment and sweep on each chain.
 
 Back up PostgreSQL and the server state directory together. Existing deposit accounts depend on the receiver salts and account mappings in PostgreSQL. The public handoff contains deployment information only.
 
@@ -259,9 +259,15 @@ Owners invite operators and viewers from the dashboard. An invitation is valid f
 
 Set them for each network under **Treasury → Networks → Settings**. Choose a number of blocks, or wait for the network's `safe` or `finalized` block. Changes also apply to transfers that are still waiting. The defaults are in [networks.json](../resources/networks.json).
 
-## Disabling a network
+## Network status
 
-Turn off **Enabled** for a network under **Treasury → Networks**. Customers can no longer choose it, and it leaves the public asset list. Payments that already show an address on it stay open, but get no new address or renewed rate there. RillPay keeps scanning, crediting and sweeping the network.
+Choose a status under **Treasury → Networks**. The list switch turns payments on or pauses them.
+
+- **Enabled** accepts new payments on enabled assets.
+- **Payments Paused** removes the network from new checkout options. RillPay continues monitoring issued addresses, crediting payments and sweeping balances.
+- **Disabled** stops scanning, endpoint checks, gas monitoring and sweeps. Use this for unused networks. Transfers to existing addresses wait until you restart the network.
+
+A new live import starts disabled. On first activation, the scanner saves a starting point at the current confirmed block before opening payments. Earlier blocks are skipped. Subsequent activations resume from the saved cursor and catch up on missed blocks. Upgrades preserve the previous behavior of paused networks.
 
 The scan interval and the name shown in the dashboard are under **Settings** on the same page. Customers always see the standard name.
 

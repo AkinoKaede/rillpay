@@ -137,6 +137,9 @@ async fn update(app: &App, net: &Network, force: bool) -> Result<()> {
         .one(&app.db)
         .await?
         .context("INVALID_CHAIN")?;
+    if previous.disabled {
+        return Ok(());
+    }
     if !force
         && previous
             .gas_checked
@@ -152,6 +155,7 @@ async fn update(app: &App, net: &Network, force: bool) -> Result<()> {
     };
     let changed = networks::Entity::update_many()
         .filter(N::Chain.eq(id))
+        .filter(N::Disabled.eq(false))
         .filter(unchanged)
         .col_expr(N::GasSnapshot, Expr::val(sample.clone()))
         .col_expr(N::GasChecked, Expr::val(Utc::now().fixed_offset()))
@@ -196,7 +200,7 @@ async fn update(app: &App, net: &Network, force: bool) -> Result<()> {
 async fn refresh(app: &App, force: bool) {
     let active = CATALOG
         .iter()
-        .filter(|net| app.networks.contains(net.chain_id));
+        .filter(|net| app.networks.running(net.chain_id));
     stream::iter(active)
         .for_each_concurrent(6, |net| async move {
             if let Err(e) = update(app, net, force).await {
@@ -216,7 +220,7 @@ pub async fn balances(app: &App, d: &Value) -> Result<Value> {
         .await?;
     Ok(Value::Array(
         rows.into_iter()
-            .filter(|n| app.networks.contains(n.chain))
+            .filter(|n| app.networks.running(n.chain))
             .map(|n| {
                 let fresh = n
                     .gas_checked
@@ -242,6 +246,8 @@ mod tests {
     fn partial_wallet_samples_do_not_invent_sweep_capacity() {
         let config = networks::Model {
             accepting: true,
+            disabled: false,
+            start_at_head: false,
             display_name: None,
             poll_interval_ms: None,
             chain: 56,

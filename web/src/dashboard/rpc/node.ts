@@ -31,6 +31,8 @@ export type Inventory = {
   networks: {
     chain: number;
     accepting: boolean;
+    disabled: boolean;
+    starting: boolean;
     display_name: string | null;
     poll_interval_ms: number | null;
     default_poll_interval_ms: number;

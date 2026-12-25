@@ -4,6 +4,7 @@ mod m20261225_000001_initial;
 mod m20261225_000002_rpc_nodes;
 mod m20261225_000003_payment_expiry;
 mod m20261225_000004_network_settings;
+mod m20261225_000005_network_shutdown;
 
 pub(super) struct Migrator;
 
@@ -14,6 +15,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261225_000002_rpc_nodes::Migration),
             Box::new(m20261225_000003_payment_expiry::Migration),
             Box::new(m20261225_000004_network_settings::Migration),
+            Box::new(m20261225_000005_network_shutdown::Migration),
         ]
     }
 }

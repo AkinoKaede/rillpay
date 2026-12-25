@@ -163,6 +163,7 @@ async fn post_to(
     endpoint: Arc<Endpoint>,
     payload: &Value,
 ) -> Result<Value> {
+    ensure!(chain.runtime.running(), "NETWORK_UNAVAILABLE");
     let method = operation(payload);
     let in_flight = endpoint.health.start(method);
     let result = verified_exchange(app, chain, &endpoint, payload).await;
@@ -245,6 +246,7 @@ fn corroborated_height(heights: &[Option<i64>], index: usize) -> bool {
 async fn post_rpc(app: &App, chain: i32, payload: &Value) -> Result<Value> {
     let network = app.networks.get(chain)?;
     let mut result = Err(anyhow::anyhow!("NETWORK_UNAVAILABLE"));
+    ensure!(network.runtime.running(), "NETWORK_UNAVAILABLE");
     for (offset, endpoint) in candidates(network, payload).into_iter().enumerate() {
         let reply = post_to(app, network, endpoint, payload).await;
         if reply.as_ref().is_ok_and(|v| v["error"].is_null()) {
@@ -399,6 +401,7 @@ fn trusted_agreement(method: &str, votes: &[(bool, Value)]) -> Option<Value> {
 
 pub async fn rpc(app: &App, chain: i32, method: &str, params: Value) -> Result<Value> {
     let network = app.networks.get(chain)?;
+    ensure!(network.runtime.running(), "NETWORK_UNAVAILABLE");
     if network.public_rpc
         && (matches!(
             method,

@@ -99,12 +99,30 @@ impl Endpoint {
 /// Dashboard settings of one network. `settings::worker` refreshes them.
 #[derive(Default)]
 pub(crate) struct Runtime {
+    pub(super) disabled: tokio::sync::watch::Sender<bool>,
     pub(super) nodes: RwLock<Vec<Arc<Endpoint>>>,
     /// Zero means the default interval.
     pub(super) poll_ms: AtomicU64,
 }
 
 impl Runtime {
+    pub(crate) fn running(&self) -> bool {
+        !*self.disabled.borrow()
+    }
+
+    /// Drop the entire worker (including sockets and in-flight backfills) on
+    /// shutdown. A restart always reloads the last committed scan cursor.
+    pub(crate) async fn while_running<F: Future<Output = ()>>(&self, worker: impl Fn() -> F) {
+        let mut state = self.disabled.subscribe();
+        while state.wait_for(|disabled| !disabled).await.is_ok() {
+            tokio::select! {
+                biased;
+                _ = state.changed() => (),
+                () = worker() => return,
+            }
+        }
+    }
+
     pub(super) fn nodes(&self) -> Vec<Arc<Endpoint>> {
         self.nodes
             .read()
@@ -159,6 +177,12 @@ impl Networks {
 
     pub fn contains(&self, id: i32) -> bool {
         self.chains.contains_key(&id)
+    }
+
+    pub fn running(&self, id: i32) -> bool {
+        self.chains
+            .get(&id)
+            .is_some_and(|net| net.runtime.running())
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Chain> {
@@ -380,6 +404,31 @@ mod tests {
         let address = |byte| Address::repeat_byte(byte);
         json!({"chain_id":chain,"start_block":100,"registry":address(1),
             "deployer":address(2),"factory":address(3),"executor":address(4)})
+    }
+
+    #[tokio::test]
+    async fn disabling_cancels_workers_and_reactivation_restarts_them() {
+        let runtime = Runtime::default();
+        runtime.disabled.send_replace(true);
+        let (started, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let worker = runtime.while_running(|| {
+            let signal = started.clone();
+            async move {
+                signal.send("started").unwrap();
+                std::future::pending::<()>().await;
+            }
+        });
+        tokio::pin!(worker);
+        assert!(futures_util::poll!(&mut worker).is_pending());
+        assert!(events.try_recv().is_err());
+        for _ in 0..2 {
+            runtime.disabled.send_replace(false);
+            assert!(futures_util::poll!(&mut worker).is_pending());
+            assert_eq!(events.try_recv().unwrap(), "started");
+            runtime.disabled.send_replace(true);
+            assert!(futures_util::poll!(&mut worker).is_pending());
+            assert_eq!(started.strong_count(), 1);
+        }
     }
 
     #[test]

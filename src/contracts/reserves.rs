@@ -53,11 +53,17 @@ async fn ready(rpc: &Rpc, bundle: &Bundle) -> Result<()> {
     Ok(())
 }
 
-pub async fn worker(app: App, mut seed: Seed) {
-    let chain = app
+pub async fn worker(app: App, seed: Seed) {
+    let net = app
         .networks
         .get(seed.chain_id)
         .expect("Active public chain");
+    net.runtime
+        .while_running(|| maintain(&app, net, seed.endpoints.clone()))
+        .await;
+}
+
+async fn maintain(app: &App, chain: &Chain, mut endpoints: Vec<String>) {
     let bundle = app.deployment.as_ref().expect("Live deployment");
     let mut round = 0;
     loop {
@@ -71,8 +77,8 @@ pub async fn worker(app: App, mut seed: Seed) {
         // replacement even if the existing providers still answer heights.
         let rotate = previous == TARGET && round == 0;
         if previous < TARGET || rotate {
-            seed.endpoints.shuffle(&mut rand::thread_rng());
-            let mut probes = stream::iter(candidates(chain, &seed.endpoints).into_iter().take(8))
+            endpoints.shuffle(&mut rand::thread_rng());
+            let mut probes = stream::iter(candidates(chain, &endpoints).into_iter().take(8))
                 .map(|url| timeout(Duration::from_secs(20), verify(bundle, chain.id, url)))
                 .buffer_unordered(2);
             while let Some(result) = probes.next().await {
@@ -84,7 +90,7 @@ pub async fn worker(app: App, mut seed: Seed) {
                 }
             }
         }
-        let mut ready = chain::matching_reserves(&app, chain, current).await;
+        let mut ready = chain::matching_reserves(app, chain, current).await;
         if ready.len() > TARGET {
             ready.remove(0);
         }

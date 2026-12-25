@@ -105,7 +105,7 @@ async fn network(
             ensure!(
                 fields.keys().all(|key| matches!(
                     key.as_str(),
-                    "accepting" | "display_name" | "poll_interval_ms"
+                    "accepting" | "disabled" | "display_name" | "poll_interval_ms"
                 )),
                 "INVALID_INPUT"
             );

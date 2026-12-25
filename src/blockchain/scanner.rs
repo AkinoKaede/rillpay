@@ -20,6 +20,7 @@ use std::{collections::BTreeSet, time::Duration};
 use storage::bytes::Bytes32;
 use storage::entity::{
     confirmation_policies, confirmation_policies::Column as C, cursor_state, pending_transfers,
+    rpc_networks,
 };
 use tokio::sync::{broadcast::error::RecvError, watch};
 
@@ -437,7 +438,68 @@ async fn sample_heads(
     }
 }
 
+// Only newly imported, unused networks opt into this one-time shortcut.
+// Until the boundary is durable, settings::accepting excludes the network.
+pub(crate) async fn initialize_cursor(app: &App, chain: i32) -> Result<()> {
+    let row = rpc_networks::Entity::find_by_id(chain)
+        .one(&app.db)
+        .await?
+        .context("INVALID_CHAIN")?;
+    ensure!(!row.disabled, "NETWORK_UNAVAILABLE");
+    if !row.start_at_head {
+        return Ok(());
+    }
+    let policy = Policy::load(&app.db, chain).await?;
+    // A previously idle scanner may already have previewed empty blocks.
+    // Never jump past a staged payment.
+    ensure!(!policy.pending, "CONFLICT");
+    let head = block_number(app, chain).await?;
+    let ready = policy.ready(app, chain, head).await?;
+    let height = ready - 1;
+    let previous = cursor_state::Entity::find_by_id(chain).one(&app.db).await?;
+    let last = previous
+        .as_ref()
+        .map_or(app.networks.get(chain)?.start_block - 1, |c| c.height);
+    ensure!(ready > 0 && ready >= last, BLOCK_UNAVAILABLE);
+    let boundary = if height > last {
+        let block = rpc(
+            app,
+            chain,
+            "eth_getBlockByNumber",
+            json!([format!("0x{height:x}"), false]),
+        )
+        .await?;
+        Some(cursor_state::Model {
+            chain,
+            height,
+            hash: field(&block, "hash")?.parse()?,
+        })
+    } else {
+        None
+    };
+    let tx = app.db.begin().await?;
+    let locked = policy.lock(&tx, chain).await?;
+    ensure!(
+        locked == previous.as_ref().map_or(0, |c| c.height),
+        "CURSOR_CONFLICT"
+    );
+    let changed = rpc_networks::Entity::update_many()
+        .filter(rpc_networks::Column::Chain.eq(chain))
+        .filter(rpc_networks::Column::Disabled.eq(false))
+        .filter(rpc_networks::Column::StartAtHead.eq(true))
+        .col_expr(rpc_networks::Column::StartAtHead, Expr::val(false))
+        .exec(&tx)
+        .await?;
+    ensure!(changed.rows_affected == 1, "CURSOR_CONFLICT");
+    if let Some(next) = boundary {
+        advance(&tx, previous.as_ref(), &next).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 async fn follow(app: &App, chain: i32, heads: &mut watch::Receiver<i64>) -> Result<()> {
+    initialize_cursor(app, chain).await?;
     let mut cursor = cursor_state::Entity::find_by_id(chain).one(&app.db).await?;
     let lag = metrics::gauge!("rillpay_block_lag","chain"=>chain.to_string());
     let mut last_mined = std::time::Instant::now();
@@ -511,11 +573,16 @@ async fn follow(app: &App, chain: i32, heads: &mut watch::Receiver<i64>) -> Resu
 }
 
 pub async fn watch(app: App, chain: i32) {
+    let net = app.networks.get(chain).expect("Configured scanner network");
+    net.runtime.while_running(|| run(&app, chain)).await;
+}
+
+async fn run(app: &App, chain: i32) {
     let (hints, wakeups) = watch::channel(None);
     let (heads, mut updates) = watch::channel(0);
     let scanner = async {
         loop {
-            match follow(&app, chain, &mut updates).await {
+            match follow(app, chain, &mut updates).await {
                 Err(e) if e.to_string() == BLOCK_UNAVAILABLE => {
                     tracing::debug!(chain, "Waiting for the node to serve the new block");
                 }
@@ -529,8 +596,8 @@ pub async fn watch(app: App, chain: i32) {
         }
     };
     tokio::join!(
-        listen(&app, chain, hints),
-        sample_heads(&app, chain, wakeups, heads),
+        listen(app, chain, hints),
+        sample_heads(app, chain, wakeups, heads),
         scanner
     );
 }

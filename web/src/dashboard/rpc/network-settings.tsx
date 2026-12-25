@@ -74,17 +74,19 @@ export function NetworkSettings({
         <div className="pair">
           <h3>{t("Public RPC Monitoring")}</h3>
           <Switch
-            disabled={busy}
+            disabled={busy || network.disabled}
             aria-label={t("Monitoring")}
             checked={network.monitoring}
             onCheckedChange={(enabled) => act("monitor", { enabled })}
           />
         </div>
-        <p>
-          {t(
-            "Checks every enabled endpoint regularly. Endpoints used for payments are always checked.",
-          )}
-        </p>
+        {!network.disabled && (
+          <p>
+            {t(
+              "Checks every enabled endpoint regularly. Endpoints used for payments are always checked.",
+            )}
+          </p>
+        )}
         <small>
           {labeled(
             "Last Discovery",

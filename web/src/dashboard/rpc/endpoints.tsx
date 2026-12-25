@@ -165,10 +165,18 @@ export function Endpoints({
         >
           {t("Discover")}
         </Button>
-        <Button variant="outline" onClick={() => show("Lookup")}>
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() => show("Lookup")}
+        >
           {t("Diagnose")}
         </Button>
-        <Button className="ml-auto" onClick={() => show("Add / Import")}>
+        <Button
+          className="ml-auto"
+          disabled={busy}
+          onClick={() => show("Add / Import")}
+        >
           <Plus />
           {t("Add")}
         </Button>

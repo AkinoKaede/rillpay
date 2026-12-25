@@ -266,6 +266,9 @@ pub async fn status(app: &App) -> Result<Vec<Value>> {
         .unwrap_or_default();
     let mut result = Vec::new();
     for (index, net) in app.networks.iter().enumerate() {
+        if !net.runtime.running() {
+            continue;
+        }
         let counts = stats.remove(&net.id).unwrap_or_default();
         let sample = heads
             .get(index)
@@ -357,6 +360,8 @@ async fn network_list(app: &App) -> Result<Vec<Value>> {
             "depth": policy.depth,
             "default_confirmations": network.default_confirmations,
             "accepting": chain.accepting,
+            "disabled": chain.disabled,
+            "starting": !chain.disabled && chain.start_at_head,
             "display_name": chain.display_name,
             "poll_interval_ms": chain.poll_interval_ms,
             "default_poll_interval_ms":
@@ -426,7 +431,14 @@ async fn set_blocked_hosts(db: &impl ConnectionTrait, d: &Value) -> Result<u64> 
 /// Check every enabled endpoint of every served network soon.
 async fn test_all(app: &App, db: &impl ConnectionTrait) -> Result<u64> {
     Ok(nodes::Entity::update_many()
-        .filter(N::Chain.is_in(app.networks.iter().map(|net| net.id)))
+        .filter(
+            N::Chain.is_in(
+                app.networks
+                    .iter()
+                    .filter(|net| net.runtime.running())
+                    .map(|net| net.id),
+            ),
+        )
         .filter(N::Removed.eq(false))
         .filter(N::Enabled.eq(true))
         .col_expr(N::Requested, Expr::val(true))
@@ -703,6 +715,18 @@ pub async fn admin(app: &App, actor: &str, op: &str, d: &Value) -> Result<Value>
         _ => {}
     }
     let id = chain(app, d)?;
+    if matches!(
+        op,
+        "rpc-test"
+            | "rpc-lookup"
+            | "rpc-discover"
+            | "rpc-save"
+            | "rpc-import"
+            | "rpc-role"
+            | "rpc-toggle"
+    ) {
+        ensure!(app.networks.running(id), "NETWORK_UNAVAILABLE");
+    }
     let mut role_change = None;
     if op == "rpc-role" {
         let node = i32::try_from(d["id"].as_i64().context("INVALID_INPUT")?)
@@ -805,7 +829,7 @@ pub async fn admin(app: &App, actor: &str, op: &str, d: &Value) -> Result<Value>
         action: Set(op.into()),
         detail: Set(match op {
             "rpc-confirmations" => json!({"chain":id,"mode":d["mode"],"depth":d["depth"]}),
-            "rpc-network" => json!({"chain":id,"accepting":d["accepting"],
+            "rpc-network" => json!({"chain":id,"accepting":d["accepting"],"disabled":d["disabled"],
                 "display_name":d["display_name"],"poll_interval_ms":d["poll_interval_ms"]}),
             _ => json!({"chain":id,"ids":d["ids"],"id":d["id"],"role":d["role"],"count":count}),
         }),
@@ -814,6 +838,11 @@ pub async fn admin(app: &App, actor: &str, op: &str, d: &Value) -> Result<Value>
     .exec(&tx)
     .await?;
     tx.commit().await?;
+    if op == "rpc-network"
+        && let Err(e) = super::settings::refresh(app).await
+    {
+        tracing::warn!(%e, "Network settings refresh deferred");
+    }
     Ok(json!({"count":count}))
 }
 pub async fn worker(app: App) {

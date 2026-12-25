@@ -49,6 +49,12 @@ pub async fn store(dir: &Path, bundle: &Bundle, nodes: &[Rpc]) -> Result<()> {
         .await?;
     }
     check_artifacts(&tx, plan).await?;
+    let existing = tx
+        .query_all_raw(sql("SELECT chain FROM chain_deployments", vec![]))
+        .await?
+        .into_iter()
+        .map(|row| row.try_get::<i32>("", "chain"))
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
     for rpc in nodes {
         let id = rpc.id;
         let deployment = &bundle.chains[&id];
@@ -77,6 +83,13 @@ pub async fn store(dir: &Path, bundle: &Bundle, nodes: &[Rpc]) -> Result<()> {
     let (_, networks) = load(&tx, dir).await?.context("Empty deployment")?;
     storage::sync_assets(&tx, &networks).await?;
     pool::seed(&tx).await?;
+    // Importing credentials again must never change a running network or its cursor.
+    for rpc in nodes.iter().filter(|rpc| !existing.contains(&rpc.id)) {
+        tx.execute_raw(sql(
+            "UPDATE rpc_networks SET accepting=false, disabled=true, start_at_head=true WHERE chain=$1",
+            vec![rpc.id.into()],
+        )).await?;
+    }
     ensure!(
         networks.iter().count() >= nodes.len(),
         "Incomplete deployment"
