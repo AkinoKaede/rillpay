@@ -14,7 +14,7 @@ import { DetailList, DetailRow } from "@/components/details";
 import { Drawer } from "@/components/modal";
 import { Badge } from "@/components/table";
 import { Button } from "@/components/ui/button";
-import { amount, date, received, t } from "@/i18n";
+import { amount, date, outstanding, received, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { copy } from "@/lib/clipboard";
 import type { Dashboard, Order } from "@/lib/types";
@@ -90,6 +90,14 @@ export function OrderDrawer({
           <DetailRow label="Received">
             <b>{received(order.paid, order.fiat, order.deposit_precision)}</b>
           </DetailRow>
+          {!deposit &&
+            order.status === "open" &&
+            Number(order.paid) > 0 &&
+            Number(order.remaining) > 0 && (
+              <DetailRow label="Remaining Balance">
+                <b>{outstanding(order.remaining, order.fiat)}</b>
+              </DetailRow>
+            )}
           {deposit && (
             <DetailRow label="Credited">
               <b>{amount(order.credited, order.fiat)}</b>

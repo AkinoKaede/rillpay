@@ -3,7 +3,7 @@ import { embeddedPayment } from "@/lib/embed";
 import { CheckCircle2, CircleSlash, Clock, ClockAlert } from "lucide-react";
 import { Copy } from "@/components/address";
 import { Button } from "@/components/ui/button";
-import { amount, locale, msg, received, t } from "@/i18n";
+import { amount, locale, msg, outstanding, received, t } from "@/i18n";
 import type { Checkout, User } from "@/lib/types";
 import { useOrderExpiry } from "@/lib/use-order-expiry";
 import { AddressPanel } from "./address-panel";
@@ -103,7 +103,8 @@ export function PaymentPage({
   const covered = !!quote && pending.length > 0 && due === "0";
   const paying = open && !covered;
   const total = amount(order.amount, order.fiat);
-  const headline = open && started ? received(order.paid, order.fiat) : total;
+  const headline =
+    open && started ? outstanding(order.remaining, order.fiat) : total;
   return (
     <Layout openDashboard={openDashboard}>
       <div className="pay-side">

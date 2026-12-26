@@ -7,6 +7,7 @@ use crate::{
     },
 };
 use anyhow::{Context, Result, bail, ensure};
+use bigdecimal::BigDecimal;
 use sea_orm::{
     AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
@@ -614,6 +615,9 @@ async fn load_orders(
                 "fiat": order.fiat,
                 "amount": order.amount.to_plain_string(),
                 "paid": order.paid.normalized().to_plain_string(),
+                "remaining": Ord::max(&order.amount - &order.paid, BigDecimal::from(0))
+                    .normalized()
+                    .to_plain_string(),
                 "credited": order.credited.normalized().to_plain_string(),
                 "status": order.status,
                 "created": order.created,

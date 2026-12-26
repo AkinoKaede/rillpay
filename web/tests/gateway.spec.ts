@@ -2549,6 +2549,15 @@ test("A shared receiver credits each transfer once across network and address ch
     await expect
       .poll(async () => Number((await readOrder(payment.id)).paid))
       .toBeGreaterThan(0);
+    const partial = (await snapshot()).order;
+    const expectedRemaining = (
+      Math.ceil(Number(partial.remaining) * 100 - 1e-9) / 100
+    )
+      .toFixed(2)
+      .replace(/\.00$/, "");
+    await expect(customer.locator(".pay-head strong")).toHaveText(
+      `${expectedRemaining} USD / 100 USD`,
+    );
     await customer.reload();
     await expect(customer.locator(".qr")).toBeVisible();
     await expect(expired).toBeVisible();

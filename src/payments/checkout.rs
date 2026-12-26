@@ -330,7 +330,11 @@ pub async fn details(
         .into_iter()
         .map(|r| json!({"slot":r.slot,"address":r.address}))
         .collect::<Vec<_>>();
-    let mut public = json!({"id":order.id,"kind":order.kind,"fiat":order.fiat,"amount":order.amount.to_plain_string(),"tolerance":order.tolerance.to_plain_string(),"mixed":order.mixed,"pending":(&order.paid - &order.credited).normalized().to_plain_string(),"paid":order.paid.normalized().to_plain_string(),"credited":order.credited.normalized().to_plain_string(),"status":status,"name":application.name});
+    let remaining = (&order.amount - &order.paid)
+        .max(BigDecimal::from(0))
+        .normalized()
+        .to_plain_string();
+    let mut public = json!({"id":order.id,"kind":order.kind,"fiat":order.fiat,"amount":order.amount.to_plain_string(),"remaining":remaining,"tolerance":order.tolerance.to_plain_string(),"mixed":order.mixed,"pending":(&order.paid - &order.credited).normalized().to_plain_string(),"paid":order.paid.normalized().to_plain_string(),"credited":order.credited.normalized().to_plain_string(),"status":status,"name":application.name});
     public["expires_at"] = json!(order.expires_at);
     public["expired"] = json!(order.expires_at.is_some_and(|end| end <= Utc::now()));
     if status == "paid"

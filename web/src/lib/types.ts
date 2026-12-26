@@ -22,6 +22,7 @@ export type Order = {
   fiat: string;
   amount: string;
   paid: string;
+  remaining: string;
   credited: string;
   deposit_precision: number | null;
   status: string;

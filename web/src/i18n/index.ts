@@ -101,6 +101,14 @@ export const received = (
     roundingPriority: "morePrecision",
     roundingMode: "trunc",
   });
+// Remaining balances round up so partial payments never understate what is left.
+export const outstanding = (value: string, currency: string) =>
+  amount(value, currency, {
+    maximumFractionDigits: currencies.has(currency) ? 2 : 8,
+    maximumSignificantDigits: 3,
+    roundingPriority: "morePrecision",
+    roundingMode: "ceil",
+  });
 export const money = (value: string | null) =>
   value == null
     ? "—"
