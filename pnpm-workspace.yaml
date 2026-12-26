@@ -3,7 +3,6 @@ packages:
   - contracts
 
 allowBuilds:
-  '@foundry-rs/anvil': true
   # Only used by Sass's own watch mode. Vite does the watching here.
   '@parcel/watcher': false
 

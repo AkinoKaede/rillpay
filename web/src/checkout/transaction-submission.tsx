@@ -11,7 +11,8 @@ import { toast } from "sonner";
 import networks from "../../../resources/networks.json";
 
 type Props = { chain: number; refresh: () => void } & (
-  { token: string; session?: never } | { session: string; token?: never }
+  | { token: string; session?: never }
+  | { session: string; token?: never }
 );
 
 export function TransactionSubmission({

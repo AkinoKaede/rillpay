@@ -4,58 +4,34 @@
   @if $axis == y {
     overflow: hidden auto;
     background:
-      linear-gradient(var(--surface-panel) 40%, transparent)
-        top /
-        100%
-        36px
+      linear-gradient(var(--surface-panel) 40%, transparent) top / 100% 36px
         local,
-      linear-gradient(transparent, var(--surface-panel) 60%)
-        bottom /
-        100%
-        36px
+      linear-gradient(transparent, var(--surface-panel) 60%) bottom / 100% 36px
         local,
       radial-gradient(farthest-side at 50% 0, var(--scroll-shadow), transparent)
-        top /
-        100%
-        12px
-        scroll,
+        top / 100% 12px scroll,
       radial-gradient(
           farthest-side at 50% 100%,
           var(--scroll-shadow),
           transparent
         )
-        bottom /
-        100%
-        12px
-        scroll,
+        bottom / 100% 12px scroll,
       var(--surface-panel);
   } @else {
     overflow: auto hidden;
     background:
-      linear-gradient(90deg, var(--surface-panel) 40%, transparent)
-        left /
-        36px
-        100%
-        local,
-      linear-gradient(90deg, transparent, var(--surface-panel) 60%)
-        right /
-        36px
-        100%
-        local,
+      linear-gradient(90deg, var(--surface-panel) 40%, transparent) left / 36px
+        100% local,
+      linear-gradient(90deg, transparent, var(--surface-panel) 60%) right / 36px
+        100% local,
       radial-gradient(farthest-side at 0 50%, var(--scroll-shadow), transparent)
-        left /
-        12px
-        100%
-        scroll,
+        left / 12px 100% scroll,
       radial-gradient(
           farthest-side at 100% 50%,
           var(--scroll-shadow),
           transparent
         )
-        right /
-        12px
-        100%
-        scroll,
+        right / 12px 100% scroll,
       var(--surface-panel);
   }
   background-repeat: no-repeat;

@@ -20,7 +20,9 @@ abstract contract RillComponent {
 
 /// Both proxies use ERC-1967. Distinguish their implementations before a UUPS upgrade.
 abstract contract RillUUPS is Initializable, UUPSUpgradeable, RillComponent {
-    constructor() { _disableInitializers(); }
+    constructor() {
+        _disableInitializers();
+    }
 
     function upgradeKind() public pure virtual returns (bytes32);
 
@@ -39,8 +41,7 @@ contract WalletRegistry is Ownable2StepUpgradeable, PausableUpgradeable, RillUUP
         mapping(address => bool) allowedAssets;
     }
 
-    bytes32 private constant REGISTRY_STORAGE =
-        0x58847aa8a6b70ef29aa2137e4807815e3744b231eb1ed0edf81226ec44ffb600;
+    bytes32 private constant REGISTRY_STORAGE = 0x58847aa8a6b70ef29aa2137e4807815e3744b231eb1ed0edf81226ec44ffb600;
 
     function _registryStorage() private pure returns (RegistryStorage storage state) {
         assembly ("memory-safe") {
@@ -79,9 +80,7 @@ contract WalletRegistry is Ownable2StepUpgradeable, PausableUpgradeable, RillUUP
     function validDestination(address wallet) public view returns (bool) {
         if (wallet == address(0) || wallet == address(this) || allowedAssets(wallet)) return false;
         if (wallet.code.length == 0) return true;
-        (bool ok, bytes memory data) = wallet.staticcall{gas: 30000}(
-            abi.encodeCall(RillComponent.rillPayComponent, ())
-        );
+        (bool ok, bytes memory data) = wallet.staticcall{gas: 30000}(abi.encodeCall(RillComponent.rillPayComponent, ()));
         return !ok || data.length != 32 || bytes4(data) != RillComponent.rillPayComponent.selector;
     }
 
@@ -147,8 +146,7 @@ contract WalletRegistry is Ownable2StepUpgradeable, PausableUpgradeable, RillUUP
 }
 
 contract RegistryProxy is ERC1967Proxy {
-    constructor(address logic, address owner)
-        ERC1967Proxy(logic, abi.encodeCall(WalletRegistry.initialize, (owner))) {}
+    constructor(address logic, address owner) ERC1967Proxy(logic, abi.encodeCall(WalletRegistry.initialize, (owner))) {}
 }
 
 /// The registry resolves the recipient at sweep time.
@@ -231,7 +229,11 @@ contract ReceiverDeployer is ReentrancyGuardTransient, RillComponent {
 
 contract PaymentFactory is RillUUPS {
     ReceiverDeployer public deployer;
-    struct Request { bytes32 salt; address asset; }
+
+    struct Request {
+        bytes32 salt;
+        address asset;
+    }
 
     function initialize(ReceiverDeployer deployer_) external initializer {
         require(address(deployer_).code.length != 0, "Missing deployer");
@@ -267,5 +269,6 @@ contract PaymentFactory is RillUUPS {
 
 contract RillProxy is ERC1967Proxy {
     constructor(address logic, ReceiverDeployer deployer)
-        ERC1967Proxy(logic, abi.encodeCall(PaymentFactory.initialize, (deployer))) {}
+        ERC1967Proxy(logic, abi.encodeCall(PaymentFactory.initialize, (deployer)))
+    {}
 }

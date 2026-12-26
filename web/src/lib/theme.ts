@@ -57,7 +57,7 @@ function applyTheme(resolved: ResolvedTheme, suppressTransitions: boolean) {
   if (suppressTransitions) {
     root.classList.add("theme-switching");
     // Flush style so transition: none takes effect before class swap.
-    void root.offsetHeight;
+    root.getBoundingClientRect();
   }
   root.classList.toggle("dark", resolved === "dark");
   root.style.colorScheme = resolved;

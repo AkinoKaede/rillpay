@@ -4,11 +4,16 @@ cd "$(dirname "$0")/.."
 umask 077
 
 require() {
-  command -v "$1" >/dev/null || { echo "Missing dependency: $1" >&2; exit 1; }
+  command -v "$1" >/dev/null || {
+    echo "Missing dependency: $1" >&2; exit 1
+  }
 }
 
 require node
 require curl
+require jq
+require anvil
+require forge
 if ! command -v initdb >/dev/null && command -v pg_config >/dev/null; then
   pg_bin="$(pg_config --bindir)"
   export PATH="$pg_bin:$PATH"
@@ -35,7 +40,9 @@ export RILLPAY_HTTP_HOST=127.0.0.1
 unset RILLPAY_TEST_INSTANCE RILLPAY_TEST_PORT_OFFSET RILLPAY_MINE_PENDING
 if [[ ${1:-} == --release ]]; then
   binary="$target_dir/release/rillpay"
-  [[ -x "$binary" ]] || { echo "Run pnpm build first" >&2; exit 1; }
+  [[ -x "$binary" ]] || {
+    echo "Run pnpm build first" >&2; exit 1
+  }
 else
   require cargo
   binary="$target_dir/debug/rillpay"
@@ -50,9 +57,9 @@ if [[ ${1:-} == --test ]]; then
   export RILLPAY_SWEEP_WAIT_SECS=2
 fi
 ports="$(node scripts/local-ports.ts "$@")"
-read -r web_port RILLPAY_HTTP_PORT redis_port <<< "$ports"
+read -r web_port RILLPAY_HTTP_PORT redis_port <<<"$ports"
 export RILLPAY_HTTP_PORT
-networks="$(tail -n +2 <<< "$ports")"
+networks="$(tail -n +2 <<<"$ports")"
 test_dir=
 if [[ ${1:-} == --test ]]; then
   export RILLPAY_ORIGIN="http://localhost:$web_port"
@@ -65,7 +72,9 @@ else
   mkdir -p "$dir"
 fi
 export RILLPAY_STATE_DIR="$dir"
-mkdir "$dir/running" || { echo "Another instance may already be running in $dir" >&2; exit 1; }
+mkdir "$dir/running" || {
+  echo "Another instance may already be running in $dir" >&2; exit 1
+}
 chain_pids=()
 api_pid=
 web_pid=
@@ -91,17 +100,17 @@ socket_dir="$(mktemp -d /tmp/rillpay-pg.XXXXXXXX)"
 export PGPORT=17432
 export RILLPAY_LOCAL_CLUSTER=1
 if [[ ! -s "$dir/pg/PG_VERSION" ]]; then
-  initdb -D "$dir/pg" -U rillpay --auth-local=trust --auth-host=reject -E UTF8 --locale=C > "$dir/init.log"
+  initdb -D "$dir/pg" -U rillpay --auth-local=trust --auth-host=reject -E UTF8 --locale=C >"$dir/init.log"
 fi
 pg_ctl -s -D "$dir/pg" -o "-k $socket_dir -c listen_addresses='' -p $PGPORT" -l "$dir/postgres.log" start
 db_started=1
 export DATABASE_URL="postgresql://rillpay@localhost:$PGPORT/postgres?host=$socket_dir"
 if [[ ! -s "$dir/redis.conf" ]]; then
-  node -e 'console.log("requirepass", require("node:crypto").randomBytes(32).toString("hex"))' > "$dir/redis.conf"
+  node -e 'console.log("requirepass", require("node:crypto").randomBytes(32).toString("hex"))' >"$dir/redis.conf"
 fi
 REDISCLI_AUTH="$(cut -d ' ' -f2 "$dir/redis.conf")"
 export REDISCLI_AUTH VALKEYCLI_AUTH="$REDISCLI_AUTH"
-"$cache-server" "$dir/redis.conf" --bind 127.0.0.1 --port "$redis_port" --dir "$dir" --save "" --maxmemory 128mb --maxmemory-policy noeviction > "$dir/redis.log" 2>&1 &
+"$cache-server" "$dir/redis.conf" --bind 127.0.0.1 --port "$redis_port" --dir "$dir" --save "" --maxmemory 128mb --maxmemory-policy noeviction >"$dir/redis.log" 2>&1 &
 redis_pid=$!
 export REDIS_URL="redis://:$REDISCLI_AUTH@127.0.0.1:$redis_port/"
 
@@ -117,26 +126,57 @@ wait_http() {
   return 1
 }
 
-if [[ ${1:-} != --release ]]; then pnpm --dir contracts build; fi
-while read -r port state; do
-  contracts/node_modules/.bin/anvil --host 127.0.0.1 --port "$port" --silent --threads 1 \
-    --state "$dir/$state" --state-interval 5 > "$dir/$state.log" 2>&1 &
+if [[ ${1:-} != --release ]]; then forge build --root contracts; fi
+while read -r _ port state _; do
+  anvil --host 127.0.0.1 --port "$port" --silent --threads 1 \
+    --state "$dir/$state" --state-interval 5 >"$dir/$state.log" 2>&1 &
   chain_pids+=("$!")
-done <<< "$networks"
+done <<<"$networks"
 index=0
-while read -r port state; do
+while read -r _ port state _; do
   wait_http "${chain_pids[$index]}" "http://127.0.0.1:$port" -H 'Content-Type: application/json' \
     -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}'
   index=$((index + 1))
-done <<< "$networks"
+done <<<"$networks"
 for pid in "$redis_pid" "${chain_pids[@]}"; do
   kill -0 "$pid"
 done
 "$cache-cli" -p "$redis_port" ping
-pnpm contracts deploy --all
+
+deploy_devnets() {
+  local sender="0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+  local reference=""
+  local id port _ manifest existing out summary manifest_json predicted
+  while read -r id port _ manifest; do
+    existing=""
+    if [[ -f "$dir/$manifest" ]]; then
+      existing="$(<"$dir/$manifest")"
+    fi
+    out="$(forge script --root contracts \
+      --rpc-url "http://127.0.0.1:$port" \
+      --broadcast --unlocked --sender "$sender" \
+      --json \
+      --sig 'run(uint256,string)' \
+      contracts/script/Devnet.s.sol:DevnetScript \
+      "$id" "$existing")"
+    summary="$(printf '%s\n' "$out" | jq -cs 'map(select(type == "object" and has("returns")))[0]')"
+    predicted="$(printf '%s\n' "$summary" | jq -r '.returns.predicted.value')"
+    manifest_json="$(printf '%s\n' "$summary" | jq -r '.logs[0]')"
+    if [[ -z $reference ]]; then
+      reference="$predicted"
+    elif [[ $predicted != "$reference" ]]; then
+      echo "Receiver address mismatch on $id" >&2
+      return 1
+    fi
+    printf '%s\n' "$manifest_json" | jq . >"$dir/$manifest.tmp"
+    mv "$dir/$manifest.tmp" "$dir/$manifest"
+  done <<<"$networks"
+}
+
+deploy_devnets
 if [[ ${1:-} == --test ]]; then
-  pnpm --dir contracts exec node --test governance.test.mjs
-  cargo test --locked --lib storage:: -- --ignored --test-threads=1
+  forge test --root contracts
+  cargo nextest run --locked --lib storage:: --run-ignored only -j 1
 fi
 if [[ ${1:-} != --release ]]; then cargo build --locked --bin rillpay; fi
 "$binary" &

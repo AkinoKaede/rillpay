@@ -4,6 +4,7 @@
 .vscode/
 .direnv/
 .envrc
+mise.local.toml
 .env
 .env.*
 !.env.example
@@ -21,6 +22,8 @@ dist/
 ._*
 /contracts/out/
 /contracts/cache/
+/contracts/broadcast/
+/contracts/dependencies/
 test-results/
 playwright-report/
 blob-report/

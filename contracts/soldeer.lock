@@ -1,0 +1,7 @@
+version = 2
+
+[[dependencies]]
+name = "forge-std"
+version = "1.18.0"
+git = "https://github.com/foundry-rs/forge-std.git"
+rev = "429be6ed31a005436cf769b5919680a53d3cefac"

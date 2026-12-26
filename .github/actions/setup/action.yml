@@ -1,15 +1,13 @@
 name: Set up RillPay
-description: Install the pinned Rust and pnpm toolchains and workspace dependencies
+description: Install the pinned mise toolchains and workspace dependencies
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@v6
-      with:
-        node-version: 24
+    - uses: jdx/mise-action@v5
     - shell: bash
       run: |
-        npm install --global "$(node -p 'require("./package.json").packageManager')"
         pnpm install --frozen-lockfile
+        (cd contracts && forge soldeer install)
         rustup show active-toolchain
     - uses: Swatinem/rust-cache@v2
       with:

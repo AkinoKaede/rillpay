@@ -28,5 +28,7 @@ if (import.meta.main) {
   for (const port of ports) await check(port, "127.0.0.1");
 
   console.log(webPort, release ? webPort : apiPort, redisPort);
-  for (const network of devnets) console.log(network.port, network.state);
+  for (const network of devnets) {
+    console.log(network.id, network.port, network.state, network.manifest);
+  }
 }

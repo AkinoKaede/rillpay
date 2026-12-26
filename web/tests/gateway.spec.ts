@@ -9,7 +9,8 @@ const backend = `http://127.0.0.1:${apiPort}`;
 
 /** The code an authenticator app shows, `offset` 30-second steps from now. */
 function authenticatorCode(secret: string, offset: number) {
-  const bits = [...secret]
+  const bits = secret
+    .split("")
     .map((c) =>
       "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
         .indexOf(c)
@@ -1232,13 +1233,13 @@ test("A shared receiver credits each transfer once across network and address ch
 
     // Deploy a token outside the gateway's asset list.
     const artifact = new URL(
-      "../../contracts/out/FeeTestToken.json",
+      "../../contracts/out/TestToken.sol/FeeTestToken.json",
       import.meta.url,
     );
-    const { evm } = JSON.parse(readFileSync(artifact, "utf8"));
+    const { bytecode } = JSON.parse(readFileSync(artifact, "utf8"));
     const [from] = await anvil(1, "eth_accounts", []);
     const deploy = await anvil(1, "eth_sendTransaction", [
-      { from, data: "0x" + evm.bytecode.object },
+      { from, data: bytecode.object },
     ]);
     const { contractAddress } = await anvil(1, "eth_getTransactionReceipt", [
       deploy,

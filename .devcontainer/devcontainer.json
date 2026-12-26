@@ -6,5 +6,5 @@
   },
   "remoteUser": "vscode",
   "forwardPorts": [5173],
-  "postCreateCommand": "pnpm install --frozen-lockfile && pnpm --dir web exec playwright install --with-deps chromium --only-shell"
+  "postCreateCommand": "mise trust && mise install && pnpm install --frozen-lockfile && (cd contracts && forge soldeer install) && pnpm --dir web exec playwright install --with-deps chromium --only-shell"
 }

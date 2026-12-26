@@ -23,7 +23,8 @@ document.documentElement.lang = locale;
 
 /** One text, or one per plural form chosen by `count`. */
 type Message =
-  string | (Partial<Record<Intl.LDMLPluralRule, string>> & { other: string });
+  | string
+  | (Partial<Record<Intl.LDMLPluralRule, string>> & { other: string });
 // Every key of any language, so a text missing from one of them fails the check.
 type Key = keyof (typeof ja &
   typeof ko &

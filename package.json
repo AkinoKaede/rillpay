@@ -10,20 +10,18 @@
   },
   "scripts": {
     "dev": "bash scripts/local",
-    "contracts": "node contracts/manage.mjs",
     "start": "bash scripts/local --release",
     "test:local": "bash scripts/local --test",
-    "build": "pnpm --dir contracts build --check-release && pnpm --dir web build && cargo build --release --locked --features embed-web --bin rillpay",
-    "lint": "eslint web && pnpm --dir web format:check && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings",
-    "check": "pnpm lint && pnpm --dir web check && cargo test --locked",
-    "api-types": "cargo run --quiet --locked --bin rillpay -- openapi | openapi-typescript -o web/src/lib/application-api.d.ts && pnpm --dir web exec prettier --write src/lib/application-api.d.ts"
+    "build": "forge build --root contracts && pnpm --dir web build && cargo build --release --locked --features embed-web --bin rillpay",
+    "lint": "oxlint --deny-warnings web && oxfmt --check web/src web/tests scripts/*.ts && forge fmt --root contracts --check && forge lint --root contracts --severity high --deny warnings && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings",
+    "check": "pnpm lint && forge test --root contracts && pnpm --dir web check && cargo nextest run --locked && cargo deny check",
+    "api-types": "cargo run --quiet --locked --bin rillpay -- openapi | openapi-typescript -o web/src/lib/application-api.d.ts && oxfmt web/src/lib/application-api.d.ts"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
-    "eslint": "^10.17.0",
-    "eslint-plugin-react-hooks": "^7.1.1",
     "openapi-typescript": "^7.13.0",
-    "typescript": "5.9.3",
-    "typescript-eslint": "^8.77.0"
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
+    "oxlint-tsgolint": "^7.1.2000",
+    "typescript": "5.9.3"
   }
 }
