@@ -1,6 +1,6 @@
 //! Public read capacity for running gateways. Only bundled HTTPS providers
 //! that pass the deployment verifier can join the in-memory pool.
-use super::{Bundle, Rpc, deploy};
+use super::{Bundle, Rpc, verify};
 use crate::{
     App,
     blockchain::pool::Seed,
@@ -56,7 +56,7 @@ pub(crate) async fn admit(app: &App, id: i32, url: Url, client: reqwest::Client)
 async fn ready(rpc: &Rpc, bundle: &Bundle) -> Result<()> {
     let (fees, _) = tokio::try_join!(rpc.fees(), rpc.balance(bundle.executor))?;
     ensure!(!fees.price.is_zero(), "Invalid gas price");
-    deploy::verify(rpc, bundle, true).await?;
+    verify::verify(rpc, bundle, true).await?;
     Ok(())
 }
 

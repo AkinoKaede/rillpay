@@ -5,8 +5,6 @@ COPY contracts/package.json contracts/
 COPY web/package.json web/
 RUN npm install --global "$(node -p 'require("./package.json").packageManager')" \
     && pnpm install --frozen-lockfile --ignore-scripts
-COPY contracts/ contracts/
-RUN pnpm --dir contracts build --check-release
 COPY resources/ resources/
 COPY scripts/ scripts/
 COPY web/ web/
@@ -17,7 +15,6 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src/ src/
 COPY resources/ resources/
-COPY contracts/releases/ contracts/releases/
 COPY --from=frontend /src/web/dist web/dist/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \

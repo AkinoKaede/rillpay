@@ -1,19 +1,17 @@
 pub(crate) mod database;
-mod deploy;
-mod governance;
 mod plan;
 pub(crate) use plan::{Bundle, receiver_address};
 pub(crate) mod reserves;
 mod rpc;
+mod verify;
 
 use crate::networks;
 use alloy::{primitives::Address, signers::local::PrivateKeySigner};
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
-use plan::Plan;
 use rpc::Rpc;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     env, fs,
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
@@ -23,7 +21,7 @@ use std::{
 #[command(
     name = "rillpay contracts",
     bin_name = "rillpay contracts",
-    about = "Deploy and verify live RillPay contracts. Keys stay on this machine."
+    about = "Verify live RillPay contract deployments and import them into PostgreSQL. For deploying, upgrading and governing contracts, use Foundry scripts under contracts/script/."
 )]
 struct Args {
     #[command(subcommand)]
@@ -31,67 +29,33 @@ struct Args {
     /// Chain slug or ID. Repeat for multiple chains.
     #[arg(long, global = true, conflicts_with = "all")]
     chain: Vec<String>,
-    /// All configured chains, or all deployed chains for management.
+    /// All chains in the handoff file or database deployment.
     #[arg(long, global = true)]
     all: bool,
-    /// Original Safe address, shared by every chain.
+    /// Expected original Safe address, shared by every chain.
     #[arg(long, global = true)]
     owner: Option<Address>,
-    /// Online sweep signer address.
+    /// Expected online sweep signer address.
     #[arg(long, global = true)]
     executor: Option<Address>,
-    /// Permit a plain wallet as the registry owner.
-    #[arg(long, global = true)]
-    eoa_owner: bool,
-    /// Output a single Safe Transaction Builder batch instead of signing.
-    #[arg(long, global = true)]
-    export_safe: bool,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Predict addresses and estimate deployment costs.
-    Plan,
-    /// Sign with RILLPAY_DEPLOYER_KEY_FILE and resume any unfinished steps.
-    Deploy,
     /// Verify runtime code, contract links, receipts and receiver predictions.
-    Verify,
-    /// Show the on-chain registry, wallets and executor balance.
-    Status,
-    /// Replace destination wallets.
-    Wallets {
-        #[command(subcommand)]
-        action: Wallets,
-    },
-    /// Allow built-in assets after verifying token decimals.
-    Assets {
-        #[command(subcommand)]
-        action: Assets,
-    },
-    /// Write verified public data for a separate server.
-    Export {
+    Verify {
+        /// Optional handoff JSON file (defaults to PostgreSQL when DATABASE_URL is set).
         #[arg(short, long)]
-        output: PathBuf,
+        file: Option<PathBuf>,
     },
-    /// Verify public data against the target chains and import into PostgreSQL.
+    /// Show the verified on-chain registry, wallets and executor balance.
+    Status {
+        /// Optional handoff JSON file (defaults to PostgreSQL when DATABASE_URL is set).
+        #[arg(short, long)]
+        file: Option<PathBuf>,
+    },
+    /// Verify a Foundry/handoff JSON file against the target chains and import into PostgreSQL.
     Import { file: PathBuf },
-}
-#[derive(Subcommand)]
-enum Wallets {
-    Set {
-        #[arg(long = "wallet", required = true, value_name = "ADDRESS")]
-        wallets: Vec<Address>,
-        #[arg(long)]
-        allow_delegated: bool,
-    },
-}
-#[derive(Subcommand)]
-enum Assets {
-    Sync {
-        /// Allow only matching presets on each chain, e.g. USDC,USDT,USDT0,USDS,DAI.
-        #[arg(long, value_delimiter = ',')]
-        tokens: Vec<String>,
-    },
 }
 
 fn read_key(path: &Path) -> Result<PrivateKeySigner> {
@@ -102,19 +66,29 @@ fn read_key(path: &Path) -> Result<PrivateKeySigner> {
         .with_context(|| format!("Expected one hex private key in {}", path.display()))
 }
 
-fn signer(name: &str) -> Result<PrivateKeySigner> {
-    read_key(Path::new(
-        &env::var_os(name).with_context(|| format!("Set {name} to a private key file"))?,
-    ))
-}
-
 impl Args {
-    fn state(&self, dir: &Path, path: &Path, stored: Option<Bundle>) -> Result<Bundle> {
+    fn file(&self) -> Option<&Path> {
+        match &self.command {
+            Command::Import { file } => Some(file.as_path()),
+            Command::Verify { file } | Command::Status { file } => file.as_deref(),
+        }
+    }
+
+    fn state(&self, dir: Option<&Path>, stored: Option<Bundle>) -> Result<Bundle> {
         let mut executor = self.executor;
         let key = env::var_os("RILLPAY_EXECUTOR_KEY_FILE").map(PathBuf::from);
-        let default = dir.join("executor.key");
-        if key.is_some() || default.try_exists()? {
-            let address = read_key(key.as_deref().unwrap_or(&default))?.address();
+        let default = dir.map(|d| d.join("executor.key"));
+        let path = if let Some(key) = key.as_deref() {
+            Some(key)
+        } else if let Some(default) = default.as_deref()
+            && default.try_exists()?
+        {
+            Some(default)
+        } else {
+            None
+        };
+        if let Some(path) = path {
+            let address = read_key(path)?.address();
             ensure!(
                 executor.is_none_or(|e| e == address),
                 "Executor key mismatch"
@@ -132,15 +106,19 @@ impl Args {
                 }
                 data
             }
-            _ if stored.is_some() => stored.context("Missing deployment")?,
-            _ if path.try_exists()? => Bundle::read(path)?,
-            Command::Plan | Command::Deploy => Bundle {
-                version: 1,
-                executor: executor.context("Provide --executor or executor.key")?,
-                plan: Plan::new(self.owner.context("Provide --owner")?),
-                chains: BTreeMap::new(),
-            },
-            _ => bail!("No deployment in {}", dir.display()),
+            _ => {
+                if let Some(file) = self.file() {
+                    Bundle::read(file)?
+                } else if let Some(existing) = stored {
+                    existing
+                } else if let Some(legacy) = dir.map(|d| d.join("deployment.rillpay"))
+                    && legacy.try_exists()?
+                {
+                    Bundle::read(&legacy)?
+                } else {
+                    bail!("No deployment found. Import a verified handoff or pass --file <HANDOFF>")
+                }
+            }
         };
         state.validate()?;
         ensure!(
@@ -149,21 +127,12 @@ impl Args {
         );
         ensure!(
             executor.is_none_or(|e| e == state.executor),
-            "Executor differs from the first deployment"
+            "Executor differs from the deployment"
         );
         Ok(state)
     }
 
-    fn targets(
-        &self,
-        state: &Bundle,
-        configured: &BTreeMap<i32, Vec<String>>,
-    ) -> Result<BTreeSet<i32>> {
-        let deploying = matches!(self.command, Command::Plan | Command::Deploy);
-        ensure!(
-            !deploying || self.all || !self.chain.is_empty(),
-            "Choose --chain or --all"
-        );
+    fn targets(&self, state: &Bundle) -> Result<BTreeSet<i32>> {
         let mut ids = BTreeSet::new();
         for name in &self.chain {
             let net = networks::CATALOG
@@ -174,25 +143,10 @@ impl Args {
         }
         if ids.is_empty() {
             ids.extend(state.chains.keys().copied());
-            if deploying {
-                ids.extend(configured.keys().copied());
-                if ids.is_empty() {
-                    ids.extend(networks::CATALOG.iter().map(|n| n.chain_id));
-                }
-            }
         }
         ensure!(!ids.is_empty(), "No deployed chains");
         ensure!(
-            !self.export_safe
-                || (ids.len() == 1
-                    && matches!(
-                        self.command,
-                        Command::Wallets { .. } | Command::Assets { .. }
-                    )),
-            "--export-safe requires a single chain and a configuration command"
-        );
-        ensure!(
-            deploying || ids.iter().all(|id| state.chains.contains_key(id)),
+            ids.iter().all(|id| state.chains.contains_key(id)),
             "Unknown deployment"
         );
         Ok(ids)
@@ -202,146 +156,62 @@ impl Args {
 pub async fn run() -> Result<()> {
     let args = Args::parse_from(env::args_os().skip(1));
     ensure!(
-        env::var_os("RILLPAY_MODE").is_none_or(|m| m == "live"),
-        "Use pnpm contracts for local Anvil mode"
+        env::var("RILLPAY_MODE").unwrap_or_else(|_| "live".into()) == "live",
+        "rillpay contracts only operates on live deployments. For local Anvil devnets, use Foundry scripts under contracts/script/."
     );
-    let dir = PathBuf::from(
-        env::var_os("RILLPAY_STATE_DIR")
-            .filter(|s| !s.is_empty())
-            .context("Set RILLPAY_STATE_DIR")?,
-    );
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(&dir)?;
-    let lock = fs::File::open(&dir)?;
-    lock.try_lock()
-        .context("Another operation holds the deployment directory")?;
-    let path = dir.join("deployment.rillpay");
-    let mut configured = networks::configured_endpoints()?;
     let from_db = matches!(args.command, Command::Import { .. })
-        || (matches!(
-            args.command,
-            Command::Status | Command::Verify | Command::Export { .. }
-        ) && !path.try_exists()?
-            && env::var_os("DATABASE_URL").is_some());
-    let stored = if from_db {
-        database::stored(&dir, &mut configured).await?
+        || (args.file().is_none() && env::var_os("DATABASE_URL").is_some());
+    let dir = env::var_os("RILLPAY_STATE_DIR").map(PathBuf::from);
+    if from_db || args.file().is_none() {
+        ensure!(dir.is_some(), "Set RILLPAY_STATE_DIR");
+    }
+    let _lock = if let Some(dir) = &dir {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(dir)?;
+        let lock = fs::File::open(dir)?;
+        lock.try_lock()
+            .context("Another operation holds the deployment directory")?;
+        Some(lock)
     } else {
         None
     };
-    let mut state = args.state(&dir, &path, stored)?;
-    let ids = args.targets(&state, &configured)?;
-    let signing = matches!(args.command, Command::Deploy);
-    let key = signing
-        .then(|| signer("RILLPAY_DEPLOYER_KEY_FILE"))
-        .transpose()?;
+
+    let mut configured = networks::configured_endpoints()?;
+    let stored = if from_db {
+        let dir = dir.as_deref().context("Set RILLPAY_STATE_DIR")?;
+        database::stored(dir, &mut configured).await?
+    } else {
+        None
+    };
+    let state = args.state(dir.as_deref(), stored)?;
+    let ids = args.targets(&state)?;
+
     let mut nodes = Vec::new();
-    if matches!(args.command, Command::Plan | Command::Deploy) {
-        println!(
-            "{}",
-            serde_json::json!({"fingerprint":state.fingerprint(),"owner":state.plan.owner,"executor":state.executor,
-            "contracts":state.plan.steps.iter().map(|s|(&s.name,s.address)).collect::<BTreeMap<_,_>>()})
-        );
-    }
-    // Check every selected chain before the first transaction.
     for id in ids {
         let rpc = Rpc::select(id, configured.get(&id))
             .await
             .with_context(|| format!("Connecting to chain {id}"))?;
-        if matches!(args.command, Command::Plan | Command::Deploy) {
-            deploy::preflight(
-                &rpc,
-                &state,
-                args.eoa_owner,
-                key.as_ref().map(|k| k.address()),
-            )
-            .await?;
-        }
         nodes.push(rpc);
     }
-    match args.command {
-        Command::Plan => {}
-        Command::Deploy => {
-            let key = key.context("Missing deployer")?;
-            // Persist the entire selection before broadcasting. A retry with
-            // --all must include chains the interrupted run never reached.
-            for node in &nodes {
-                if !state.chains.contains_key(&node.id) {
-                    let height = node.height().await?.max(1);
-                    state
-                        .chains
-                        .insert(node.id, state.manifest(node.id, height));
-                }
-            }
-            plan::save(&path, &state)?;
-            for node in &nodes {
-                deploy::deploy(node, &mut state, &path, &key).await?;
-            }
-        }
-        Command::Wallets {
-            action:
-                Wallets::Set {
-                    wallets,
-                    allow_delegated,
-                },
-        } => {
-            for rpc in &nodes {
-                governance::configure(
-                    rpc,
-                    &state,
-                    governance::Change::Wallets {
-                        wallets: &wallets,
-                        allow_delegated,
-                    },
-                    args.export_safe,
-                )
-                .await?;
-            }
-        }
-        Command::Assets {
-            action: Assets::Sync { tokens },
-        } => {
-            for rpc in &nodes {
-                governance::configure(
-                    rpc,
-                    &state,
-                    governance::Change::Assets(&tokens),
-                    args.export_safe,
-                )
-                .await?;
-            }
-        }
-        command => {
-            let handoff = matches!(command, Command::Import { .. } | Command::Export { .. });
-            for rpc in &nodes {
-                let mut status = deploy::verify(rpc, &state, handoff)
-                    .await
-                    .with_context(|| format!("Checking chain {}", rpc.id))?;
-                status["executor_balance_wei"] =
-                    rpc.balance(state.executor).await?.to_string().into();
-                println!("{status}");
-            }
-            match command {
-                Command::Export { output } => {
-                    ensure!(!output.try_exists()?, "Choose a new export path");
-                    state
-                        .chains
-                        .retain(|id, _| nodes.iter().any(|rpc| rpc.id == *id));
-                    plan::save(&output, &state)?;
-                    println!("Exported {} ({})", output.display(), state.fingerprint());
-                }
-                Command::Import { .. } => {
-                    database::store(&dir, &state, &nodes).await?;
-                    println!(
-                        "Imported {} verified chains ({})",
-                        nodes.len(),
-                        state.fingerprint()
-                    );
-                }
-                _ => {}
-            }
-        }
+
+    let handoff = matches!(args.command, Command::Import { .. });
+    for rpc in &nodes {
+        let mut status = verify::verify(rpc, &state, handoff)
+            .await
+            .with_context(|| format!("Checking chain {}", rpc.id))?;
+        status["executor_balance_wei"] = rpc.balance(state.executor).await?.to_string().into();
+        println!("{status}");
+    }
+    if matches!(args.command, Command::Import { .. }) {
+        let dir = dir.as_deref().context("Set RILLPAY_STATE_DIR")?;
+        database::store(dir, &state, &nodes).await?;
+        eprintln!(
+            "Imported {} verified chains ({})",
+            nodes.len(),
+            state.fingerprint()
+        );
     }
     Ok(())
 }

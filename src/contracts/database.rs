@@ -1,9 +1,9 @@
 use super::{
-    plan::{Bundle, Plan},
+    plan::{Bundle, Plan, STEP_NAMES, Step},
     rpc::Rpc,
 };
 use crate::{blockchain::pool, networks, storage};
-use alloy::primitives::Address;
+use alloy::primitives::{Address, Bytes};
 use anyhow::{Context, Result, ensure};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use std::{collections::BTreeMap, path::Path};
@@ -13,6 +13,8 @@ fn sql(query: &str, values: Vec<sea_orm::Value>) -> Statement {
 }
 
 pub async fn store(dir: &Path, bundle: &Bundle, nodes: &[Rpc]) -> Result<()> {
+    bundle.validate()?;
+    let version = i32::try_from(bundle.version).context("Invalid deployment version")?;
     let db = storage::connect().await?;
     let key = pool::key(&dir.join("rpc.key"))?;
     let tx = db.begin().await?;
@@ -23,18 +25,22 @@ pub async fn store(dir: &Path, bundle: &Bundle, nodes: &[Rpc]) -> Result<()> {
     let executor = bundle.executor.to_vec();
     tx.execute_raw(sql(
         "INSERT INTO contract_deployments(version,owner,executor)
-         VALUES(1,$1,$2) ON CONFLICT DO NOTHING",
-        vec![owner.clone().into(), executor.clone().into()],
+         VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+        vec![
+            version.into(),
+            owner.clone().into(),
+            executor.clone().into(),
+        ],
     ))
     .await?;
     ensure!(
         tx.query_one_raw(sql(
-            "SELECT 1 FROM contract_deployments WHERE version=1 AND owner=$1 AND executor=$2",
-            vec![owner.into(), executor.into()]
+            "SELECT 1 FROM contract_deployments WHERE version=$1 AND owner=$2 AND executor=$3",
+            vec![version.into(), owner.into(), executor.into()]
         ))
         .await?
         .is_some(),
-        "Production owner or executor mismatch"
+        "Production release, owner or executor mismatch"
     );
     for step in &plan.steps {
         tx.execute_raw(sql(
@@ -48,7 +54,10 @@ pub async fn store(dir: &Path, bundle: &Bundle, nodes: &[Rpc]) -> Result<()> {
         ))
         .await?;
     }
-    check_artifacts(&tx, plan).await?;
+    ensure!(
+        load_plan(&tx, plan.owner).await? == *plan,
+        "Conflicting contract artifacts"
+    );
     let existing = tx
         .query_all_raw(sql("SELECT chain FROM chain_deployments", vec![]))
         .await?
@@ -98,26 +107,46 @@ pub async fn store(dir: &Path, bundle: &Bundle, nodes: &[Rpc]) -> Result<()> {
     Ok(())
 }
 
-async fn check_artifacts(db: &impl ConnectionTrait, plan: &Plan) -> Result<()> {
+async fn load_plan(db: &impl ConnectionTrait, owner: Address) -> Result<Plan> {
     let rows = db
         .query_all_raw(sql(
             "SELECT name,address,init_code FROM contract_artifacts",
             vec![],
         ))
         .await?;
-    ensure!(rows.len() == plan.steps.len(), "Incomplete stored release");
+    ensure!(rows.len() == STEP_NAMES.len(), "Incomplete stored release");
+    let mut by_name = BTreeMap::new();
     for row in rows {
         let name: String = row.try_get("", "name")?;
-        let address: Vec<u8> = row.try_get("", "address")?;
+        let address_bytes: Vec<u8> = row.try_get("", "address")?;
         let code: Vec<u8> = row.try_get("", "init_code")?;
+        let address = Address::try_from(address_bytes.as_slice())?;
         ensure!(
-            plan.steps.iter().any(|s| s.name == name
-                && s.address.as_slice() == address
-                && s.data.as_ref() == code),
-            "Conflicting contract artifact {name}"
+            by_name
+                .insert(
+                    name.clone(),
+                    Step {
+                        name,
+                        address,
+                        data: Bytes::from(code),
+                    },
+                )
+                .is_none(),
+            "Duplicate contract artifact"
         );
     }
-    Ok(())
+    let mut ordered = Vec::with_capacity(STEP_NAMES.len());
+    for name in STEP_NAMES {
+        ordered.push(
+            by_name
+                .remove(name)
+                .with_context(|| format!("Missing contract artifact {name}"))?,
+        );
+    }
+    let steps: [Step; 5] = ordered
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("Incomplete stored release"))?;
+    Plan::from_steps(owner, steps)
 }
 
 async fn load(
@@ -133,16 +162,13 @@ async fn load(
     else {
         return Ok(None);
     };
-    ensure!(
-        set.try_get::<i32>("", "version")? == 1,
-        "Unknown deployment version"
-    );
+    let version =
+        u32::try_from(set.try_get::<i32>("", "version")?).context("Unknown deployment version")?;
     let owner = Address::try_from(set.try_get::<Vec<u8>>("", "owner")?.as_slice())?;
     let executor = Address::try_from(set.try_get::<Vec<u8>>("", "executor")?.as_slice())?;
-    let plan = Plan::new(owner);
-    check_artifacts(db, &plan).await?;
+    let plan = load_plan(db, owner).await?;
     let mut bundle = Bundle {
-        version: 1,
+        version,
         plan,
         executor,
         chains: BTreeMap::new(),
@@ -171,9 +197,9 @@ async fn load(
         let raw = pool::open(&key, &format!("deployment/{id}/{public}"), sealed)?;
         urls.insert(id, serde_json::from_str(&raw)?);
         let mut record = bundle.manifest(id, row.try_get("", "start_block")?);
-        record.transactions=serde_json::from_value(row.try_get("","transactions")?)?;
-        let mut data=serde_json::to_value(&record)?;
-        bundle.chains.insert(id,record);
+        record.transactions = serde_json::from_value(row.try_get("", "transactions")?)?;
+        let mut data = serde_json::to_value(&record)?;
+        bundle.chains.insert(id, record);
         data["public_rpc"] = public.into();
         manifests.insert(id, data);
     }

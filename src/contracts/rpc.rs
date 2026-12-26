@@ -2,14 +2,13 @@ use super::plan::{CREATE2, FACTORY_CODE};
 use crate::{
     blockchain::{decoder::number, pool},
     bounded_json, field, networks,
-    sweeps::reconciliation::{Fees, sign},
+    sweeps::reconciliation::Fees,
 };
 use alloy::{
-    primitives::{Address, B256, Bytes, U256, hex, keccak256},
-    signers::local::PrivateKeySigner,
+    primitives::{Address, Bytes, U256, hex},
     sol_types::SolCall,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -139,7 +138,7 @@ impl Rpc {
             .urls
             .iter()
             .filter(|url| url.scheme().starts_with("http"));
-        if self.public && method != "eth_sendRawTransaction" {
+        if self.public {
             let results =
                 futures_util::future::join_all(urls.map(|url| self.exchange(url, method, &params)))
                     .await;
@@ -211,72 +210,11 @@ impl Rpc {
         )?)
     }
 
-    pub async fn estimate(&self, from: Address, to: Address, data: &Bytes) -> Result<U256> {
-        Ok(serde_json::from_value(
-            self.request(
-                "eth_estimateGas",
-                json!([{"from":from,"to":to,"data":data}]),
-            )
-            .await?,
-        )?)
-    }
-
     pub async fn fees(&self) -> Result<Fees> {
         let price = serde_json::from_value(self.request("eth_gasPrice", json!([])).await?)?;
         let block = self
             .request("eth_getBlockByNumber", json!(["latest", false]))
             .await?;
         Fees::new(price, field(&block, "baseFeePerGas")?.parse()?).context("Invalid fee quote")
-    }
-
-    pub async fn signed(&self, key: &PrivateKeySigner, to: Address, data: &Bytes) -> Result<Bytes> {
-        let from = key.address();
-        let gas = self.estimate(from, to, data).await?;
-        let gas = gas + gas / U256::from(5);
-        let fees = self.fees().await?;
-        let cost = gas.checked_mul(fees.max).context("Invalid gas estimate")?;
-        ensure!(
-            self.balance(from).await? >= cost,
-            "Insufficient gas funds on {}",
-            self.id
-        );
-        let nonce = number(
-            &self
-                .request("eth_getTransactionCount", json!([from, "pending"]))
-                .await?,
-        )?;
-        let request = json!({"from":from,"to":to,"data":data,"gas":gas,"maxFeePerGas":fees.max,"maxPriorityFeePerGas":fees.tip});
-        Ok(sign(key, self.id.into(), nonce, &request)?.into())
-    }
-
-    pub async fn broadcast(&self, raw: Bytes) -> Result<B256> {
-        let hash = keccak256(&raw);
-        eprintln!("Chain {} transaction {hash}", self.id);
-        let result = self.request("eth_sendRawTransaction", json!([raw])).await?;
-        ensure!(
-            serde_json::from_value::<B256>(result)? == hash,
-            "Transaction hash mismatch"
-        );
-        Ok(hash)
-    }
-
-    pub async fn wait(&self, hash: B256) -> Result<()> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(240);
-        while tokio::time::Instant::now() < deadline {
-            // During propagation two healthy nodes may temporarily disagree.
-            if let Ok(receipt) = self
-                .request("eth_getTransactionReceipt", json!([hash]))
-                .await
-                && !receipt.is_null()
-            {
-                ensure!(
-                    receipt["transactionHash"] == json!(hash) && receipt["status"] == "0x1",
-                    "Transaction failed {hash}"
-                );
-                return Ok(());
-            }
-            tokio::time::sleep(Duration::from_secs(2)).await;
-        }
-        bail!("Still waiting for {hash} on {}", self.id)
     }
 }

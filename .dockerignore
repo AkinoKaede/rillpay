@@ -8,9 +8,6 @@
 !pnpm-workspace.yaml
 !contracts/LICENSE-MIT
 !contracts/package.json
-!contracts/compile.mjs
-!contracts/*.sol
-!contracts/releases/v1.json
 !resources/*.json
 !resources/application-api.md
 !scripts/local-ports.ts

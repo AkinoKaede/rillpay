@@ -57,7 +57,7 @@ pub enum Command {
     Worker { kind: WorkerKind },
     /// Print the Application API OpenAPI specification as JSON.
     Openapi,
-    /// Manage RillPay Solidity contracts and deployments.
+    /// Verify and import RillPay contract deployments into PostgreSQL.
     Contracts,
 }
 
