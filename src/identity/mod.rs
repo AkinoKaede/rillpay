@@ -23,6 +23,9 @@ use sha2::{Digest, Sha256};
 use storage::entity::users;
 use totp_rs::{Builder, Secret, Totp};
 use uuid::Uuid;
+use webauthn_rs::prelude::{
+    CreationChallengeResponse, DiscoverableAuthentication, PublicKeyCredential,
+};
 
 async fn store_keys(
     app: &App,
@@ -235,6 +238,28 @@ async fn consume(app: &App, purpose: &str, name: &str, data: &Value) -> Result<V
         .await?;
     Ok(serde_json::from_str(&saved.context("LOGIN_FAILED")?)?)
 }
+fn registration_options(options: &CreationChallengeResponse) -> Value {
+    let mut public_key = json!(options.public_key);
+    if let Some(selection) = public_key["authenticatorSelection"].as_object_mut() {
+        selection.insert("residentKey".into(), json!("preferred"));
+        selection.insert("requireResidentKey".into(), json!(false));
+    }
+    public_key
+}
+
+async fn issue_session(app: &App, name: &str, record: Option<&str>) -> Result<Value> {
+    let token = key();
+    let _: () = app
+        .auth
+        .clone()
+        .set_ex(
+            format!("session:{token}"),
+            json!({"name":name,"record":record.map(fingerprint)}).to_string(),
+            43200,
+        )
+        .await?;
+    Ok(json!({"_cookie":token}))
+}
 pub async fn handle(
     app: &App,
     headers: &HeaderMap,
@@ -251,6 +276,46 @@ pub async fn handle(
     if op == "auth-logout" {
         let _: usize = app.auth.clone().del(session(headers)?).await?;
         return Ok(json!({"_cookie":""}));
+    }
+    let empty_name = matches!(&data["name"], Value::Null)
+        || data["name"].as_str().is_some_and(|s| s.trim().is_empty());
+    if matches!(op, "auth-passkey" | "auth-passkey-finish") && empty_name {
+        crate::limits::minute(app, &format!("auth:passkey:{ip}"), 40).await?;
+        if op == "auth-passkey" {
+            if let Some(captcha) = &app.captcha {
+                captcha.verify(&app.http, data, ip).await?;
+            }
+            let (options, state) = app.webauthn.start_discoverable_authentication()?;
+            return challenge(app, "passkey", "", json!(state), json!(options.public_key)).await;
+        }
+        let state: DiscoverableAuthentication =
+            serde_json::from_value(consume(app, "passkey", "", data).await?)?;
+        let credential: PublicKeyCredential = serde_json::from_value(data["credential"].clone())
+            .map_err(|_| anyhow::anyhow!("LOGIN_FAILED"))?;
+        let (uid, cred_id) = app
+            .webauthn
+            .identify_discoverable_authentication(&credential)
+            .map_err(|_| anyhow::anyhow!("LOGIN_FAILED"))?;
+        let entry = users::Entity::find()
+            .filter(users::Column::Uid.eq(uid))
+            .one(&app.db)
+            .await?
+            .context("LOGIN_FAILED")?;
+        let account = json!(entry);
+        let mut keys = passkeys::load(&account)?;
+        let index = keys
+            .iter()
+            .position(|k| k.key.cred_id().as_slice() == cred_id)
+            .context("LOGIN_FAILED")?;
+        let result = app
+            .webauthn
+            .finish_discoverable_authentication_v2(&credential, state, &keys[index].key)
+            .map_err(|_| anyhow::anyhow!("LOGIN_FAILED"))?;
+        if keys[index].key.update_credential(&result).is_some() {
+            keys[index].used = Some(chrono::Utc::now());
+        }
+        store_keys(app, &entry.name, &account["passkeys"], keys).await?;
+        return issue_session(app, &entry.name, Some(entry.record.as_str())).await;
     }
     let name = field(data, "name")?;
     ensure!(
@@ -491,7 +556,7 @@ pub async fn handle(
                     "add",
                     name,
                     json!({"label":label,"state":state}),
-                    json!(options.public_key),
+                    registration_options(&options),
                 )
                 .await;
             }
@@ -541,15 +606,40 @@ pub async fn handle(
         }
         _ => bail!("NOT_FOUND"),
     }
-    let token = key();
-    let _: () = app
-        .auth
-        .clone()
-        .set_ex(
-            format!("session:{token}"),
-            json!({"name":name,"record":record.as_deref().map(fingerprint)}).to_string(),
-            43200,
-        )
-        .await?;
-    Ok(json!({"_cookie":token}))
+    issue_session(app, name, record.as_deref()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use webauthn_rs::prelude::{Url, WebauthnBuilder};
+
+    #[test]
+    fn passkey_registration_prefers_resident_keys_and_discoverable_auth_serializes() -> Result<()> {
+        let origin = Url::parse("https://pay.example.com")?;
+        let webauthn = WebauthnBuilder::new("pay.example.com", &origin)?.build()?;
+        let (created, _) =
+            webauthn.start_passkey_registration(Uuid::new_v4(), "alice", "alice", None)?;
+        let options = registration_options(&created);
+        assert_eq!(
+            options["authenticatorSelection"]["residentKey"],
+            "preferred"
+        );
+        assert_eq!(
+            options["authenticatorSelection"]["requireResidentKey"],
+            false
+        );
+
+        let (request, state) = webauthn.start_discoverable_authentication()?;
+        let saved = json!(state);
+        let _: DiscoverableAuthentication = serde_json::from_value(saved)?;
+        let public_key = json!(request.public_key);
+        assert!(public_key["challenge"].is_string());
+        assert!(
+            public_key
+                .get("allowCredentials")
+                .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
+        );
+        Ok(())
+    }
 }

@@ -7,11 +7,12 @@ import { api } from "@/lib/api";
 type Challenge<T> = { nonce: string; options: T };
 
 export async function passkey(name: string, captcha: string) {
+  const identity = name ? { name } : {};
   const { nonce, options } = await api<
     Challenge<Parameters<typeof startAuthentication>[0]["optionsJSON"]>
-  >("auth-passkey", { name, captcha });
+  >("auth-passkey", { ...identity, captcha });
   const credential = await startAuthentication({ optionsJSON: options });
-  await api("auth-passkey-finish", { name, nonce, credential });
+  await api("auth-passkey-finish", { ...identity, nonce, credential });
 }
 
 export async function addPasskey(name: string, label: string) {

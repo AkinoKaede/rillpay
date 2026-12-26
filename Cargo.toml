@@ -50,7 +50,7 @@ tracing = "0.1"
 tracing-subscriber = { version="0.3", features=["env-filter","json"] }
 url = "2"
 uuid = { version="1", features=["v4","v7","serde"] }
-webauthn-rs = { version="0.6", features=["danger-allow-state-serialisation"] }
+webauthn-rs = { version="0.6", features=["conditional-ui","danger-allow-state-serialisation"] }
 utoipa = "5"
 utoipa-scalar = "0.3"
 ring = "0.17"

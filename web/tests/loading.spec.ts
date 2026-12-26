@@ -700,3 +700,29 @@ test("Asset picker switches direct threshold responsively between wide and narro
   await expect(direct).toBeVisible();
 });
 
+test("Passkey sign-in works without entering a username", async ({ page }) => {
+  let passkeyPayload: Record<string, unknown> | null = null;
+  await page.route("**/api/admin/v1/auth-status", (route) =>
+    route.fulfill({
+      json: {
+        initial: false,
+        live: true,
+        testing: false,
+        captcha: null,
+        user: null,
+      },
+    }),
+  );
+  await page.route("**/api/admin/v1/auth-passkey", async (route) => {
+    passkeyPayload = route.request().postDataJSON() as Record<string, unknown>;
+    await route.fulfill({
+      status: 400,
+      json: { error: "LOGIN_FAILED" },
+    });
+  });
+  await page.goto("/");
+  const passkeyButton = page.getByRole("button", { name: /passkey/i });
+  await expect(passkeyButton).toBeEnabled();
+  await passkeyButton.click();
+  await expect.poll(() => passkeyPayload).toEqual({ captcha: "" });
+});

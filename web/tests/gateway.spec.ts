@@ -172,6 +172,10 @@ test("A shared receiver credits each transfer once across network and address ch
       .fill(authenticatorCode(secret, 0));
     await button("Sign In").click();
     await button("Sign Out").click();
+    await page.getByRole("button", { name: /passkey/i }).click();
+    await button("Security").click();
+    await expect(passkey).toContainText("Last Used");
+    await button("Sign Out").click();
     await page.getByLabel("Username").fill("test-admin");
     await page.getByRole("button", { name: /passkey/i }).click();
     await button("Security").click();

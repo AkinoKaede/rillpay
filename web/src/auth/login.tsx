@@ -106,7 +106,7 @@ export function Login({
               {t("Username")}
               <Input
                 autoFocus
-                autoComplete="username"
+                autoComplete="username webauthn"
                 maxLength={64}
                 spellCheck={false}
                 value={name}
@@ -164,7 +164,7 @@ export function Login({
                 type="button"
                 variant="outline"
                 size="lg"
-                disabled={busy || !name || (!!siteKey && !captcha)}
+                disabled={busy || (!!siteKey && !captcha)}
                 onClick={() => login()}
               >
                 <Fingerprint />
