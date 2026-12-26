@@ -373,3 +373,32 @@ test("Unknown routes show a 404 page instead of a blank screen", async ({
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: "Sign In" })).toBeVisible();
 });
+
+test("Favicons are linked and served at the site root", async ({
+  page,
+  request,
+}) => {
+  await page.route("**/api/admin/v1/auth-status", (route) =>
+    route.fulfill({ json: { initial: false, live: true } }),
+  );
+  await page.goto("/");
+  await expect(
+    page.locator('link[rel="icon"][href="/favicon.ico"]'),
+  ).toHaveCount(1);
+  await expect(
+    page.locator('link[rel="icon"][href="/favicon.svg"]'),
+  ).toHaveCount(1);
+  await expect(
+    page.locator('link[rel="apple-touch-icon"][href="/apple-touch-icon.png"]'),
+  ).toHaveCount(1);
+  for (const [path, mime] of [
+    ["/favicon.ico", /image\/(x-icon|vnd\.microsoft\.icon)/],
+    ["/favicon.svg", /image\/svg\+xml/],
+    ["/apple-touch-icon.png", /image\/png/],
+  ] as const) {
+    const response = await request.get(path);
+    expect(response.status()).toBe(200);
+    expect(response.headers()["content-type"]).toMatch(mime);
+    expect((await response.body()).byteLength).toBeGreaterThan(0);
+  }
+});

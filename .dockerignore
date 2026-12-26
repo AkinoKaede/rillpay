@@ -19,7 +19,7 @@
 !web/index.html
 !web/tsconfig.json
 !web/*.config.ts
-!web/public/rillpay.js
+!web/public/**
 !web/src/**
 !web/tests/**
 **/.env*

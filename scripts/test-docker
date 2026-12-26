@@ -54,6 +54,9 @@ check_gateway() {
   port=$(compose port rillpay 5173)
   test "$(curl -fsS "http://$port/health")" = ok
   curl -fsS "http://$port/" | grep -F '<title>RillPay</title>'
+  curl -fsS -o /dev/null "http://$port/favicon.ico"
+  curl -fsS -o /dev/null "http://$port/favicon.svg"
+  curl -fsS -o /dev/null "http://$port/apple-touch-icon.png"
 }
 state_checksums() {
   compose exec -T rillpay sh -e <<'SH'
