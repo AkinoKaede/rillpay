@@ -1016,6 +1016,14 @@ test("A shared receiver credits each transfer once across network and address ch
   await expect(page.getByRole("heading", { name: "Network" })).toHaveCount(0);
   await post("/api/admin/v1/asset", { id: "1-USDT", enabled: true });
   await page.reload();
+  await expect(picker.getByRole("button")).toHaveCount(5);
+  await expect(button("USDT Ethereum")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Network" })).toHaveCount(0);
+  await post("/api/admin/v1/rate", { fiat: "USD", coin: "DAI", rate: "1" });
+  for (const id of ["1-DAI", "8453-DAI"])
+    await post("/api/admin/v1/asset", { id, enabled: true });
+  await page.setViewportSize({ width: 500, height: 800 });
+  await page.reload();
   await expect(button("USDC")).toBeVisible();
   await expect(button("Base")).toHaveCount(0);
   await button("ETH").click();
@@ -1030,6 +1038,10 @@ test("A shared receiver credits each transfer once across network and address ch
   await expect(page.locator(".recipient")).toHaveText("Recipient Address");
   await button("Ethereum").click();
   await expect(page.locator(".address code")).toHaveText(original);
+  for (const id of ["1-DAI", "8453-DAI"])
+    await post("/api/admin/v1/asset", { id, enabled: false });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(picker.locator(".asset-grid.direct.compact")).toBeVisible();
   await test.step("A rejected address change keeps the current QR code", async () => {
     const path = "**/api/checkout/v1/" + payment.token;
     await page.route(path, (route) => {

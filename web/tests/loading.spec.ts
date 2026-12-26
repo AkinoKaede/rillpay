@@ -626,3 +626,77 @@ test("Grouped asset picker renders preset token icons for symbol variants", asyn
   expect(usdceSrc).toBe(usdcSrc);
 });
 
+test("Asset picker switches direct threshold responsively between wide and narrow cards", async ({
+  page,
+}) => {
+  const expiresAt = new Date(Date.now() + 900000).toISOString();
+  await page.route("**/api/checkout/v1/responsive*", (route) =>
+    route.fulfill({
+      json: {
+        live: true,
+        pending_transactions: [],
+        recent_transactions: [],
+        order: {
+          id: "ord_resp",
+          token: "responsive",
+          name: "Demo Shop",
+          reference: "ref_resp",
+          kind: "payment",
+          fiat: "USD",
+          amount: "25",
+          paid: "0",
+          remaining: "25",
+          credited: "0",
+          deposit_precision: null,
+          status: "open",
+          mixed: false,
+          tolerance: "0",
+          created: new Date().toISOString(),
+          expires_at: expiresAt,
+          expired: false,
+          pending: "0",
+        },
+        assets: [
+          [1, "ETH"],
+          [1, "USDT"],
+          [1, "USDC"],
+          [8453, "ETH"],
+          [8453, "USDC"],
+          [137, "USDT0"],
+          [56, "USDT"],
+          [42161, "USDC"],
+        ].map(([chain, symbol]) => ({
+          id: `${chain}-${symbol}`,
+          chain,
+          symbol,
+          contract:
+            symbol === "ETH"
+              ? ""
+              : "0x1000000000000000000000000000000000000001",
+          decimals: symbol === "ETH" ? 18 : 6,
+          enabled: true,
+          connected: true,
+          min_deposit: "0.01",
+        })),
+        address_limit: 5,
+        next_address_at: null,
+        slots: [],
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/pay/responsive");
+  const direct = page.locator(".asset-grid.direct.compact");
+  await expect(direct).toBeVisible();
+  await expect(direct.getByRole("button")).toHaveCount(8);
+  const first = await direct.getByRole("button").nth(0).boundingBox();
+  const second = await direct.getByRole("button").nth(1).boundingBox();
+  expect(first && second && Math.abs(first.y - second.y)).toBeLessThan(2);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".asset-grid.symbols")).toBeVisible();
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(direct).toBeVisible();
+});
+

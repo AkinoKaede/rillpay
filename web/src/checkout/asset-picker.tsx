@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronRight } from "lucide-react";
 import { Address } from "@/components/address";
 import { chainName, Icon, NetworkIcon } from "@/components/asset-icon";
@@ -6,6 +6,40 @@ import { msg, t } from "@/i18n";
 import type { Asset } from "@/lib/types";
 
 type Choice = Pick<Asset, "id" | "chain" | "symbol" | "contract">;
+
+const WIDE_CARD = 620;
+const DIRECT_LIMIT_WIDE = 12;
+const DIRECT_LIMIT_NARROW = 6;
+
+function useWideCard(ref: RefObject<HTMLDivElement | null>) {
+  const [wide, setWide] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= WIDE_CARD,
+  );
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const host =
+      node.closest<HTMLElement>(".checkout, .deposit-widget") ??
+      node.closest<HTMLElement>(".pay-card") ??
+      node;
+    const measure = () => {
+      const style = getComputedStyle(host);
+      const inline =
+        host.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight);
+      setWide(inline >= WIDE_CARD);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      setWide(entry.contentRect.width >= WIDE_CARD);
+    });
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [ref]);
+  return wide;
+}
 
 export function AssetPicker({
   assets,
@@ -18,11 +52,13 @@ export function AssetPicker({
   choose: (id: string) => void;
   disabled?: boolean;
 }) {
+  const root = useRef<HTMLDivElement>(null);
+  const wide = useWideCard(root);
   const [coin, setCoin] = useState("");
   if (assets.length === 1) {
     const only = assets[0];
     return (
-      <div className="options single">
+      <div ref={root} className="options single">
         <Icon asset={only} />
         <strong>{only.symbol}</strong>
         <span>{chainName(only.chain)}</span>
@@ -30,7 +66,9 @@ export function AssetPicker({
     );
   }
 
-  const direct = assets.length <= 4;
+  const direct =
+    assets.length <= (wide ? DIRECT_LIMIT_WIDE : DIRECT_LIMIT_NARROW);
+  const compact = !wide || assets.length > 4;
 
   function renderChoices(choices: Choice[]) {
     return choices.map((asset) => {
@@ -72,9 +110,15 @@ export function AssetPicker({
 
   if (direct) {
     return (
-      <div className="options">
+      <div ref={root} className="options">
         <h3>{msg.paymentOptions}</h3>
-        <div className="asset-grid direct">{renderChoices(assets)}</div>
+        <div
+          className={
+            compact ? "asset-grid direct compact" : "asset-grid direct"
+          }
+        >
+          {renderChoices(assets)}
+        </div>
       </div>
     );
   }
@@ -102,7 +146,7 @@ export function AssetPicker({
   }
 
   return (
-    <div className="options">
+    <div ref={root} className="options">
       <h3>{t("Asset")}</h3>
       <div className="asset-grid symbols">
         {symbols.map((symbol) => (
