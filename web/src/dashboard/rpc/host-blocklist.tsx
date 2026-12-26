@@ -3,10 +3,19 @@ import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import type { Act } from "./node";
 
-export function HostBlocklist({ hosts, act }: { hosts: string[]; act: Act }) {
+export function HostBlocklist({
+  hosts,
+  act,
+  close,
+}: {
+  hosts: string[];
+  act: Act;
+  close?: () => void;
+}) {
   return (
     <Submit
       label="Save"
+      close={close}
       action={(values) =>
         act("blocklist", {
           hosts: values.hosts

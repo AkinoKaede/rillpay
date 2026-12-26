@@ -14,9 +14,10 @@ import { Button } from "@/components/ui/button";
 import { date, labeled, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { explain, report } from "@/lib/errors";
+import type { Pagination as PageMeta } from "@/lib/types";
 import { listStatus } from "./list-status";
 import { OrderLink } from "./order-link";
-import { Pager } from "./pager";
+import { Pagination } from "./pagination";
 import { StatusFilter } from "./status-filter";
 
 type Delivery = {
@@ -62,16 +63,20 @@ export function WebhookDeliveries({
 }) {
   const { search = "" } = scope;
   const [status, setStatus] = useState(scope.status);
-  const [cursor, setCursor] = useState("");
+  const [pageNumber, setPageNumber] = useState(1);
   const client = useQueryClient();
   const query = useQuery({
-    queryKey: ["webhooks", applicationId, search, status, cursor],
+    queryKey: ["webhooks", applicationId, search, status, pageNumber],
     queryFn: () =>
-      api<{ deliveries: Delivery[]; next: string | null }>("webhooks", {
+      api<{
+        deliveries: Delivery[];
+        next: string | null;
+        pagination?: PageMeta;
+      }>("webhooks", {
         application_id: applicationId,
         search,
         state: status,
-        cursor,
+        page: pageNumber,
       }),
     placeholderData: keepPreviousData,
     refetchInterval: (q) =>
@@ -111,7 +116,7 @@ export function WebhookDeliveries({
           status={status}
           onChange={(value) => {
             setStatus(value);
-            setCursor("");
+            setPageNumber(1);
           }}
         />
       </div>
@@ -127,7 +132,7 @@ export function WebhookDeliveries({
       {query.data && !rows.length && (
         <p className="py-6 text-center">
           {t(
-            cursor
+            pageNumber > 1
               ? "End of List"
               : status
                 ? "No Matches"
@@ -203,11 +208,11 @@ export function WebhookDeliveries({
           ))}
         </ul>
       )}
-      <Pager
-        cursor={cursor}
-        next={query.data?.next}
+      <Pagination
+        pagination={query.data?.pagination}
+        itemCount={rows.length}
         busy={query.isPlaceholderData}
-        paginate={setCursor}
+        onPage={setPageNumber}
       />
     </Modal>
   );

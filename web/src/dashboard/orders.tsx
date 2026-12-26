@@ -1,16 +1,17 @@
-import { Button } from "@/components/ui/button";
-import { Menu } from "@/components/menu";
+import { useState, type MouseEvent } from "react";
+import { RowMenu } from "@/components/menu";
 import { Table, Badge } from "@/components/table";
 import { amount, date, received, t } from "@/i18n";
 import { copy } from "@/lib/clipboard";
 import type { Dashboard as Data, Order } from "@/lib/types";
 import { useOrderExpiry } from "@/lib/use-order-expiry";
-import { Pager } from "./pager";
+import { OrderDrawer } from "./order-drawer";
+import { Pagination } from "./pagination";
 import {
   ArrowLeftRight,
   ArrowUpRight,
   CircleX,
-  Ellipsis,
+  Eye,
   Link2,
   QrCode,
   Webhook,
@@ -25,34 +26,51 @@ export function OrderBadge({
   return <Badge status={expired ? "expired" : order.status} />;
 }
 
+function isInteractiveTarget(target: EventTarget | null) {
+  return (
+    target instanceof HTMLElement &&
+    !!target.closest("a, button, input, select, textarea, [role='menuitem']")
+  );
+}
+
 export function Orders({
   data,
+  applicationId,
   deposit,
   canWrite,
   cursor,
+  busy,
   filtered,
   paginate,
+  onPage,
   show,
   setResult,
   openAddresses,
+  openCheckout,
   openPayments,
   openWebhooks,
 }: {
   data: Data;
+  applicationId: string;
   deposit: boolean;
   canWrite: boolean;
   cursor: string;
+  busy?: boolean;
   filtered: boolean;
   paginate: (value: string) => void;
+  onPage: (page: number) => void;
   show: (label: string) => void;
   setResult: (value: Record<string, string>) => void;
   openWebhooks?: (id: string) => void;
   openAddresses: (account: string) => void;
+  openCheckout?: (token: string) => void;
   openPayments: (id: string) => void;
 }) {
+  const [inspectingId, setInspectingId] = useState<string>();
   const orders = data.orders.filter(
     (order) => order.kind === (deposit ? "deposit" : "payment"),
   );
+  const inspected = orders.find((o) => o.id === inspectingId);
   const closing = deposit ? "Close Deposit Account" : "Close Order";
   const emptyText = cursor
     ? "End of List"
@@ -61,6 +79,13 @@ export function Orders({
       : deposit
         ? "Deposit accounts created through the API appear here."
         : "Orders created through the API appear here.";
+
+  function inspectRow(event: MouseEvent<HTMLTableRowElement>, id: string) {
+    if (isInteractiveTarget(event.target)) return;
+    if (window.getSelection()?.toString()) return;
+    setInspectingId(id);
+  }
+
   return (
     <>
       <Table
@@ -80,14 +105,29 @@ export function Orders({
         {orders.map((o) => {
           const link = o.token ? location.origin + "/pay/" + o.token : null;
           return (
-            <tr key={o.id}>
+            <tr
+              key={o.id}
+              className="row-inspectable"
+              onClick={(event) => inspectRow(event, o.id)}
+            >
               <td>
-                {link ? (
+                {link && o.token ? (
                   <a
                     className="link"
                     href={link}
-                    target="_blank"
-                    rel="noreferrer"
+                    onClick={(event) => {
+                      if (
+                        !openCheckout ||
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.shiftKey ||
+                        event.altKey ||
+                        event.button !== 0
+                      )
+                        return;
+                      event.preventDefault();
+                      openCheckout(o.token!);
+                    }}
                   >
                     {o.id}
                     <ArrowUpRight size={14} />
@@ -115,13 +155,17 @@ export function Orders({
               </td>
               <td data-label={t("Created")}>{date(o.created)}</td>
               <td>
-                <Menu
-                  trigger={
-                    <Button variant="ghost" size="icon" aria-label={t("More")}>
-                      <Ellipsis />
-                    </Button>
-                  }
+                <RowMenu
                   items={[
+                    {
+                      label: (
+                        <>
+                          <Eye />
+                          {t("Inspect")}
+                        </>
+                      ),
+                      action: () => setInspectingId(o.id),
+                    },
                     link
                       ? {
                           label: (
@@ -186,7 +230,33 @@ export function Orders({
           );
         })}
       </Table>
-      <Pager {...{ cursor, paginate }} next={data.next} />
+      <Pagination
+        pagination={data.pagination}
+        itemCount={orders.length}
+        cursor={cursor}
+        next={data.next}
+        busy={busy}
+        onPage={onPage}
+        onCursor={paginate}
+      />
+      {inspected && (
+        <OrderDrawer
+          order={inspected}
+          data={data}
+          applicationId={applicationId}
+          deposit={deposit}
+          canWrite={canWrite}
+          close={() => setInspectingId(undefined)}
+          openCheckout={openCheckout}
+          openAddresses={openAddresses}
+          openPayments={openPayments}
+          openWebhooks={openWebhooks}
+          onCloseOrder={() => {
+            setResult({ id: inspected.id });
+            show(closing);
+          }}
+        />
+      )}
     </>
   );
 }

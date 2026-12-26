@@ -211,8 +211,8 @@ async fn backlog(db: &DatabaseConnection) -> Result<Vec<Backlog>> {
         .await?)
 }
 
-pub async fn observe(db: DatabaseConnection) {
-    loop {
+pub async fn observe(db: DatabaseConnection, mut stop: tokio::sync::watch::Receiver<bool>) {
+    while !*stop.borrow() {
         match backlog(&db).await {
             Ok(rows) => {
                 // Consumers without outstanding jobs report zero instead of a stale value.
@@ -230,9 +230,11 @@ pub async fn observe(db: DatabaseConnection) {
                         .set(age as f64 / 1000.0);
                 }
             }
-            Err(err) => tracing::warn!(%err,"Job metrics delayed"),
+            Err(err) => tracing::warn!(%err, "Job metrics delayed"),
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        if crate::shared::sleep_or_stop(Duration::from_secs(10), &mut stop).await {
+            break;
+        }
     }
 }
 

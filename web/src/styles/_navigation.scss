@@ -3,7 +3,8 @@
   width: 19px;
   aspect-ratio: 4/3;
   border-radius: 2px;
-  box-shadow: 0 0 0 1px #0001;
+  box-shadow: 0 0 0 1px
+    color-mix(in srgb, var(--color-foreground) 12%, transparent);
 }
 // The page list scrolls. Settings below it never does.
 .nav-pages {
@@ -26,7 +27,7 @@
   margin-top: auto;
   padding-top: 8px;
 }
-nav [aria-current] {
+aside nav [aria-current] {
   font-weight: 600;
 }
 .profile {
@@ -35,7 +36,7 @@ nav [aria-current] {
     margin-inline-start: 6px;
   }
   [aria-current] {
-    background: var(--color-secondary);
+    background: var(--surface-active);
   }
 }
 .workspace header {
@@ -44,22 +45,39 @@ nav [aria-current] {
 .workspace header .eyebrow {
   margin-inline-end: auto;
 }
-.workspace header [aria-label="Language"] {
+.workspace header .language-button,
+.workspace header .theme-button {
   font-size: 13px;
 }
 @media (max-width: 860px) {
-  nav button {
+  aside nav button {
     min-height: 40px;
   }
 }
-@media (max-width: 420px) {
-  .workspace header [aria-label="Language"] > span {
+@media (pointer: coarse) {
+  aside nav button,
+  .status-tabs button,
+  .pagination-bar .pagination-nav button {
+    min-height: 42px;
+  }
+}
+@media (max-width: 480px) {
+  .workspace header .language-button > span,
+  .workspace header .theme-button > span,
+  .checkout header .language-button > span,
+  .not-found header .language-button > span {
     display: none;
   }
+  .checkout header .actions,
+  .not-found header .actions {
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
   .checkout header button,
+  .not-found header button,
   .auth header button {
     font-size: 12px;
-    padding: 0 4px;
+    padding: 0 6px;
     gap: 6px;
   }
   .auth header {

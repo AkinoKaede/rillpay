@@ -366,7 +366,8 @@ async fn recovery() -> Result<()> {
     .await?;
     let request = json!({"kind":"deposit","reference":"customer"});
     let created =
-        crate::payments::orders::create(&tx, "https://pay.example", "test-app", &request).await?;
+        crate::payments::orders::create(&tx, "https://pay.example", None, "test-app", &request)
+            .await?;
     assert!(crate::field(&created, "id")?.starts_with("dep_"));
     tx.execute_unprepared("UPDATE applications SET deposit_currency='USD',deposit_precision=2;")
         .await?;
@@ -384,7 +385,7 @@ async fn recovery() -> Result<()> {
         json!({"kind":"deposit","reference":"other","mixed":false}),
     ] {
         assert!(
-            crate::payments::orders::create(&tx, "https://pay.example", "test-app", &invalid)
+            crate::payments::orders::create(&tx, "https://pay.example", None, "test-app", &invalid)
                 .await
                 .is_err()
         );

@@ -18,28 +18,66 @@
     display: flex;
   }
   aside {
-    display: none;
+    position: fixed;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: 30;
+    width: 256px;
+    transform: translateX(-100%);
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      transform 200ms cubic-bezier(0.2, 0, 0, 1),
+      visibility 200ms step-end;
+    &:dir(rtl) {
+      transform: translateX(100%);
+    }
   }
   aside.shown {
-    position: fixed;
-    display: flex;
-    z-index: 30;
-    width: 245px;
+    transform: translateX(0);
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+      transform 200ms cubic-bezier(0.2, 0, 0, 1),
+      visibility 0ms step-start;
   }
   .shade {
+    display: block;
     position: fixed;
     inset: 0;
-    background: #0000008c;
+    background: rgb(0 0 0 / 0.55);
     z-index: 20;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      opacity 180ms ease-out,
+      visibility 180ms step-end;
+  }
+  .shade.shown {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+      opacity 180ms ease-out,
+      visibility 0ms step-start;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    aside,
+    aside.shown,
+    .shade,
+    .shade.shown {
+      transition: none;
+    }
   }
   .workspace header {
-    padding: 0 15px;
+    padding: 0 14px;
   }
   article {
-    padding: 24px 16px;
+    padding: 20px 14px 44px;
   }
   h1 {
-    font-size: 24px;
+    font-size: 22px;
   }
   .panel {
     padding: 16px;
@@ -92,9 +130,17 @@
       &:last-child:has([aria-haspopup="menu"]) {
         position: absolute;
         top: 8px;
-        right: 8px;
+        inset-inline-end: 8px;
         padding: 0;
       }
+    }
+  }
+  .pagination-bar {
+    flex-direction: column;
+    align-items: stretch;
+    .pagination-nav {
+      justify-content: space-between;
+      overflow-x: auto;
     }
   }
 }

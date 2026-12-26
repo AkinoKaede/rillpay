@@ -28,17 +28,18 @@ label.pair {
 }
 .brand {
   font-weight: 680;
-  letter-spacing: -0.055em;
-  font-size: 22px;
+  letter-spacing: -0.045em;
+  font-size: 20px;
+  color: var(--color-foreground);
 }
 .brand > span {
   display: grid;
   place-items: center;
-  width: 33px;
-  height: 33px;
-  background: var(--color-foreground);
-  color: white;
-  border-radius: 10px;
+  width: 31px;
+  height: 31px;
+  background: var(--brand-primary);
+  color: var(--brand-primary-ink);
+  border-radius: 9px;
 }
 // People check an address by its ends, so those stand out and the middle recedes.
 .full-address {
@@ -50,5 +51,52 @@ label.pair {
   b {
     color: var(--color-foreground);
     font-weight: 650;
+  }
+}
+// Blur + scale icon crossfade for copy confirmations.
+.icon-swap {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  > svg {
+    position: absolute;
+    width: 15px;
+    height: 15px;
+    transition:
+      opacity 150ms cubic-bezier(0.2, 0, 0, 1),
+      transform 150ms cubic-bezier(0.2, 0, 0, 1),
+      filter 150ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  .icon-done {
+    color: var(--color-success);
+    opacity: 0;
+    transform: scale(0.25);
+    filter: blur(4px);
+  }
+  .icon-idle {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+.copy-trigger[data-copied="true"] .icon-swap {
+  .icon-idle {
+    opacity: 0;
+    transform: scale(0.25);
+    filter: blur(4px);
+  }
+  .icon-done {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .icon-swap > svg {
+    transition: none;
+    filter: none;
+    transform: none;
   }
 }

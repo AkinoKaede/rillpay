@@ -28,7 +28,10 @@ const NAME_LENGTH: usize = 40;
 
 /// Networks that take new payments. A paused network is still scanned, settled
 /// and swept, because customers can pay an address they already have.
-pub async fn accepting(db: &impl ConnectionTrait) -> Result<BTreeSet<i32>> {
+pub async fn accepting(
+    db: &impl ConnectionTrait,
+    networks: Option<&networks::Networks>,
+) -> Result<BTreeSet<i32>> {
     Ok(chains::Entity::find()
         .filter(C::Accepting.eq(true))
         .filter(C::Disabled.eq(false))
@@ -39,12 +42,17 @@ pub async fn accepting(db: &impl ConnectionTrait) -> Result<BTreeSet<i32>> {
         .all(db)
         .await?
         .into_iter()
-        .filter(|id| networks::active(*id))
+        .filter(|id| {
+            networks.map_or_else(
+                || networks::catalog_entry(*id).is_some(),
+                |active| active.contains(*id),
+            )
+        })
         .collect())
 }
 
 /// Change only the settings that are present. `null` restores a default.
-pub(super) async fn configure(db: &impl ConnectionTrait, chain: i32, data: &Value) -> Result<u64> {
+pub(crate) async fn configure(db: &impl ConnectionTrait, chain: i32, data: &Value) -> Result<u64> {
     let mut row = chains::ActiveModel {
         chain: Set(chain),
         ..Default::default()
@@ -104,20 +112,21 @@ pub(super) fn interval(app: &App, chain: i32) -> Duration {
 
 /// Every process keeps its own copy, so a change reaches all roles without a
 /// restart. A failed read leaves the last known settings in place.
-pub async fn worker(app: App) {
-    loop {
+pub async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool>) {
+    while !*stop.borrow() {
         if let Err(e) = refresh(&app).await {
             tracing::warn!(%e, "Network settings not refreshed");
         }
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        if crate::shared::sleep_or_stop(Duration::from_secs(3), &mut stop).await {
+            break;
+        }
     }
 }
 
 pub(crate) async fn refresh(app: &App) -> Result<()> {
     // An admin save and the periodic refresh can run concurrently. Apply
     // snapshots in read order so a stale refresh cannot restart a stopped chain.
-    static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _guard = REFRESH.lock().await;
+    let _guard = app.settings_refresh.lock().await;
     let settings = chains::Entity::find().all(&app.db).await?;
     let rows = routing_rows().order_by_asc(N::Id).all(&app.db).await?;
     for net in app.networks.iter() {
@@ -230,7 +239,7 @@ fn routing(
 
 /// Check the proposed configuration in the same transaction as the change.
 /// Temporary automatic reserves can rotate out and cannot guarantee a quorum.
-pub(super) async fn validate_routes(app: &App, db: &impl ConnectionTrait, id: i32) -> Result<()> {
+pub(crate) async fn validate_routes(app: &App, db: &impl ConnectionTrait, id: i32) -> Result<()> {
     let net = app.networks.get(id)?;
     let rows = routing_rows().filter(N::Chain.eq(id)).all(db).await?;
     let (routes, _) = routing(app, net, &rows);

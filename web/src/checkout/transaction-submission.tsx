@@ -76,7 +76,11 @@ export function TransactionSubmission({
       </Button>
       {open && (
         <Modal title="Submit Transaction ID" close={() => setOpen(false)}>
-          <Submit label="Submit" action={(d) => submit(d.tx, d.chain)}>
+          <Submit
+            label="Submit"
+            close={() => setOpen(false)}
+            action={(d) => submit(d.tx, d.chain)}
+          >
             <label>
               {t("Network")}
               <FormChoice
@@ -94,8 +98,10 @@ export function TransactionSubmission({
                 required
                 autoComplete="off"
                 name="tx"
+                maxLength={66}
                 spellCheck={false}
                 placeholder="0x…"
+                className="font-mono"
                 onChange={() => setFeedback("")}
               />
             </label>

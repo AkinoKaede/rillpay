@@ -53,7 +53,7 @@ fn digest(key: &str) -> String {
 }
 
 /// An address from a public list, or one that is already stored in the clear.
-pub(super) fn normalize(raw: &str) -> Result<Url> {
+pub(crate) fn normalize(raw: &str) -> Result<Url> {
     let url = parse(raw)?;
     ensure!(
         url.path().split('/').all(|s| s.len() < KEY_LENGTH),
@@ -65,7 +65,7 @@ pub(super) fn normalize(raw: &str) -> Result<Url> {
 /// Split an operator address into the full URL and a form without its API key,
 /// which can be in the path or in a subdomain. The digest keeps two keys of one
 /// provider apart.
-pub(super) fn conceal(raw: &str) -> Result<(Url, Url)> {
+pub(crate) fn conceal(raw: &str) -> Result<(Url, Url)> {
     let url = parse(raw)?;
     let path = url
         .path()
@@ -103,7 +103,7 @@ pub(super) fn conceal(raw: &str) -> Result<(Url, Url)> {
     Ok((url, shown))
 }
 
-pub(super) fn parse(raw: &str) -> Result<Url> {
+pub(crate) fn parse(raw: &str) -> Result<Url> {
     let url = Url::parse(raw).context("INVALID_RPC_URL")?;
     ensure!(
         raw.len() <= 512
@@ -178,7 +178,7 @@ fn headers(key: Option<&str>) -> Result<reqwest::header::HeaderMap> {
 }
 
 /// The client that payment reads use for an endpoint added in the dashboard.
-pub(super) fn live(key: Option<&str>) -> Result<reqwest::Client> {
+pub(crate) fn live(key: Option<&str>) -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .no_proxy()
         .https_only(true)
@@ -547,7 +547,7 @@ pub(super) async fn check_due(app: &App) -> Result<()> {
 }
 // Public reads are for operator diagnostics only. Signing and local ledger
 // ingestion use the deployment-bound transports in rpc.rs.
-pub(super) async fn lookup(app: &App, id: i32, hash: &str) -> Result<Value> {
+pub(crate) async fn lookup(app: &App, id: i32, hash: &str) -> Result<Value> {
     ensure!(
         hash.parse::<alloy::primitives::B256>().is_ok(),
         "INVALID_TRANSACTION"

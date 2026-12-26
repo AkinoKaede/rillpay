@@ -2,15 +2,20 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { QRCodeSVG } from "qrcode.react";
 import { ChevronRight, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Address } from "@/components/address";
 import { chainName, NetworkIcon } from "@/components/asset-icon";
+import { DetailList, DetailRow } from "@/components/details";
+import { Submit } from "@/components/form";
+import { LoadingRows } from "@/components/loading";
 import { Modal } from "@/components/modal";
 import { Table, Badge } from "@/components/table";
 import { t, locale, date, money } from "@/i18n";
 import { api } from "@/lib/api";
 import { explain, report } from "@/lib/errors";
+import { DECIMAL_PATTERN, normalizeDecimal } from "@/lib/validation";
 
 type Entry = {
   chain: number;
@@ -122,9 +127,12 @@ export function Wallets({ open }: { open?: () => void }) {
             </button>
           ))}
         </>
+      ) : query.isPending ? (
+        <LoadingRows />
       ) : (
         <Table
-          label={open ? "Sweep Fees" : "Native Token Balances"}
+          stacked
+          label="Native Token Balances"
           headers={[
             "Network",
             "Executor",
@@ -147,17 +155,25 @@ export function Wallets({ open }: { open?: () => void }) {
                   {chainName(chain)}
                 </span>
               </td>
-              <td>{w && <Address value={w.address} />}</td>
-              <td>
+              <td data-label={t("Executor")}>
+                {w ? <Address value={w.address} /> : "—"}
+              </td>
+              <td data-label={t("Balance")}>
                 {compact(w?.balance ?? null)} {w?.symbol}
               </td>
-              <td>{money(w?.usd ?? null)}</td>
-              <td>{w?.gwei ? compact(w.gwei) + " Gwei" : "—"}</td>
-              <td>{w?.runs?.toLocaleString(locale) ?? "—"}</td>
-              <td>
+              <td data-label={t("USD")}>{money(w?.usd ?? null)}</td>
+              <td data-label={t("Gas Price")}>
+                {w?.gwei ? compact(w.gwei) + " Gwei" : "—"}
+              </td>
+              <td data-label={t("Est. Sweeps")}>
+                {w?.runs?.toLocaleString(locale) ?? "—"}
+              </td>
+              <td data-label={t("Status")}>
                 <Badge status={walletStatus(w)} />
               </td>
-              <td>{gas_checked ? date(gas_checked) : "—"}</td>
+              <td data-label={t("Updated")}>
+                {gas_checked ? date(gas_checked) : "—"}
+              </td>
               <td>
                 <Button
                   variant="outline"
@@ -175,52 +191,58 @@ export function Wallets({ open }: { open?: () => void }) {
         <Modal title={chainName(item.chain)} close={() => select(undefined)}>
           {wallet && (
             <>
-              <div className="mx-auto bg-white p-3">
-                <QRCodeSVG value={wallet.address} size={168} marginSize={4} />
+              <div className="mx-auto rounded-xl border border-border bg-white p-2">
+                <QRCodeSVG
+                  value={wallet.address}
+                  size={168}
+                  marginSize={4}
+                  fgColor="#171717"
+                />
               </div>
               <div>
                 <Address value={wallet.address} full />
               </div>
-              <div className="pair">
-                {t("Balance")}
-                <b>
-                  {compact(wallet.balance)} {wallet.symbol}
-                </b>
-              </div>
-              <div className="pair">
-                {t("Reserved")}
-                <b>
-                  {compact(wallet.reserved)} {wallet.symbol}
-                </b>
-              </div>
-              <div className="pair">
-                {t(wallet.measured ? "Single Sweep" : "Estimated Fee")}
-                <b>
-                  {compact(wallet.fee)} {wallet.symbol}
-                </b>
-              </div>
-              <div className="pair">
-                {t("Batch Sweep")}
-                <b>
-                  {compact(wallet.batch_fee)} {wallet.symbol}
-                </b>
-              </div>
-              <div className="pair">
-                {t("Last Sweep")}
-                <b>{wallet.last_sweep ? date(wallet.last_sweep) : "—"}</b>
-              </div>
+              <DetailList className="border-y py-3 tabular-nums">
+                <DetailRow label="Balance">
+                  <b>
+                    {compact(wallet.balance)} {wallet.symbol}
+                  </b>
+                </DetailRow>
+                <DetailRow label="Reserved">
+                  <b>
+                    {compact(wallet.reserved)} {wallet.symbol}
+                  </b>
+                </DetailRow>
+                <DetailRow
+                  label={wallet.measured ? "Single Sweep" : "Estimated Fee"}
+                >
+                  <b>
+                    {compact(wallet.fee)} {wallet.symbol}
+                  </b>
+                </DetailRow>
+                <DetailRow label="Batch Sweep">
+                  <b>
+                    {compact(wallet.batch_fee)} {wallet.symbol}
+                  </b>
+                </DetailRow>
+                <DetailRow label="Last Sweep">
+                  <b>{wallet.last_sweep ? date(wallet.last_sweep) : "—"}</b>
+                </DetailRow>
+              </DetailList>
             </>
           )}
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const data = new FormData(e.currentTarget);
+          <Submit
+            key={item.chain}
+            label="Save"
+            close={() => select(undefined)}
+            action={async (values) => {
               try {
                 await api("rpc-threshold", {
                   chain: item.chain,
-                  runs: Number(data.get("runs")),
-                  minimum: data.get("minimum"),
+                  runs: Number(values.runs),
+                  minimum: normalizeDecimal(values.minimum),
                 });
+                toast.success(t("Saved"));
                 select(undefined);
                 await refresh();
               } catch (error) {
@@ -234,6 +256,8 @@ export function Wallets({ open }: { open?: () => void }) {
                 required
                 name="minimum"
                 inputMode="decimal"
+                maxLength={60}
+                pattern={DECIMAL_PATTERN}
                 defaultValue={item.min_balance}
               />
             </label>
@@ -244,12 +268,12 @@ export function Wallets({ open }: { open?: () => void }) {
                 type="number"
                 min="1"
                 max="100000"
+                step="1"
                 defaultValue={item.warning_runs}
                 required
               />
             </label>
-            <Button>{t("Save")}</Button>
-          </form>
+          </Submit>
         </Modal>
       )}
     </section>

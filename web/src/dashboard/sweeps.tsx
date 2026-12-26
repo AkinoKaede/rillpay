@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { explain } from "@/lib/errors";
-import { chainName } from "@/components/asset-icon";
+import { chainName, NetworkIcon } from "@/components/asset-icon";
 import { SweepSettings } from "./settings/settings-form";
 import { Tabs } from "radix-ui";
 import { Address } from "@/components/address";
@@ -46,6 +46,7 @@ function Destinations({ networks }: Pick<Dashboard, "networks">) {
           value={chain}
           options={networks}
           format={chainName}
+          icon={(id) => <NetworkIcon chain={id} />}
           onChange={setSelected}
         />
       </div>
@@ -64,8 +65,11 @@ function Pending({ data, canWrite, act, openOrder }: Props) {
   const [sending, setSending] = useState<string>();
   async function sweep(id: string) {
     setSending(id);
-    await act("sweep", { id });
-    setSending(undefined);
+    try {
+      await act("sweep", { id });
+    } finally {
+      setSending(undefined);
+    }
   }
   return (
     <>

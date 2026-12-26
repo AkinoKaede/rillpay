@@ -1,18 +1,17 @@
 import { ListSearch } from "./list-search";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeftRight, Ellipsis, Landmark } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { ArrowLeftRight, Landmark } from "lucide-react";
 import { Address } from "@/components/address";
 import { chainName, Icon } from "@/components/asset-icon";
-import { Menu } from "@/components/menu";
+import { ErrorState } from "@/components/error-state";
+import { RowMenu } from "@/components/menu";
 import { Badge, Table } from "@/components/table";
 import { LoadingRows } from "@/components/loading";
 import { date, received, t } from "@/i18n";
 import { api } from "@/lib/api";
-import { explain } from "@/lib/errors";
-import type { Dashboard as Data } from "@/lib/types";
+import type { Dashboard as Data, Pagination as PageMeta } from "@/lib/types";
 import { OrderLink } from "./order-link";
-import { Pager } from "./pager";
+import { Pagination } from "./pagination";
 
 type Row = {
   address: string;
@@ -33,6 +32,7 @@ export function Addresses({
   canWrite,
   search,
   cursor,
+  pageNumber,
   navigate,
   act,
   openOrder,
@@ -43,20 +43,35 @@ export function Addresses({
   canWrite: boolean;
   search: string;
   cursor: string;
-  navigate: (search: string, cursor?: string) => void;
+  pageNumber: number;
+  navigate: (
+    search: string,
+    opts?: { cursor?: string; pageNumber?: number },
+  ) => void;
   act: (op: string, payload: Record<string, unknown>) => Promise<void>;
   openOrder: (id: string) => void;
   openPayments: (id: string) => void;
 }) {
   const query = useQuery({
     // Under "overview", so live events refresh this list too.
-    queryKey: ["overview", applicationId, "addresses", search, cursor],
+    queryKey: [
+      "overview",
+      applicationId,
+      "addresses",
+      search,
+      cursor,
+      pageNumber,
+    ],
     queryFn: () =>
-      api<{ addresses: Row[]; next: string | null }>("addresses", {
-        application_id: applicationId,
-        search,
-        cursor,
-      }),
+      api<{ addresses: Row[]; next: string | null; pagination?: PageMeta }>(
+        "addresses",
+        {
+          application_id: applicationId,
+          search,
+          cursor,
+          ...(cursor ? {} : { page: pageNumber }),
+        },
+      ),
     placeholderData: (previous, last) =>
       last?.queryKey[1] === applicationId ? previous : undefined,
     refetchInterval: 30000,
@@ -109,15 +124,12 @@ export function Addresses({
       <ListSearch
         search={search}
         hint="Address, Account or Customer ID"
-        navigate={navigate}
+        navigate={(next) => navigate(next)}
       />
       {query.isPending ? (
         <LoadingRows />
       ) : query.error && !query.data ? (
-        <div className="empty">
-          <span role="alert">{explain(query.error)}</span>
-          <Button onClick={() => query.refetch()}>{t("Retry")}</Button>
-        </div>
+        <ErrorState error={query.error} retry={() => query.refetch()} />
       ) : (
         <Table
           label="Deposit Addresses"
@@ -199,29 +211,21 @@ export function Addresses({
                   />
                 </td>
                 <td>
-                  <Menu
-                    trigger={
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={t("More")}
-                      >
-                        <Ellipsis />
-                      </Button>
-                    }
-                    items={actions(row)}
-                  />
+                  <RowMenu items={actions(row)} />
                 </td>
               </tr>
             );
           })}
         </Table>
       )}
-      <Pager
+      <Pagination
+        pagination={query.data?.pagination}
+        itemCount={rows.length}
         cursor={cursor}
         next={query.data?.next}
         busy={query.isPlaceholderData}
-        paginate={(next) => navigate(search, next)}
+        onPage={(nextPage) => navigate(search, { pageNumber: nextPage })}
+        onCursor={(nextCursor) => navigate(search, { cursor: nextCursor })}
       />
     </>
   );

@@ -1,3 +1,4 @@
+import { Input } from "@/components/ui/input";
 import { labeled, locale, t } from "@/i18n";
 import type { usePeriod } from "./use-period";
 
@@ -24,14 +25,16 @@ export function PeriodPicker({
       </div>
       {range === "Custom" && (
         <>
-          <input
+          <Input
             type="date"
+            className="w-auto"
             aria-label={t("Start")}
             value={from}
             onChange={(e) => change({ from: e.target.value })}
           />
-          <input
+          <Input
             type="date"
+            className="w-auto"
             aria-label={t("End")}
             value={to}
             onChange={(e) => change({ to: e.target.value })}

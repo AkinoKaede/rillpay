@@ -1,5 +1,6 @@
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
+import { useModalLock } from "@/components/modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
@@ -34,19 +35,22 @@ export function Submit({
   action,
   children,
   destructive = false,
+  disabled = false,
   close,
 }: {
   label: string;
   destructive?: boolean;
+  disabled?: boolean;
   /** Adds a Cancel button. */
   close?: () => void;
   action: (values: Record<string, string>) => Promise<unknown>;
   children: ReactNode;
 }) {
   const [pending, setPending] = useState(false);
+  useModalLock(pending);
   const submit = (
     <Button
-      disabled={pending}
+      disabled={pending || disabled}
       type="submit"
       variant={destructive ? "destructive" : "default"}
     >
@@ -58,6 +62,7 @@ export function Submit({
     <form
       onSubmit={async (e) => {
         e.preventDefault();
+        if (pending || disabled) return;
         setPending(true);
         try {
           await action(
@@ -74,7 +79,12 @@ export function Submit({
       {children}
       {close ? (
         <div className="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="outline" onClick={close}>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending}
+            onClick={close}
+          >
             {t("Cancel")}
           </Button>
           {submit}

@@ -43,7 +43,7 @@ async fn rpc_role_overrides_survive_refresh_and_preserve_payment_routes() -> Res
     let chain = app.networks.get(56)?;
     let reserve = networks::Endpoint::new(spare.parse()?);
     chain.reserves.write().unwrap().push(reserve.clone());
-    let inventory = pool::admin(&app, "owner", "rpc-nodes", &json!({})).await?;
+    let inventory = crate::http::rpc_admin::admin(&app, "owner", "rpc-nodes", &json!({})).await?;
     let find = |address: &str| -> Value {
         let rows: Vec<_> = inventory["nodes"]
             .as_array()
@@ -65,7 +65,7 @@ async fn rpc_role_overrides_survive_refresh_and_preserve_payment_routes() -> Res
             .is_none()
     );
     let change = async |node: Value, role: &str| {
-        pool::admin(
+        crate::http::rpc_admin::admin(
             &app,
             "owner",
             "rpc-role",
@@ -95,7 +95,7 @@ async fn rpc_role_overrides_survive_refresh_and_preserve_payment_routes() -> Res
     change(find(spare), "monitor").await?;
     assert!(!chain.automatic(&reserve.url));
     let toggle = async |enabled: bool| {
-        pool::admin(
+        crate::http::rpc_admin::admin(
             &app,
             "owner",
             "rpc-toggle",
@@ -121,7 +121,7 @@ async fn rpc_role_overrides_survive_refresh_and_preserve_payment_routes() -> Res
     );
     let disable = json!({"chain":56,"ids":[find(second)["id"],find(third)["id"]],"enabled":false});
     assert_eq!(
-        pool::admin(&app, "owner", "rpc-toggle", &disable)
+        crate::http::rpc_admin::admin(&app, "owner", "rpc-toggle", &disable)
             .await
             .unwrap_err()
             .to_string(),
@@ -132,7 +132,7 @@ async fn rpc_role_overrides_survive_refresh_and_preserve_payment_routes() -> Res
     settings::refresh(&app).await?;
     assert_eq!(chain.senders().len(), 2);
     assert!(!chain.automatic(&reserve.url));
-    let inventory = pool::admin(&app, "owner", "rpc-nodes", &json!({})).await?;
+    let inventory = crate::http::rpc_admin::admin(&app, "owner", "rpc-nodes", &json!({})).await?;
     for row in inventory["nodes"].as_array().unwrap() {
         if row["url"] == ws {
             assert_eq!(row["role"], "subscribe");
@@ -240,10 +240,18 @@ async fn first_activation_and_resume() -> Result<()> {
     db.execute_unprepared("UPDATE rpc_networks SET disabled=false, accepting=true WHERE chain=10")
         .await?;
     settings::refresh(&app).await?;
-    assert!(!settings::accepting(&db).await?.contains(&10));
+    assert!(
+        !settings::accepting(&db, Some(&app.networks))
+            .await?
+            .contains(&10)
+    );
     let head = rpc::block_number(&app, 10).await?;
     scanner::initialize_cursor(&app, 10).await?;
-    assert!(settings::accepting(&db).await?.contains(&10));
+    assert!(
+        settings::accepting(&db, Some(&app.networks))
+            .await?
+            .contains(&10)
+    );
     let saved = cursor_state::Entity::find_by_id(10)
         .one(&db)
         .await?
@@ -262,7 +270,11 @@ async fn first_activation_and_resume() -> Result<()> {
         cursor_state::Entity::find_by_id(10).one(&db).await?,
         Some(saved)
     );
-    assert!(!settings::accepting(&db).await?.contains(&10));
+    assert!(
+        !settings::accepting(&db, Some(&app.networks))
+            .await?
+            .contains(&10)
+    );
     Ok(())
 }
 
@@ -363,8 +375,9 @@ async fn preview_reuses_the_tip_and_only_falls_back_for_failed_logs() -> Result<
         }
         anyhow::Ok(())
     };
+    let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     tokio::select! {
-        () = scanner::watch(app.clone(), 10) => anyhow::bail!("scanner stopped"),
+        () = scanner::watch(app.clone(), 10, stop_rx) => anyhow::bail!("scanner stopped"),
         result = tokio::time::timeout(Duration::from_secs(8), finished) => result??,
     }
     assert_eq!(

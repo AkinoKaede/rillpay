@@ -15,11 +15,16 @@ export function Copy({ text }: { text: string }) {
     <Button
       variant="ghost"
       size="icon-sm"
+      className="copy-trigger"
+      data-copied={copied ? "true" : "false"}
       aria-label={t("Copy")}
       type="button"
       onClick={async () => setCopied(await copy(text))}
     >
-      {copied ? <Check /> : <CopyIcon />}
+      <span className="icon-swap" aria-hidden="true">
+        <CopyIcon className="icon-idle" />
+        <Check className="icon-done" />
+      </span>
     </Button>
   );
 }

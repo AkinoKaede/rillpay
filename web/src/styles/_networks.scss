@@ -9,8 +9,8 @@
 }
 .network-list {
   position: sticky;
-  top: 20px;
-  max-height: calc(100dvh - 40px);
+  top: 72px;
+  max-height: calc(100dvh - 90px);
   grid-template-rows: auto minmax(0, 1fr);
   padding: 12px;
   gap: 10px;
@@ -27,11 +27,12 @@
     align-items: center;
     padding-inline-end: 10px;
     border-radius: 9px;
+    transition: background-color 110ms ease-out;
     &:hover {
-      background: #fafafa;
+      background: var(--surface-hover);
     }
     &:has([aria-current]) {
-      background: var(--color-secondary);
+      background: var(--surface-active);
     }
   }
   li > button:first-child {
@@ -50,7 +51,8 @@
   }
   b {
     display: block;
-    font-weight: 550;
+    font-weight: 560;
+    color: var(--color-foreground);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -64,17 +66,17 @@
     white-space: nowrap;
   }
 }
-.state {
+i.state {
   flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #a3a3a3;
+  background: var(--hairline-strong);
   &[data-status="healthy"] {
-    background: var(--color-chart);
+    background: var(--color-success);
   }
   &:is([data-status="degraded"], [data-status="stale"]) {
-    background: #d98a12;
+    background: var(--color-warning);
   }
   &[data-status="down"] {
     background: var(--color-destructive);
@@ -107,22 +109,25 @@
   margin-bottom: 18px;
   overflow: hidden;
   border: 1px solid var(--color-border);
-  border-radius: 13px;
+  border-radius: 12px;
   background: var(--color-border);
+  box-shadow: var(--shadow-panel);
   > div {
-    padding: 12px 16px;
-    background: white;
+    padding: 13px 16px;
+    background: var(--surface-panel);
   }
   dt {
-    font-size: 12px;
+    font-size: 11.5px;
     hyphens: auto;
     overflow-wrap: anywhere;
     color: var(--color-muted-foreground);
   }
   dd {
+    margin-top: 2px;
     font-size: 16px;
     font-weight: 600;
     letter-spacing: -0.02em;
+    color: var(--color-foreground);
   }
 }
 .endpoint-cell {
@@ -154,7 +159,7 @@
         width: 100%;
         min-width: 220px;
         max-width: 0;
-        padding-inline-start: 21px;
+        padding-inline-start: 18px;
       }
       &:last-child {
         position: sticky;
@@ -163,10 +168,10 @@
       }
     }
     td:last-child {
-      background: white;
+      background: var(--surface-panel);
     }
     tr:hover td:last-child {
-      background: #fafafa;
+      background: var(--surface-hover);
     }
     // Errors wrap between words, never inside a code or a number.
     td > small {
@@ -176,8 +181,8 @@
   }
 }
 [data-role="live"] {
-  background: #e9f0fd;
-  color: #234f97;
+  background: var(--color-info-surface);
+  color: var(--color-info);
 }
 .network-settings {
   display: grid;

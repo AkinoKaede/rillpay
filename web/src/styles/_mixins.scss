@@ -1,39 +1,62 @@
 // Shadows at the edges show that a scroll area has more content.
-// The white covers move with the content and hide the shadow at each end.
+// Surface covers move with the content and hide the shadow at each end.
 @mixin scroll-cue($axis) {
-  $shade: rgb(0 0 0 / 0.16);
   @if $axis == y {
     overflow: hidden auto;
     background:
-      linear-gradient(white 40%, transparent) top / 100% 36px local,
-      linear-gradient(transparent, white 60%) bottom / 100% 36px local,
-      radial-gradient(farthest-side at 50% 0, $shade, transparent)
+      linear-gradient(var(--surface-panel) 40%, transparent)
+        top /
+        100%
+        36px
+        local,
+      linear-gradient(transparent, var(--surface-panel) 60%)
+        bottom /
+        100%
+        36px
+        local,
+      radial-gradient(farthest-side at 50% 0, var(--scroll-shadow), transparent)
         top /
         100%
         12px
         scroll,
-      radial-gradient(farthest-side at 50% 100%, $shade, transparent)
+      radial-gradient(
+          farthest-side at 50% 100%,
+          var(--scroll-shadow),
+          transparent
+        )
         bottom /
         100%
         12px
         scroll,
-      white;
+      var(--surface-panel);
   } @else {
     overflow: auto hidden;
     background:
-      linear-gradient(90deg, white 40%, transparent) left / 36px 100% local,
-      linear-gradient(90deg, transparent, white 60%) right / 36px 100% local,
-      radial-gradient(farthest-side at 0 50%, $shade, transparent)
+      linear-gradient(90deg, var(--surface-panel) 40%, transparent)
+        left /
+        36px
+        100%
+        local,
+      linear-gradient(90deg, transparent, var(--surface-panel) 60%)
+        right /
+        36px
+        100%
+        local,
+      radial-gradient(farthest-side at 0 50%, var(--scroll-shadow), transparent)
         left /
         12px
         100%
         scroll,
-      radial-gradient(farthest-side at 100% 50%, $shade, transparent)
+      radial-gradient(
+          farthest-side at 100% 50%,
+          var(--scroll-shadow),
+          transparent
+        )
         right /
         12px
         100%
         scroll,
-      white;
+      var(--surface-panel);
   }
   background-repeat: no-repeat;
 }
@@ -44,9 +67,9 @@
   border: 0;
   border-radius: 99px;
   overflow: hidden;
-  background: var(--color-secondary);
+  background: var(--surface-subtle);
   &::-webkit-progress-bar {
-    background: var(--color-secondary);
+    background: var(--surface-subtle);
   }
   &::-webkit-progress-value {
     background: $fill;

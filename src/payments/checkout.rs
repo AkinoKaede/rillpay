@@ -14,8 +14,12 @@ use serde_json::{Value, json};
 use storage::bytes::{Address, Bytes32};
 use storage::entity::{applications, assets, orders, quotes, receiver_networks, receivers};
 
-pub fn connected(asset: &assets::Model) -> bool {
-    routing::is_asset_id(&asset.id) && networks::active(asset.chain)
+pub fn connected(asset: &assets::Model, networks: Option<&networks::Networks>) -> bool {
+    routing::is_asset_id(&asset.id)
+        && networks.map_or_else(
+            || networks::catalog_entry(asset.chain).is_some(),
+            |active| active.contains(asset.chain),
+        )
 }
 /// Asset options shown at once, and the most `payment_options` can hold.
 const OPTIONS: u64 = 128;
@@ -66,7 +70,7 @@ async fn locked_snapshot(
 /// The catalog and checkout queries order assets by chain. A slow chain only
 /// hides its own options while the other registries remain usable.
 pub async fn available_assets(app: &App, mut assets: Vec<assets::Model>) -> Vec<assets::Model> {
-    assets.retain(|a| connected(a) && app.networks.running(a.chain));
+    assets.retain(|a| connected(a, Some(&app.networks)) && app.networks.running(a.chain));
     let groups = assets.chunk_by(|a, b| a.chain == b.chain);
     let checks = groups.map(|rows| async move {
         let chain = rows[0].chain;
@@ -108,7 +112,7 @@ pub async fn options(app: &App, order: &orders::Model) -> Result<Vec<assets::Mod
     } else if let Some(chosen) = &selected {
         options = options.filter(assets::Column::Symbol.eq(&chosen.symbol));
     }
-    let accepting = settings::accepting(db).await?;
+    let accepting = settings::accepting(db, Some(&app.networks)).await?;
     // A paused network keeps the payments that already show an address on it.
     // Hiding one would leave the customer without the address or amount.
     let quoted = if order.kind == "payment" {
@@ -545,7 +549,9 @@ async fn issue(
     }
     // A paused network only shows what it has already issued.
     ensure!(
-        settings::accepting(&app.db).await?.contains(&asset.chain),
+        settings::accepting(&app.db, Some(&app.networks))
+            .await?
+            .contains(&asset.chain),
         "ASSET_DISABLED"
     );
     if existing.is_none() {
@@ -570,7 +576,9 @@ async fn issue(
     ensure!(current.status == "open", "CLOSED");
     // The network may have been paused while the price was read.
     ensure!(
-        settings::accepting(&tx).await?.contains(&asset.chain),
+        settings::accepting(&tx, Some(&app.networks))
+            .await?
+            .contains(&asset.chain),
         "ASSET_DISABLED"
     );
     let selected = routing::selected_asset(&tx, &current).await?;

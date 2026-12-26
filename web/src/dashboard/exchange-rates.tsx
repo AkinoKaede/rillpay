@@ -1,4 +1,5 @@
 import { LockKeyhole, Trash2 } from "lucide-react";
+import { TokenIcon } from "@/components/asset-icon";
 import { Button } from "@/components/ui/button";
 import { Choice } from "@/components/menu";
 import { Badge, Table } from "@/components/table";
@@ -122,14 +123,19 @@ export function ExchangeRates({
           const restore = automatic ? "Use Market Rate" : "Remove Rate";
           return (
             <tr key={coin}>
-              <td className="font-medium">{coin}</td>
+              <td className="font-medium">
+                <span className="token-cell">
+                  <TokenIcon symbol={coin} />
+                  {coin}
+                </span>
+              </td>
               <td className="tabular-nums">
                 {rate ? `1 ${fiat} = ${rate} ${coin}` : "—"}
               </td>
               <td>
                 <Badge status={configured ? "fixed" : "automatic"} />
               </td>
-              <td className="text-right">
+              <td className="text-end">
                 {owner && (
                   <>
                     <Button

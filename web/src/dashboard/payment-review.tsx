@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Check, LoaderCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Address } from "@/components/address";
-import { chainName } from "@/components/asset-icon";
-import { Modal } from "@/components/modal";
+import { chainName, NetworkIcon } from "@/components/asset-icon";
+import { DetailList, DetailRow } from "@/components/details";
+import { Drawer } from "@/components/modal";
 import { Badge } from "@/components/table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,17 +18,6 @@ import { assetLabel } from "./asset-label";
 
 type Payment = Dashboard["transfers"][number];
 
-function Line({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-      <dt className="text-muted-foreground">{t(label)}</dt>
-      <dd className="flex min-w-0 items-center gap-1 [overflow-wrap:anywhere]">
-        {children}
-      </dd>
-    </div>
-  );
-}
-
 function Effect({ preview: p }: { preview: ReviewPreview }) {
   const deposit = p.kind === "deposit";
   const waiting = p.accumulating || p.outcome === "deposit.accumulated";
@@ -35,26 +25,26 @@ function Effect({ preview: p }: { preview: ReviewPreview }) {
   if (!p.value || !p.after) return null;
   return (
     <div className="rounded-lg bg-muted/60 p-3" aria-live="polite">
-      <dl className="grid gap-2 tabular-nums">
-        <Line label="Converted Amount">{total(p.value)}</Line>
+      <DetailList className="tabular-nums">
+        <DetailRow label="Converted Amount">{total(p.value)}</DetailRow>
         {deposit ? (
-          <Line label="Deposit Credit">
+          <DetailRow label="Deposit Credit">
             <strong>{total(p.credit ?? "0")}</strong>
-          </Line>
+          </DetailRow>
         ) : (
-          <Line label="Order Total Received">
+          <DetailRow label="Order Total Received">
             <span className="flex flex-wrap items-center gap-2">
               {total(p.paid)} <ArrowRight size={14} />{" "}
               <strong>{total(p.after)}</strong>
             </span>
-          </Line>
+          </DetailRow>
         )}
         {!deposit && (
-          <Line label="Status After Confirmation">
+          <DetailRow label="Status After Confirmation">
             <Badge status={p.outcome === "payment.paid" ? "paid" : p.status} />
-          </Line>
+          </DetailRow>
         )}
-      </dl>
+      </DetailList>
       {waiting && (
         <small className="mt-2 block">
           {t("This payment will accumulate until it qualifies for credit.")}
@@ -131,13 +121,20 @@ export function PaymentReview({
   const changed = error?.message === "REVIEW_CHANGED";
   const contract = preview?.contract ?? payment.contract;
   return (
-    <Modal
+    <Drawer
       title={resolution ? "Review Details" : "Review Payment"}
       close={() => !submit.isPending && close()}
     >
       <div className="grid min-w-0 gap-4 text-sm [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {payment.asset ? assetLabel(data, payment.asset) : chainName(chain)}
+          {payment.asset ? (
+            assetLabel(data, payment.asset)
+          ) : (
+            <span className="asset-inline">
+              <NetworkIcon chain={chain} />
+              <span>{chainName(chain)}</span>
+            </span>
+          )}
           <div className="text-end">
             <strong className="text-xl tabular-nums">
               {payment.amount && preview?.token
@@ -148,47 +145,47 @@ export function PaymentReview({
             <small className="block">{date(payment.observed)}</small>
           </div>
         </div>
-        <dl className="grid gap-2 border-y py-3">
+        <DetailList className="border-y py-3">
           {reason && (
-            <Line label="Reason">
+            <DetailRow label="Reason">
               <b>{t(reviewReasons[reason] ?? "Review")}</b>
-            </Line>
+            </DetailRow>
           )}
-          <Line label={id.startsWith("dep") ? "Account" : "Order"}>
+          <DetailRow label={id.startsWith("dep") ? "Account" : "Order"}>
             <span className="text-end">
               {preview?.reference && preview.reference !== id && (
                 <b className="block">{preview.reference}</b>
               )}
               {id}
             </span>
-          </Line>
+          </DetailRow>
           {preview && (
-            <Line label={resolution ? "Status Before Review" : "Status"}>
+            <DetailRow label={resolution ? "Status Before Review" : "Status"}>
               {preview.kind === "payment" &&
                 amount(preview.due, preview.currency)}
               <Badge status={preview.status} />
-            </Line>
+            </DetailRow>
           )}
-          <Line label="Transaction">
+          <DetailRow label="Transaction">
             <Address value={tx} />
             {idx >= 0 && <small title={t("Log Index")}>#{idx}</small>}
-          </Line>
-          <Line label="Recipient Address">
+          </DetailRow>
+          <DetailRow label="Recipient Address">
             <Address value={payment.address} />
-          </Line>
+          </DetailRow>
           {contract && !/^0x0+$/.test(contract) && (
-            <Line label="Token Contract">
+            <DetailRow label="Token Contract">
               <Address value={contract} />
-            </Line>
+            </DetailRow>
           )}
-        </dl>
+        </DetailList>
         {resolution && (
-          <dl className="grid gap-2">
-            <Line label="Reviewed By">{resolution.by}</Line>
-            <Line label={resolution.preview ? "Confirmed" : "Ignored"}>
+          <DetailList>
+            <DetailRow label="Reviewed By">{resolution.by}</DetailRow>
+            <DetailRow label={resolution.preview ? "Confirmed" : "Ignored"}>
               {date(resolution.at)}
-            </Line>
-          </dl>
+            </DetailRow>
+          </DetailList>
         )}
         {!resolution && query.isPending && !preview && (
           <LoaderCircle
@@ -240,12 +237,12 @@ export function PaymentReview({
               ) : (
                 preview.rate &&
                 preview.token && (
-                  <dl>
-                    <Line label="Rate">
+                  <DetailList>
+                    <DetailRow label="Rate">
                       1 {preview.currency} ={" "}
                       {amount(preview.rate, preview.token)}
-                    </Line>
-                  </dl>
+                    </DetailRow>
+                  </DetailList>
                 )
               )}
               {busy && valid && (
@@ -346,6 +343,6 @@ export function PaymentReview({
           </div>
         )}
       </div>
-    </Modal>
+    </Drawer>
   );
 }

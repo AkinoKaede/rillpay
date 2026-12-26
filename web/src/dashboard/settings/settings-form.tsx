@@ -6,6 +6,11 @@ import { Switch } from "@/components/ui/switch";
 import { Submit, Field } from "@/components/form";
 import { t } from "@/i18n";
 import type { Dashboard, Application } from "@/lib/types";
+import {
+  CURRENCY_PATTERN,
+  DECIMAL_PATTERN,
+  normalizeDecimal,
+} from "@/lib/validation";
 type SettingsProps = {
   application: Application;
   save: (d: Record<string, unknown>) => Promise<unknown>;
@@ -27,7 +32,7 @@ export function SettingsForm({ application, save }: SettingsProps) {
           deposit.deposit_precision !== application.deposit_precision ||
           convert !== application.deposit_convert;
         return save({
-          webhook,
+          webhook: webhook.trim(),
           ip_allowlist: ip_allowlist
             .split("\n")
             .map((value) => value.trim())
@@ -49,7 +54,7 @@ export function SettingsForm({ application, save }: SettingsProps) {
               <Input
                 name="deposit_currency"
                 defaultValue={currency}
-                pattern="[A-Za-z0-9]{1,12}|[Uu][Ss][Dd][Cc][.][Ee]"
+                pattern={CURRENCY_PATTERN}
                 maxLength={12}
                 required
                 className="uppercase"
@@ -91,6 +96,8 @@ export function SettingsForm({ application, save }: SettingsProps) {
             name="webhook"
             initial={application.webhook || ""}
             required={false}
+            maxLength={2048}
+            spellCheck={false}
             placeholder="https://"
           />
           <label>
@@ -129,9 +136,10 @@ export function SweepSettings({
   return (
     <Submit
       label="Save"
-      action={({ fee_percent, ...d }) =>
+      action={({ fee_percent, threshold, ...d }) =>
         save({
           ...d,
+          threshold: normalizeDecimal(threshold),
           auto_sweep: enabled,
           fee_bps: Math.round(Number(fee_percent) * 100),
         })
@@ -151,6 +159,9 @@ export function SweepSettings({
             label="Batch Threshold (USD)"
             name="threshold"
             initial={config.threshold}
+            inputMode="decimal"
+            maxLength={60}
+            pattern={DECIMAL_PATTERN}
             aria-describedby="batch-threshold-hint"
           />
           <small id="batch-threshold-hint">

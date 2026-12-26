@@ -1,22 +1,14 @@
 import { ListSearch } from "./list-search";
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Menu as Bars, Plus, FlaskConical, X } from "lucide-react";
 import { useLiveQuery } from "@/lib/use-live-query";
 import { useRoute, type DetailFilter } from "@/lib/use-route";
-import { Orders } from "./orders";
-import { Addresses } from "./addresses";
-import { Payments } from "./payments";
-import { Security } from "./security";
-import { Sweeps } from "./sweeps";
-import { Assets } from "./assets";
-import { ExchangeRates } from "./exchange-rates";
 import { WebhookDeliveries, type Scope } from "./webhook-deliveries";
-import { Settings } from "./settings/settings";
 import { AdminDialog } from "./dialogs/dialogs";
 import { toast } from "sonner";
+import { ErrorState } from "@/components/error-state";
 import { Language } from "@/components/language";
-import { renameNetworks } from "@/components/asset-icon";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { LoadingScreen } from "@/components/loading";
 import { t } from "@/i18n";
@@ -25,11 +17,12 @@ import { defaultApplication, savedApplication } from "@/lib/application";
 import { explain, report } from "@/lib/errors";
 import { supportedStatus } from "./list-status";
 import { outcome } from "./outcome";
-import { StatusFilter } from "./status-filter";
-import type { Dashboard as Data, User } from "@/lib/types";
-import { Overview } from "./overview/overview";
-import { NetworkManager } from "./rpc/network-manager";
+import { StatusTabs } from "./status-tabs";
+import type { User } from "@/lib/types";
 import { Sidebar } from "./sidebar";
+import { useDashboardData } from "./use-dashboard-data";
+import { WorkspaceContent } from "./workspace-content";
+
 // Pages that stop doing anything while the application is disabled.
 const scoped = [
   "Dashboard",
@@ -41,19 +34,34 @@ const scoped = [
 ];
 const shared = ["Exchange Rates", "Networks"];
 
-export function Dashboard({ user, live }: { user: User; live: boolean }) {
+export function Dashboard({
+  user,
+  live,
+  onSignOut,
+  openCheckout,
+}: {
+  user: User;
+  live: boolean;
+  onSignOut: () => Promise<void>;
+  openCheckout: (token: string) => void;
+}) {
   const owner = user.role === "owner";
   const canWrite = user.role !== "viewer";
   const home = user.application_id || defaultApplication;
   const [applicationId, setApplicationId] = useState(
     user.application_id || savedApplication(),
   );
-  const [route, navigate] = useRoute();
-  const { cursor, tab, chain } = route;
+  const [route, setRoute] = useRoute();
+  const { cursor, pageNumber, tab, chain } = route;
   const page = route.page === "Networks" && !owner ? "Dashboard" : route.page;
+  const [animatePage, setAnimatePage] = useState(false);
+  const navigate: typeof setRoute = (target) => {
+    if (target.page !== page) setAnimatePage(true);
+    setRoute(target);
+  };
   const status = supportedStatus(page, route.filter.status);
   const filter = { ...route.filter, status };
-  // Addresses have their own query and cursor.
+  // Addresses have their own query and pagination.
   const addresses = page === "Deposit Addresses";
   const searchHint = {
     Orders: "Order ID or Reference",
@@ -63,56 +71,67 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
   const search = searchHint ? route.search : "";
   const feed: DetailFilter = addresses ? {} : filter;
   const from = addresses ? "" : cursor;
+  const currentPage = addresses ? 1 : pageNumber;
+
   useEffect(() => {
     document.title = t(page) + " | RillPay";
   }, [page]);
+
   const [drawer, setDrawer] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  useEffect(() => {
+    if (!drawer) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDrawer(false);
+    };
+    addEventListener("keydown", onKeyDown);
+    return () => removeEventListener("keydown", onKeyDown);
+  }, [drawer]);
+
   const [modal, show] = useState("");
   const [webhooks, setWebhooks] = useState<Scope>();
   const [fiat, setFiat] = useState("USD");
   const [result, setResult] = useState<Record<string, string>>({});
+
   useLiveQuery("overview", applicationId);
-  const query = useQuery({
-    queryKey: ["overview", applicationId, from, page, feed, search],
-    queryFn: async () => {
-      const data = await api<Data>("overview", {
-        application_id: applicationId,
-        cursor: from,
-        filter: feed,
-        search,
-        search_payments: page === "Payments",
-        include_prices: page === "Exchange Rates",
-        kind: page === "Deposits" ? "deposit" : "payment",
-      });
-      renameNetworks(data.network_settings);
-      return data;
-    },
-    // Keep the shell on screen while a page, filter or cursor loads.
-    placeholderData: (previous, last) =>
-      last?.queryKey[1] === applicationId ? previous : undefined,
-    refetchInterval: 30000,
-  });
-  const data = query.data;
-  const go = (target: string, details: DetailFilter = {}, tab = "pending") => {
-    navigate({ page: target, filter: details, tab });
+  const { data, error, isPlaceholderData, sectionLoading, refetch } =
+    useDashboardData({
+      applicationId,
+      page,
+      cursor: from,
+      pageNumber: currentPage,
+      filter: feed,
+      search,
+    });
+
+  const go = (
+    target: string,
+    details: DetailFilter = {},
+    nextTab = "pending",
+  ) => {
+    navigate({ page: target, filter: details, tab: nextTab });
     setDrawer(false);
   };
   const filtered = Object.values(feed).some(Boolean);
   const narrowed = !!(feed.id || feed.start || feed.end);
   const paginate = (next: string) =>
     navigate({ page, filter, search, cursor: next });
+  const goPage = (nextPage: number) =>
+    navigate({ page, filter, search, pageNumber: nextPage });
   // The prefix says which list holds the ID.
   const openOrder = (id: string) =>
     go(id.startsWith("dep") ? "Deposits" : "Orders", { id });
   const openPayments = (id: string) => go("Payments", { id });
   const openWebhooks = owner
-    ? (search: string) => setWebhooks({ search })
+    ? (target: string) => setWebhooks({ search: target })
     : undefined;
+
   function select(id: string, target = page) {
     localStorage.setItem("application_id", id);
     setApplicationId(id);
     navigate({ page: target, tab, chain });
   }
+
   async function act(
     op: string,
     payload: Record<string, unknown> = {},
@@ -133,16 +152,15 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
         // Accepted, but nothing was sent.
         toast.error(explain(new Error(answer.reason)));
       } else toast.success(t(outcome(op, payload)));
-      await query.refetch();
+      await refetch();
     } catch (e) {
       report(e);
     }
   }
+
   if (!data)
-    return query.error ? (
-      <main className="empty">
-        <span role="alert">{explain(query.error)}</span>
-        <Button onClick={() => query.refetch()}>{t("Retry")}</Button>
+    return error ? (
+      <ErrorState as="main" error={error} retry={() => void refetch()}>
         {(filtered || search || cursor) && (
           <Button variant="outline" onClick={() => navigate({ page })}>
             {t("Clear Filter")}
@@ -153,40 +171,50 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
             {t("Switch to Default Application")}
           </Button>
         )}
-      </main>
+      </ErrorState>
     ) : (
       <LoadingScreen />
     );
-  const current = data.applications.find(
-    (application) => application.id === applicationId,
-  )!;
-  const deposit = page === "Deposits";
+
+  const current =
+    data.applications.find((application) => application.id === applicationId) ??
+    data.applications[0];
   // The server rejects these actions while the application is disabled.
   const canAct = canWrite && current.enabled;
-  const signOut = () =>
-    api("auth-logout")
-      .then(() => location.reload())
-      .catch(report);
+  const signOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await onSignOut();
+    } catch (e) {
+      report(e);
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
   return (
     <main className="layout">
-      {drawer && (
-        <button
-          className="shade"
-          aria-label={t("Close")}
-          onClick={() => setDrawer(false)}
-        />
-      )}
+      <button
+        type="button"
+        className={drawer ? "shade shown" : "shade"}
+        tabIndex={drawer ? 0 : -1}
+        aria-hidden={!drawer}
+        aria-label={t("Close")}
+        onClick={() => setDrawer(false)}
+      />
       <Sidebar
         {...{
           drawer,
           page,
           user,
-          applicationId,
+          applicationId: current.id,
           data,
           select,
           go,
           show,
           signOut,
+          signingOut,
         }}
       />
       <section className="workspace">
@@ -208,84 +236,59 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
               </>
             )}
           </div>
-          <Language />
-        </header>
-        <article aria-busy={query.isPlaceholderData}>
-          <div className="heading">
-            <h1>{t(page)}</h1>
-            {page === "Exchange Rates" && owner && (
-              <Button
-                onClick={() => {
-                  setResult({ fiat, mode: data.config.mode });
-                  show("Add Rate");
-                }}
-              >
-                <Plus />
-                {t("Add")}
-              </Button>
-            )}
+          <div className="actions">
+            <ThemeToggle />
+            <Language />
           </div>
-          {query.error && (
-            <div className="notice mb-4" role="alert">
-              {explain(query.error)}
-            </div>
-          )}
-          {!current.enabled && scoped.includes(page) && (
-            <div className="notice mb-4" role="status">
-              <span>
-                {t(
-                  "This application is disabled. Its API, payment pages and the actions here are stopped.",
-                )}
-              </span>
-              {owner && (
+        </header>
+        <article aria-busy={isPlaceholderData || sectionLoading}>
+          <div key={page} className={animatePage ? "page-enter" : undefined}>
+            <div className="heading">
+              <h1>{t(page)}</h1>
+              {page === "Exchange Rates" && owner && (
                 <Button
-                  variant="outline"
-                  size="sm"
-                  className="ml-auto"
-                  onClick={() => act("settings", { enabled: true })}
+                  onClick={() => {
+                    setResult({ fiat, mode: data.config.mode });
+                    show("Add Rate");
+                  }}
                 >
-                  {t("Enable")}
+                  <Plus />
+                  {t("Add")}
                 </Button>
               )}
             </div>
-          )}
-          {shared.includes(page) && data.applications.length > 1 && (
-            <p className="footnote">{t("Shared by all applications.")}</p>
-          )}
-          {narrowed && (
-            <Button
-              variant="outline"
-              className="mb-3"
-              title={t("Clear Filter")}
-              onClick={() => navigate({ page, search, filter: { status } })}
-            >
-              {filter.id ||
-                [
-                  filter.start && new Date(filter.start).toLocaleDateString(),
-                  filter.end &&
-                    new Date(Date.parse(filter.end) - 1).toLocaleDateString(),
-                ]
-                  .filter(Boolean)
-                  .join(" – ")}
-              <X aria-label={t("Clear Filter")} />
-            </Button>
-          )}
-          {searchHint && (
-            <ListSearch
-              key={applicationId + ":" + page}
-              search={search}
-              hint={searchHint}
-              navigate={(value) =>
-                navigate({
-                  page,
-                  filter: { ...filter, id: undefined },
-                  search: value,
-                })
-              }
-            >
-              <StatusFilter
+            {error && (
+              <div className="notice mb-4" role="alert">
+                {explain(error)}
+              </div>
+            )}
+            {!current.enabled && scoped.includes(page) && (
+              <div className="notice mb-4" role="status">
+                <span>
+                  {t(
+                    "This application is disabled. Its API, payment pages and the actions here are stopped.",
+                  )}
+                </span>
+                {owner && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="ml-auto"
+                    onClick={() => act("settings", { enabled: true })}
+                  >
+                    {t("Enable")}
+                  </Button>
+                )}
+              </div>
+            )}
+            {shared.includes(page) && data.applications.length > 1 && (
+              <p className="footnote">{t("Shared by all applications.")}</p>
+            )}
+            {searchHint && (
+              <StatusTabs
                 page={page}
                 status={status}
+                counts={sectionLoading ? undefined : data.counts}
                 onChange={(value) =>
                   navigate({
                     page,
@@ -294,92 +297,82 @@ export function Dashboard({ user, live }: { user: User; live: boolean }) {
                   })
                 }
               />
-            </ListSearch>
-          )}
-          {page === "Dashboard" && (
-            <Overview
-              key={applicationId}
-              applicationId={applicationId}
-              owner={owner}
-              go={go}
-              openFees={() => go("Sweeps", {}, "fees")}
-              openWebhooks={() => setWebhooks({ status: "dead" })}
-              openNetwork={(chain) => navigate({ page: "Networks", chain })}
-            />
-          )}
-          {owner && page === "Networks" && (
-            <NetworkManager
-              chain={chain}
-              tab={tab}
-              open={(chain, tab) => navigate({ page, chain, tab })}
-              changed={() => query.refetch()}
-              assets={(chain) => (
-                <Assets
-                  key={chain}
-                  {...{ data, owner, act, show, setResult, chain }}
-                />
-              )}
-            />
-          )}
-          {(page === "Orders" || deposit) && (
-            <Orders
+            )}
+            {narrowed && (
+              <div className="active-filters">
+                <button
+                  type="button"
+                  className="filter-chip"
+                  title={t("Clear Filter")}
+                  onClick={() => navigate({ page, search, filter: { status } })}
+                >
+                  <span>
+                    {filter.id ||
+                      [
+                        filter.start &&
+                          new Date(filter.start).toLocaleDateString(),
+                        filter.end &&
+                          new Date(
+                            Date.parse(filter.end) - 1,
+                          ).toLocaleDateString(),
+                      ]
+                        .filter(Boolean)
+                        .join(" – ")}
+                  </span>
+                  <X aria-label={t("Clear Filter")} />
+                </button>
+              </div>
+            )}
+            {searchHint && (
+              <ListSearch
+                key={applicationId + ":" + page}
+                search={search}
+                hint={searchHint}
+                navigate={(value) =>
+                  navigate({
+                    page,
+                    filter: { ...filter, id: undefined },
+                    search: value,
+                  })
+                }
+              />
+            )}
+            <WorkspaceContent
               {...{
+                page,
+                user,
+                owner,
+                canAct,
+                applicationId,
                 data,
-                deposit,
-                canWrite: canAct,
+                current,
                 cursor,
-                filtered: filtered || !!search,
+                pageNumber,
+                tab,
+                chain,
+                filter,
+                filtered,
+                search,
+                fiat,
+                setFiat,
+                isPlaceholderData,
+                sectionLoading,
+                navigate,
+                go,
                 paginate,
+                goPage,
+                act,
                 show,
                 setResult,
+                setWebhooks,
+                openCheckout,
+                openOrder,
                 openPayments,
                 openWebhooks,
-                openAddresses: (id: string) => go("Deposit Addresses", { id }),
+                refetch,
               }}
             />
-          )}
-          {addresses && (
-            <Addresses
-              {...{ data, applicationId, cursor, act, openOrder, openPayments }}
-              canWrite={canAct}
-              search={filter.id ?? ""}
-              navigate={(id, next) =>
-                navigate({ page, filter: { id }, cursor: next })
-              }
-            />
-          )}
-          {page === "Payments" && (
-            <Payments
-              key={applicationId}
-              {...{
-                data,
-                cursor,
-                paginate,
-                openOrder,
-                openWebhooks,
-                applicationId,
-              }}
-              canReview={owner && canAct && !query.isPlaceholderData}
-              filtered={filtered || !!search}
-            />
-          )}
-          {page === "Sweeps" && (
-            <Sweeps
-              {...{ data, owner, act, openOrder }}
-              canWrite={canAct}
-              tab={tab}
-              setTab={(tab) => navigate({ page, tab })}
-            />
-          )}
-          {page === "Exchange Rates" && (
-            <ExchangeRates
-              {...{ data, owner, act, show, setResult, fiat, setFiat }}
-            />
-          )}
-          {page === "Settings" && (
-            <Settings {...{ current, owner, act, show }} />
-          )}
-          {page === "Security" && <Security user={user} />}
+          </div>
         </article>
       </section>
       {webhooks && (

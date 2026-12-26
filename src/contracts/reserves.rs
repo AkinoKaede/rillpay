@@ -60,13 +60,13 @@ async fn ready(rpc: &Rpc, bundle: &Bundle) -> Result<()> {
     Ok(())
 }
 
-pub async fn worker(app: App, seed: Seed) {
+pub async fn worker(app: App, seed: Seed, stop: tokio::sync::watch::Receiver<bool>) {
     let net = app
         .networks
         .get(seed.chain_id)
         .expect("Active public chain");
     net.runtime
-        .while_running(|| maintain(&app, net, seed.endpoints.clone()))
+        .while_running_until(stop, || maintain(&app, net, seed.endpoints.clone()))
         .await;
 }
 

@@ -1,3 +1,4 @@
+mod config;
 pub mod context;
 mod redis_config;
 
@@ -8,81 +9,47 @@ use crate::{
     jobs::{self, Consumer},
     storage, sweeps,
 };
-use anyhow::{Context, Result, bail};
-use std::{net::IpAddr, time::Duration};
+use anyhow::{Result, bail};
+use config::{Cli, Command, Config, Role};
+use std::time::Duration;
 use tokio::{sync::watch, task::JoinSet};
-
-#[derive(Clone, Copy, PartialEq)]
-enum Role {
-    All,
-    Serve,
-    Scanner,
-    Dispatcher,
-    Webhooks,
-    Sweeps,
-    Pricing,
-}
-
-impl Role {
-    fn parse() -> Result<Self> {
-        let args: Vec<_> = std::env::args().skip(1).collect();
-        match args
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .as_slice()
-        {
-            [] | ["all"] => Ok(Self::All),
-            ["serve"] => Ok(Self::Serve),
-            ["worker", "scanner"] => Ok(Self::Scanner),
-            ["worker", "dispatcher"] => Ok(Self::Dispatcher),
-            ["worker", "webhooks"] => Ok(Self::Webhooks),
-            ["worker", "sweeps"] => Ok(Self::Sweeps),
-            ["worker", "pricing"] => Ok(Self::Pricing),
-            _ => bail!(
-                "Usage: rillpay [all|serve|worker scanner|dispatcher|webhooks|sweeps|pricing|openapi]"
-            ),
-        }
-    }
-
-    fn includes(self, role: Self) -> bool {
-        self == Self::All || self == role
-    }
-}
 
 async fn shutdown() -> Result<()> {
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
-        result=tokio::signal::ctrl_c()=>result?,
-        _=term.recv()=>{}
+        result = tokio::signal::ctrl_c() => result?,
+        _ = term.recv() => {}
     }
     Ok(())
 }
 
 pub async fn run() -> Result<()> {
-    if std::env::args().skip(1).eq(["--version"]) {
-        println!("rillpay {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
-    }
-    if std::env::args().skip(1).eq(["openapi"]) {
-        serde_json::to_writer(std::io::stdout().lock(), &http::documents::document())?;
-        return Ok(());
-    }
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .ok();
     if std::env::args().nth(1).as_deref() == Some("contracts") {
         return crate::contracts::run().await;
     }
-    let role = Role::parse()?;
+    let cli = Cli::parse_env();
+    let role = match cli.command {
+        None | Some(Command::All) => Role::All,
+        Some(Command::Serve) => Role::Serve,
+        Some(Command::Worker { kind }) => kind.into(),
+        Some(Command::Openapi) => {
+            serde_json::to_writer(std::io::stdout().lock(), &http::documents::document())?;
+            return Ok(());
+        }
+        Some(Command::Contracts) => return crate::contracts::run().await,
+    };
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "rillpay=info".into()),
         )
         .init();
+    let config = Config::load()?;
     let db = storage::connect().await?;
-    let app = context::build(db).await?;
+    let app = context::build_with_config(db, &config).await?;
     crate::blockchain::settings::refresh(&app).await?;
     let networks: Vec<_> = app.networks.iter().map(|net| net.id).collect();
     tracing::info!(live = app.networks.live, ?networks, "Networks loaded");
@@ -96,8 +63,14 @@ pub async fn run() -> Result<()> {
     let (stop, mut stopped) = watch::channel(false);
     let mut background = JoinSet::new();
     let mut workers = JoinSet::new();
-    background.spawn(crate::blockchain::pool::metrics(app.clone()));
-    background.spawn(crate::blockchain::settings::worker(app.clone()));
+    background.spawn(crate::blockchain::pool::metrics(
+        app.clone(),
+        stopped.clone(),
+    ));
+    background.spawn(crate::blockchain::settings::worker(
+        app.clone(),
+        stopped.clone(),
+    ));
     if role.includes(Role::Scanner) || role.includes(Role::Sweeps) || role.includes(Role::Serve) {
         for seed in crate::blockchain::pool::seeds()? {
             if app
@@ -105,20 +78,30 @@ pub async fn run() -> Result<()> {
                 .get(seed.chain_id)
                 .is_ok_and(|net| net.public_rpc)
             {
-                background.spawn(crate::contracts::reserves::worker(app.clone(), seed));
+                background.spawn(crate::contracts::reserves::worker(
+                    app.clone(),
+                    seed,
+                    stopped.clone(),
+                ));
             }
         }
     }
     if role.includes(Role::Scanner) {
-        background.spawn(crate::blockchain::pool::discovery::worker(app.clone()));
-        background.spawn(crate::blockchain::pool::worker(app.clone()));
-        background.spawn(sweeps::wallets::worker(app.clone()));
+        background.spawn(crate::blockchain::pool::discovery::worker(
+            app.clone(),
+            stopped.clone(),
+        ));
+        background.spawn(crate::blockchain::pool::worker(
+            app.clone(),
+            stopped.clone(),
+        ));
+        background.spawn(sweeps::wallets::worker(app.clone(), stopped.clone()));
         for net in app.networks.iter() {
-            background.spawn(scanner::watch(app.clone(), net.id));
+            background.spawn(scanner::watch(app.clone(), net.id, stopped.clone()));
         }
     }
     if role.includes(Role::Dispatcher) {
-        background.spawn(dispatcher::run(app.clone()));
+        background.spawn(dispatcher::run(app.clone(), stopped.clone()));
     }
     if role.includes(Role::Webhooks) {
         workers.spawn(jobs::worker(
@@ -128,15 +111,11 @@ pub async fn run() -> Result<()> {
         ));
     }
     if role.includes(Role::Sweeps) {
-        let wait = std::env::var("RILLPAY_SWEEP_WAIT_SECS")
-            .unwrap_or_else(|_| "300".to_owned())
-            .parse::<u32>()
-            .context("Invalid RILLPAY_SWEEP_WAIT_SECS")?;
-        background.spawn(sweeps::schedule(app.clone()));
-        background.spawn(sweeps::reconciliation::worker(app.clone()));
+        background.spawn(sweeps::schedule(app.clone(), stopped.clone()));
+        background.spawn(sweeps::reconciliation::worker(app.clone(), stopped.clone()));
         workers.spawn(jobs::worker(
             app.clone(),
-            Consumer::Sweeps(wait),
+            Consumer::Sweeps(config.sweep_wait_secs),
             stopped.clone(),
         ));
     }
@@ -148,23 +127,9 @@ pub async fn run() -> Result<()> {
         ));
     }
     if role.includes(Role::Serve) {
-        // With the UI embedded, Axum takes over Vite's public port.
-        let default_port = if cfg!(feature = "embed-web") {
-            "5173"
-        } else {
-            "17890"
-        };
-        let port = std::env::var("RILLPAY_HTTP_PORT")
-            .unwrap_or_else(|_| default_port.to_owned())
-            .parse::<u16>()
-            .context("Invalid RILLPAY_HTTP_PORT")?;
-        let host = std::env::var("RILLPAY_HTTP_HOST")
-            .unwrap_or_else(|_| "127.0.0.1".to_owned())
-            .parse::<IpAddr>()
-            .context("Invalid RILLPAY_HTTP_HOST")?;
-        let listener = tokio::net::TcpListener::bind((host, port)).await?;
-        background.spawn(http::realtime::listen(app.clone()));
-        background.spawn(jobs::observe(app.db.clone()));
+        let listener = tokio::net::TcpListener::bind((config.http_host, config.http_port)).await?;
+        background.spawn(http::realtime::listen(app.clone(), stopped.clone()));
+        background.spawn(jobs::observe(app.db.clone(), stopped.clone()));
         let router = http::router(app.clone(), metrics);
         tracing::info!(address = %listener.local_addr()?, "RillPay gateway ready");
         workers.spawn(async move {
@@ -177,21 +142,22 @@ pub async fn run() -> Result<()> {
             })
             .await
             {
-                tracing::error!(%err,"HTTP server failed");
+                tracing::error!(%err, "HTTP server failed");
             }
         });
     }
     tokio::select! {
-        signal=shutdown()=>signal?,
-        result=background.join_next(),if !background.is_empty()=>bail!("Background task stopped: {result:?}"),
-        result=workers.join_next(),if !workers.is_empty()=>bail!("Worker stopped: {result:?}"),
+        signal = shutdown() => signal?,
+        result = background.join_next(), if !background.is_empty() => bail!("Background task stopped: {result:?}"),
+        result = workers.join_next(), if !workers.is_empty() => bail!("Worker stopped: {result:?}"),
     }
     stop.send_replace(true);
-    background.shutdown().await;
     let _ = tokio::time::timeout(Duration::from_secs(12), async {
         while workers.join_next().await.is_some() {}
+        while background.join_next().await.is_some() {}
     })
     .await;
+    background.shutdown().await;
     workers.shutdown().await;
     Ok(())
 }

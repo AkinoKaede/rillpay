@@ -1,17 +1,34 @@
 import type { ReactNode } from "react";
-import { FlaskConical } from "lucide-react";
+import { ArrowLeft, FlaskConical } from "lucide-react";
 import { Language } from "@/components/language";
 import { Logo } from "@/components/logo";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { embeddedPayment } from "@/lib/embed";
 import { t } from "@/i18n";
 
-export function Layout({ children }: { children: ReactNode }) {
+export function Layout({
+  children,
+  openDashboard,
+}: {
+  children: ReactNode;
+  openDashboard?: () => void;
+}) {
   return (
     <main className={"checkout " + (embeddedPayment ? "embedded" : "")}>
       <header>
         <Logo />
-        <Language />
+        <div className="actions">
+          {openDashboard && (
+            <Button variant="ghost" size="sm" onClick={openDashboard}>
+              <ArrowLeft />
+              {t("Dashboard")}
+            </Button>
+          )}
+          <ThemeToggle />
+          <Language />
+        </div>
       </header>
       <section className="pay-card">{children}</section>
     </main>

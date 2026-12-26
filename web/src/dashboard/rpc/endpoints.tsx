@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { ChevronDown, Ellipsis, ListFilter, Pin, Plus } from "lucide-react";
-import { Choice, Menu } from "@/components/menu";
+import { ChevronDown, ListFilter, Pin, Plus } from "lucide-react";
+import { Choice, Menu, RowMenu } from "@/components/menu";
 import { Badge, Table } from "@/components/table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -260,17 +260,8 @@ export function Endpoints({
               />
             </td>
             <td>
-              <Menu
-                trigger={
-                  <Button
-                    variant="ghost"
-                    disabled={busy}
-                    size="icon"
-                    aria-label={t("Actions")}
-                  >
-                    <Ellipsis />
-                  </Button>
-                }
+              <RowMenu
+                disabled={busy}
                 items={[
                   {
                     label: t("Test"),

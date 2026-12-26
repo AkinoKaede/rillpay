@@ -21,7 +21,12 @@ export function Language() {
   return (
     <Menu
       trigger={
-        <Button variant="ghost" aria-label="Language" title={t("Language")}>
+        <Button
+          variant="ghost"
+          className="language-button"
+          aria-label={t("Language")}
+          title={t("Language")}
+        >
           <Flag code={languages[locale].flag} />
           <span>{languages[locale].label}</span>
           <ChevronDown />

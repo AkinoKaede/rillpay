@@ -1,15 +1,15 @@
 @use "mixins" as *;
 .table-shell,
 .panel {
-  background: white;
-  border-radius: 13px;
+  background: var(--surface-panel);
+  border-radius: 12px;
   border: 1px solid var(--color-border);
   overflow: auto;
-  box-shadow: 0 2px 4px #00000008;
-  margin-bottom: 20px;
+  box-shadow: var(--shadow-panel);
+  margin-bottom: 18px;
 }
 .panel {
-  padding: 22px;
+  padding: 20px 22px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
@@ -24,7 +24,7 @@
     margin: 4px 0 20px;
     overflow-wrap: anywhere;
     .actions {
-      gap: 18px;
+      gap: 16px;
     }
   }
   form {
@@ -36,7 +36,7 @@
   }
   .setting-section {
     gap: 20px;
-    padding: clamp(16px, 2.5vw, 28px);
+    padding: clamp(16px, 2.5vw, 26px);
     align-items: start;
     h3 {
       display: flex;
@@ -92,6 +92,8 @@
   > svg {
     border: 1px solid var(--color-border);
     border-radius: 10px;
+    background: #fff;
+    padding: 6px;
   }
   .address code {
     font-size: 13px;
@@ -113,7 +115,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 12px 8px 12px 14px;
+    padding: 12px 10px 12px 14px;
     font-size: 14px;
     + li {
       border-top: 1px solid var(--color-border);
@@ -123,7 +125,7 @@
       overflow-wrap: anywhere;
     }
     b {
-      font-weight: 500;
+      font-weight: 550;
     }
     .badge {
       margin-inline-start: 8px;
@@ -142,23 +144,26 @@
 }
 .table-shell {
   @include scroll-cue(x);
-  margin-top: 13px;
+  margin-top: 12px;
 }
 table {
   width: 100%;
-  text-align: left;
+  text-align: start;
   white-space: nowrap;
 }
 th,
 td {
   border-bottom: 1px solid var(--color-border);
-  padding: 13px 21px;
+  padding: 12px 18px;
 }
 th {
+  text-align: start;
   color: var(--color-muted-foreground);
-  font-size: 12px;
-  background: #fafafa;
-  font-weight: 550;
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  background: var(--surface-subtle);
+  font-weight: 600;
 }
 td {
   font-size: 13px;
@@ -166,28 +171,62 @@ td {
 tr:last-child td {
   border-bottom: 0;
 }
-tbody tr:hover {
-  background: #fafafa;
+tbody tr {
+  transition: background-color 110ms ease-out;
+  &:hover {
+    background: var(--surface-hover);
+  }
 }
 .link {
-  font-weight: 550;
-  gap: 4px;
+  font-weight: 560;
+  gap: 5px;
+  color: var(--color-foreground);
+  transition: color 120ms ease-out;
 }
 .link:hover {
-  color: var(--color-primary);
+  color: var(--color-chart);
+}
+.token-cell,
+.asset-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.token-cell {
+  font-weight: 560;
+}
+.asset-inline .coin {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+}
+.asset-inline .coin .network {
+  width: 13px;
+  height: 13px;
+  bottom: -2px;
+  inset-inline-end: -2px;
+}
+tr.row-inspectable {
+  cursor: pointer;
 }
 .badge {
-  border-radius: 20px;
-  padding: 4px 10px;
-  background: var(--color-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 6px;
+  padding: 3px 8px;
+  background: var(--surface-subtle);
   color: var(--color-muted-foreground);
   font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
 }
-.badge[data-status="open"] {
-  background: #e9f0fd;
-  color: #234f97;
+.badge:is([data-status="open"], [data-status="fixed"]) {
+  background: var(--color-info-surface);
+  color: var(--color-info);
 }
 .badge:is(
+  [data-status="active"],
   [data-status="paid"],
   [data-status="confirmed"],
   [data-status="succeeded"],
@@ -212,8 +251,8 @@ tbody tr:hover {
   [data-status="down"],
   [data-status="empty"]
 ) {
-  background: #ffeaed;
-  color: #a21e32;
+  background: var(--color-danger-surface);
+  color: var(--color-danger);
 }
 // States a risk or a choice next to the control it affects.
 .notice {
@@ -222,17 +261,290 @@ tbody tr:hover {
   gap: 10px;
   padding: 12px 14px;
   border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 18%, transparent);
   background: var(--color-warning-surface);
   color: var(--color-warning);
   font-size: 13px;
   text-align: start;
   svg {
     flex: none;
-    margin-top: 1px;
+    margin-top: 2px;
   }
   p {
     color: inherit;
   }
+}
+// Underline-accent Ledger status tabs with numeric count badges.
+.status-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--color-border);
+  overflow-x: auto;
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+  button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 9px 12px 10px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--color-muted-foreground);
+    white-space: nowrap;
+    transition: color 120ms ease-out;
+    &:hover {
+      color: var(--color-foreground);
+    }
+    &[aria-selected="true"] {
+      color: var(--color-foreground);
+      font-weight: 600;
+      &::after {
+        content: "";
+        position: absolute;
+        inset-inline: 8px;
+        bottom: -1px;
+        height: 2px;
+        border-radius: 2px 2px 0 0;
+        background: var(--color-foreground);
+      }
+    }
+    .tab-count {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 20px;
+      height: 18px;
+      padding: 0 6px;
+      border-radius: 5px;
+      background: var(--surface-subtle);
+      color: var(--color-muted-foreground);
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    &[aria-selected="true"] .tab-count {
+      background: var(--surface-active);
+      color: var(--color-foreground);
+    }
+    &[data-attention="true"] .tab-count {
+      background: var(--color-warning-surface);
+      color: var(--color-warning);
+    }
+  }
+}
+// Removable active filter chips.
+.active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  .filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 4px 3px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--color-border);
+    background: var(--surface-panel);
+    font-size: 12.5px;
+    color: var(--color-foreground);
+    .chip-label {
+      color: var(--color-muted-foreground);
+    }
+    button {
+      display: inline-grid;
+      place-items: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+      color: var(--color-muted-foreground);
+      transition:
+        background-color 110ms ease-out,
+        color 110ms ease-out;
+      &:hover {
+        background: var(--surface-hover);
+        color: var(--color-foreground);
+      }
+    }
+  }
+}
+// Hairline numbered pagination strip.
+.pagination-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: -4px;
+  margin-bottom: 20px;
+  .pagination-summary {
+    font-size: 12.5px;
+    color: var(--color-muted-foreground);
+    font-variant-numeric: tabular-nums;
+  }
+  .pagination-nav {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--color-border);
+    border-radius: 9px;
+    background: var(--surface-panel);
+    overflow: hidden;
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      min-width: 34px;
+      height: 32px;
+      padding: 0 10px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--color-foreground);
+      border-inline-end: 1px solid var(--color-border);
+      background: transparent;
+      font-variant-numeric: tabular-nums;
+      transition:
+        background-color 110ms ease-out,
+        color 110ms ease-out;
+      &:last-child {
+        border-inline-end: 0;
+      }
+      &:hover:not(:disabled) {
+        background: var(--surface-hover);
+      }
+      &:disabled {
+        color: var(--color-muted-foreground);
+        opacity: 0.45;
+      }
+      &[aria-current="page"] {
+        background: var(--brand-primary);
+        color: var(--brand-primary-ink);
+        font-weight: 600;
+      }
+    }
+    .page-gap {
+      display: inline-grid;
+      place-items: center;
+      min-width: 28px;
+      height: 32px;
+      color: var(--color-muted-foreground);
+      font-size: 12px;
+      border-inline-end: 1px solid var(--color-border);
+      user-select: none;
+    }
+  }
+}
+// Right-docked slide-over detail drawer built on Radix Dialog.
+.drawer-content {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  inset-inline-end: 0;
+  inset-inline-start: auto;
+  transform: none;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  width: min(520px, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: 0;
+  border: 0;
+  border-inline-start: 1px solid var(--color-border);
+  border-radius: 0;
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-drawer);
+  overflow: hidden;
+  &[data-state="open"] {
+    animation: drawer-in 200ms cubic-bezier(0.2, 0, 0, 1) both;
+  }
+  &[data-state="closed"] {
+    animation: drawer-out 160ms ease-in both;
+  }
+}
+@keyframes drawer-in {
+  from {
+    opacity: 0.6;
+    transform: translateX(32px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes drawer-out {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+.drawer-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 48px 16px 22px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--surface-panel);
+  flex: none;
+}
+.drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 22px 28px;
+  display: grid;
+  align-content: start;
+  gap: 18px;
+}
+.drawer-section {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--surface-canvas);
+  h4 {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--color-muted-foreground);
+  }
+}
+.drawer-tx-list {
+  display: grid;
+  gap: 8px;
+  li {
+    display: grid;
+    gap: 8px;
+    padding: 11px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: var(--surface-panel);
+    font-size: 13px;
+  }
+}
+.drawer-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 22px;
+  border-top: 1px solid var(--color-border);
+  background: var(--surface-panel);
+  flex: none;
 }
 .lookup section {
   display: grid;
@@ -249,12 +561,13 @@ tbody tr:hover {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 14px;
-  min-height: 220px;
+  gap: 12px;
+  min-height: 200px;
   color: var(--color-muted-foreground);
 }
 .empty svg {
-  color: #8a8a8a;
+  color: var(--color-muted-foreground);
+  opacity: 0.65;
 }
 .split {
   display: grid;
@@ -265,14 +578,22 @@ tbody tr:hover {
   min-width: 0;
 }
 .coin {
-  height: 32px;
-  width: 32px;
+  height: 30px;
+  width: 30px;
   position: relative;
   display: inline-grid;
   place-items: center;
   flex: none;
   border-radius: 50%;
-  background: var(--color-secondary);
+  background: var(--surface-subtle);
+  color: var(--color-foreground);
+  font-size: 12px;
+  font-weight: 600;
+}
+.coin.coin-token {
+  height: 22px;
+  width: 22px;
+  font-size: 11px;
 }
 .coin img {
   width: 100%;
@@ -282,10 +603,10 @@ tbody tr:hover {
 .coin .network {
   position: absolute;
   bottom: -3px;
-  right: -3px;
-  width: 16px;
-  height: 16px;
-  border: 2px solid white;
+  inset-inline-end: -3px;
+  width: 15px;
+  height: 15px;
+  border: 2px solid var(--surface-panel);
   border-radius: 50%;
 }
 // The rows on screen belong to the previous view until the new ones arrive.
@@ -299,7 +620,7 @@ article[aria-busy="true"] .table-shell {
   li {
     display: grid;
     justify-items: start;
-    gap: 3px;
+    gap: 4px;
     padding: 14px 0;
     border-top: 1px solid var(--color-border);
     font-size: 13px;
@@ -317,6 +638,7 @@ article[aria-busy="true"] .table-shell {
     > span {
       display: flex;
       align-items: center;
+      gap: 6px;
       max-width: 100%;
     }
     code {
@@ -326,5 +648,11 @@ article[aria-busy="true"] .table-shell {
   details {
     width: 100%;
     margin-top: 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer-content[data-state="open"],
+  .drawer-content[data-state="closed"] {
+    animation: none;
   }
 }

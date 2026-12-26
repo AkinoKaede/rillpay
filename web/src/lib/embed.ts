@@ -21,11 +21,11 @@ export function notifyApplication(message: unknown) {
 
 export function observeFrame(root: HTMLElement) {
   if (!embedded || window.parent === window) return;
-  const observer = new ResizeObserver(([entry]) => {
-    window.parent.postMessage(
-      { type: "rillpay.resize", height: Math.ceil(entry.contentRect.height) },
-      "*",
+  const observer = new ResizeObserver(() => {
+    const height = Math.ceil(
+      Math.max(root.getBoundingClientRect().height, root.scrollHeight),
     );
+    window.parent.postMessage({ type: "rillpay.resize", height }, "*");
   });
   observer.observe(root);
 }

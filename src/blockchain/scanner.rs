@@ -37,7 +37,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(900);
 const LIVE_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Time between head samples when an owner has not chosen one.
-pub(super) fn default_interval(live: bool) -> Duration {
+pub(crate) fn default_interval(live: bool) -> Duration {
     if live { LIVE_INTERVAL } else { POLL_INTERVAL }
 }
 
@@ -679,9 +679,11 @@ async fn follow(app: &App, chain: i32, heads: &mut watch::Receiver<i64>) -> Resu
     }
 }
 
-pub async fn watch(app: App, chain: i32) {
+pub async fn watch(app: App, chain: i32, stop: watch::Receiver<bool>) {
     let net = app.networks.get(chain).expect("Configured scanner network");
-    net.runtime.while_running(|| run(&app, chain)).await;
+    net.runtime
+        .while_running_until(stop, || run(&app, chain))
+        .await;
 }
 
 async fn run(app: &App, chain: i32) {

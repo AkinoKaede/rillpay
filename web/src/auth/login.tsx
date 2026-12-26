@@ -12,20 +12,26 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Language } from "@/components/language";
 import { Logo } from "@/components/logo";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { msg, t } from "@/i18n";
 import { report } from "@/lib/errors";
+import { useTheme } from "@/lib/theme";
+import { USERNAME_PATTERN } from "@/lib/validation";
 import { passkey, passwordLogin } from "./sign-in";
 
 export function Login({
   initial,
   live,
   siteKey,
+  onAuthenticated,
 }: {
   initial: boolean;
   live: boolean;
   siteKey?: string;
+  onAuthenticated: () => Promise<void>;
 }) {
   const widget = useRef<TurnstileInstance>(null);
+  const { resolved } = useTheme();
   const [captcha, complete] = useState("");
   const invite = new URLSearchParams(location.search).get("invite");
   const register = initial || !!invite;
@@ -35,18 +41,19 @@ export function Login({
   const title = register ? "Create Account" : "Sign In";
   async function login(data?: FormData) {
     setBusy(true);
+    const username = name.trim();
     try {
       if (data)
         await passwordLogin(
-          name,
+          username,
           data.get("password") as string,
-          (data.get("code") as string | null) ?? "",
+          ((data.get("code") as string | null) ?? "").trim(),
           register,
           invite,
           captcha,
         );
-      else await passkey(name, captcha);
-      location.reload();
+      else await passkey(username, captcha);
+      await onAuthenticated();
     } catch (e) {
       complete("");
       widget.current?.reset();
@@ -82,7 +89,10 @@ export function Login({
       <section>
         <header>
           <Logo />
-          <Language />
+          <div className="actions">
+            <ThemeToggle />
+            <Language />
+          </div>
         </header>
         <div className="login">
           <h1>{t(title)}</h1>
@@ -97,10 +107,15 @@ export function Login({
               <Input
                 autoFocus
                 autoComplete="username"
+                maxLength={64}
+                spellCheck={false}
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (mfa) setMfa(false);
+                }}
                 required
-                pattern="[a-zA-Z0-9@._\-]{1,64}"
+                pattern={USERNAME_PATTERN}
               />
             </label>
             <label>
@@ -133,7 +148,7 @@ export function Login({
                 options={{
                   action: "admin_login",
                   size: "flexible",
-                  theme: "light",
+                  theme: resolved,
                 }}
                 onSuccess={complete}
                 onExpire={() => complete("")}

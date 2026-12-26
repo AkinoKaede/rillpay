@@ -235,3 +235,141 @@ test("The deposit widget loads while its session is created", async ({
   );
   await expect(page.locator("#host > *")).toHaveCount(0);
 });
+
+test("The deposit widget supports dark mode, live setTheme, and unclipped recents", async ({
+  page,
+}) => {
+  await page.route("**/api/widget/v1/deposit", (route) =>
+    route.fulfill({
+      json: {
+        assets: [
+          {
+            id: "8453-USDC",
+            chain: 8453,
+            symbol: "USDC",
+            contract: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          },
+        ],
+        slots: [{ slot: 1, address: "0x" + "1".repeat(40) }],
+        address_limit: 5,
+        next_address_at: null,
+        quote: {
+          address: "0x" + "1".repeat(40),
+          asset: "8453-USDC",
+          minimum: "1",
+          accumulated: "0",
+          remaining: "1",
+          rate: "1",
+        },
+        currency: "USD",
+        expires_at: new Date(Date.now() + 900000).toISOString(),
+        pending_transactions: [],
+        recent_transactions: [
+          {
+            chain_id: 8453,
+            tx: "0x5fa6dd" + "0".repeat(52) + "8c56ea",
+            log_index: 0,
+            address: "0x" + "1".repeat(40),
+            token: "USDC",
+            amount: "0.01",
+            value: "0.01",
+            status: "confirmed",
+            credit_id: "cr_1",
+            confirmed_at: "2026-12-25T04:01:00Z",
+          },
+        ],
+      },
+    }),
+  );
+  await openShop(page);
+  await page.evaluate((url) => {
+    const scope = window as unknown as {
+      RillPay: {
+        mountDeposit: (
+          el: Element,
+          options: object,
+        ) => { destroy: () => void; setTheme: (t: string) => void };
+      };
+      widget: { destroy: () => void; setTheme: (t: string) => void };
+      readyCount: number;
+    };
+    document.body.style.background = "#11141a";
+    scope.readyCount = 0;
+    scope.widget = scope.RillPay.mountDeposit(
+      document.querySelector("#host")!,
+      {
+        lang: "zh-CN",
+        appearance: "inline",
+        theme: "dark",
+        onReady: () => {
+          scope.readyCount += 1;
+        },
+        createSession: () =>
+          Promise.resolve({
+            url,
+            expires_at: new Date(Date.now() + 900000).toISOString(),
+          }),
+      },
+    );
+  }, origin + "/widget/deposit#test");
+
+  const frame = page.locator("iframe");
+  const widget = page.frameLocator("iframe");
+  await expect(widget.locator("html")).toHaveClass(/dark/);
+  await expect(frame).toHaveCSS("color-scheme", "dark");
+  await expect(widget.locator("body")).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  const settled = widget.locator(".payments .settled");
+  await expect(settled).toHaveText("已入账");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { readyCount: number }).readyCount,
+      ),
+    )
+    .toBe(1);
+  // Must render on one line (never vertically squeezed) with zero horizontal scroll
+  // and resolved semantic pill tokens (not transparent/initial).
+  const metrics = await widget.locator(".payments").evaluate((el) => {
+    const badgeEl = el.querySelector(".settled")!;
+    const badge = badgeEl.getBoundingClientRect();
+    const style = getComputedStyle(badgeEl);
+    return {
+      overflowX: el.scrollWidth - el.clientWidth,
+      badgeHeight: badge.height,
+      badgeWidth: badge.width,
+      badgeBg: style.backgroundColor,
+    };
+  });
+  expect(metrics.overflowX).toBeLessThanOrEqual(0);
+  expect(metrics.badgeHeight).toBeLessThan(32);
+  expect(metrics.badgeWidth).toBeGreaterThan(40);
+  expect(metrics.badgeBg).not.toBe("rgba(0, 0, 0, 0)");
+
+  // Live theme switch via setTheme() without iframe reload.
+  await page.evaluate(() =>
+    (
+      window as unknown as { widget: { setTheme: (t: string) => void } }
+    ).widget.setTheme("light"),
+  );
+  await expect(widget.locator("html")).not.toHaveClass(/dark/);
+  await expect(frame).toHaveCSS("color-scheme", "light");
+});
+
+test("Unknown routes show a 404 page instead of a blank screen", async ({
+  page,
+}) => {
+  await page.route("**/api/admin/v1/auth-status", (route) =>
+    route.fulfill({ json: { initial: false, live: true } }),
+  );
+  await page.goto("/does-not-exist");
+  await expect(
+    page.getByRole("heading", { name: "Page Not Found" }),
+  ).toBeVisible();
+  await expect(page.locator(".not-found-code")).toHaveText("404");
+  await page.getByRole("button", { name: "Go Home" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("heading", { name: "Sign In" })).toBeVisible();
+});

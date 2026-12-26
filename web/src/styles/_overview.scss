@@ -19,39 +19,65 @@ form.toolbar {
   min-width: 0;
   width: auto;
   max-width: 100%;
-  min-height: 36px;
-  border: 1px solid #ddd;
-  background: white;
-  border-radius: 8px;
-  padding: 6px 12px;
+  background: var(--surface-panel);
+}
+.toolbar > input[type="date"] {
+  flex: 0 0 auto;
 }
 .segments {
   border: 1px solid var(--color-border);
   border-radius: 10px;
-  background: var(--color-secondary);
+  background: var(--surface-subtle);
   padding: 3px;
-  gap: 1px;
+  gap: 2px;
   overflow: auto;
 }
 .segments button {
-  padding: 6px 12px;
+  padding: 5px 11px;
   font-size: 13px;
   white-space: nowrap;
   color: var(--color-muted-foreground);
   font-weight: 500;
   border-radius: 7px;
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out;
 }
 .segments [aria-pressed="true"],
-.segments [aria-selected="true"] {
-  background: white;
+.segments [aria-selected="true"],
+.segments [data-state="active"] {
+  background: var(--surface-panel);
   color: var(--color-foreground);
-  box-shadow: 0 1px 4px #0000001a;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
 }
 .metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
+  gap: 14px;
   margin: 0 0 18px;
+}
+.metrics .panel {
+  margin: 0;
+  gap: 8px;
+  color: var(--color-muted-foreground);
+  text-align: start;
+  align-content: start;
+  transition:
+    border-color 120ms ease-out,
+    background-color 120ms ease-out;
+}
+.metrics button.panel:hover {
+  border-color: var(--hairline-strong);
+  background: var(--surface-hover);
+}
+.metrics strong {
+  font-size: clamp(22px, 2vw, 29px);
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--color-foreground);
+  letter-spacing: -0.03em;
+  font-variant-numeric: normal;
+  overflow-wrap: anywhere;
 }
 .board {
   display: grid;
@@ -71,7 +97,7 @@ form.toolbar {
   gap: 0;
   align-content: start;
   > .pair {
-    padding: 16px 22px;
+    padding: 16px 20px;
   }
   .table-shell {
     margin: 0;
@@ -79,12 +105,11 @@ form.toolbar {
     border-radius: 0;
     box-shadow: none;
   }
-  // Below this width the rows stack and set their own padding.
   @media (min-width: 641px) {
     :is(th, td) {
       padding-inline: 14px;
       &:first-child {
-        padding-inline-start: 22px;
+        padding-inline-start: 20px;
       }
     }
   }
@@ -94,7 +119,6 @@ form.toolbar {
 .recent > .pair > [data-size="sm"] {
   margin-inline-end: -10px;
 }
-.metrics .panel,
 .widget {
   margin: 0;
   text-align: start;
@@ -102,49 +126,44 @@ form.toolbar {
   gap: 12px;
   align-content: start;
 }
-.metrics .panel {
-  padding: 19px;
-  gap: 8px;
-  color: var(--color-muted-foreground);
-}
-.metrics button:hover,
 .breakdown[aria-pressed="true"] {
   border-color: var(--color-chart);
-}
-.metrics strong {
-  font-size: clamp(20px, 2vw, 30px);
-  font-weight: 600;
-  color: var(--color-foreground);
-  letter-spacing: -0.04em;
-  overflow-wrap: anywhere;
+  background: var(--surface-hover);
 }
 .widget .pair {
-  min-height: 31px;
+  min-height: 30px;
   flex-wrap: wrap;
   text-align: start;
 }
 .widget button.pair:hover,
-.metric-row:hover,
-.breakdown:hover {
+.metric-row:hover {
   color: var(--color-chart);
 }
 .widget b {
-  font-weight: 550;
+  font-weight: 560;
 }
 .widget .coin,
 .net-label .coin {
-  width: 23px;
-  height: 23px;
-  min-width: 23px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
 }
 .metric-row {
   text-align: start;
   width: 100%;
-  min-height: 42px;
+  min-height: 40px;
+  padding: 4px 6px;
+  margin-inline: -6px;
+  border-radius: 8px;
   font-size: 13px;
+  transition: background-color 110ms ease-out;
+  &:hover {
+    background: var(--surface-hover);
+  }
 }
 .metric-row span:nth-child(2) {
   flex: 1;
+  min-width: 0;
 }
 .metric-row b {
   text-align: end;
@@ -153,25 +172,159 @@ form.toolbar {
 .network-scroll,
 .distribution {
   @include scroll-cue(y);
-  max-height: 255px;
+  max-height: 268px;
 }
 // Rows pad inward for their outline, so the list reaches past the panel edge.
 .distribution {
-  margin-inline: -10px;
+  margin-inline: -8px;
+  display: grid;
+  gap: 2px;
+}
+// CVD-validated segmented bar (20px tall, 2px surface gaps, 4px corners).
+.segmented-bar {
+  display: flex;
+  gap: 2px;
+  height: 20px;
+  width: 100%;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--surface-panel);
+  button {
+    position: relative;
+    height: 100%;
+    min-width: 6px;
+    border-radius: 3px;
+    transition: opacity 130ms ease-out;
+    &:hover {
+      opacity: 0.9;
+    }
+    &[data-dimmed="true"] {
+      opacity: 0.32;
+    }
+  }
 }
 .breakdown {
   width: 100%;
-  padding: 6px 9px;
+  padding: 7px 9px;
   text-align: start;
   border: 1px solid transparent;
   border-radius: 8px;
+  transition:
+    background-color 110ms ease-out,
+    border-color 110ms ease-out;
+  &:hover {
+    background: var(--surface-hover);
+  }
 }
-.breakdown progress {
-  display: block;
-  width: 100%;
-  height: 5px;
-  margin-bottom: 5px;
-  @include progress-bar(var(--color-chart));
+.breakdown-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  .breakdown-swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    flex: none;
+  }
+  .breakdown-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 530;
+    color: var(--color-foreground);
+  }
+  .breakdown-meta {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex: none;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+}
+.breakdown-sub {
+  margin-top: 3px;
+  padding-inline-start: 16px;
+  font-size: 12px;
+}
+.chart-tooltip {
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface-panel);
+  color: var(--color-foreground);
+  box-shadow: var(--shadow-elevated);
+  font-size: 12px;
+  min-width: 140px;
+  .tooltip-label {
+    font-weight: 600;
+    margin-bottom: 5px;
+    color: var(--color-foreground);
+  }
+  .tooltip-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    line-height: 1.6;
+    font-variant-numeric: tabular-nums;
+    span {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--color-muted-foreground);
+    }
+    i {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+    b {
+      color: var(--color-foreground);
+      font-weight: 600;
+    }
+  }
+}
+.chart-data-table {
+  max-height: 250px;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  table {
+    font-size: 12px;
+  }
+  th,
+  td {
+    padding: 7px 10px;
+  }
+}
+.view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--surface-subtle);
+  padding: 2px;
+  gap: 1px;
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    font-weight: 550;
+    color: var(--color-muted-foreground);
+    &[aria-pressed="true"] {
+      background: var(--surface-panel);
+      color: var(--color-foreground);
+      box-shadow: 0 1px 2px rgb(0 0 0 / 0.1);
+    }
+  }
 }
 .endpoint {
   display: inline-block;
@@ -182,9 +335,10 @@ form.toolbar {
 .attention {
   width: 100%;
   align-items: center;
-  margin-bottom: 18px;
+  margin-bottom: 14px;
+  transition: box-shadow 120ms ease-out;
   svg:last-child {
-    margin: 0 0 0 auto;
+    margin-inline-start: auto;
   }
   &:hover {
     box-shadow: inset 0 0 0 1px currentColor;
@@ -204,12 +358,12 @@ form.toolbar {
     display: inline-block;
     width: 8px;
     height: 8px;
-    margin-right: 6px;
+    margin-inline-end: 6px;
     border-radius: 2px;
     background: var(--color-chart-muted);
   }
   [data-series="paid"]::before {
-    background: var(--color-chart);
+    background: var(--viz-1);
   }
 }
 @media (max-width: 1100px) {
@@ -231,13 +385,12 @@ form.toolbar {
   .metrics .panel {
     padding: 14px;
   }
-  .metrics,
   .board,
   .side {
     gap: 10px;
   }
   .segments button {
-    padding: 6px 8px;
+    padding: 5px 8px;
   }
   .metric-row {
     flex-wrap: wrap;

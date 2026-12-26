@@ -80,10 +80,12 @@ export function PaymentPage({
   checkout,
   data,
   user,
+  openDashboard,
 }: {
   checkout: CheckoutState;
   data: Checkout;
   user?: User;
+  openDashboard?: () => void;
 }) {
   const { asset, switching, select, renew, changing, refresh } = checkout;
   const { order, quote, assets, slots } = data;
@@ -103,7 +105,7 @@ export function PaymentPage({
   const total = amount(order.amount, order.fiat);
   const headline = open && started ? received(order.paid, order.fiat) : total;
   return (
-    <Layout>
+    <Layout openDashboard={openDashboard}>
       <div className="pay-side">
         <Head title={order.name} testnet={!data.live}>
           <strong>
@@ -273,10 +275,10 @@ export function PaymentPage({
                 slots={slots}
                 state={
                   entry.accumulating ? (
-                    t("Accumulating")
+                    <span className="pending-state">{t("Accumulating")}</span>
                   ) : (
                     <span className="settled">
-                      <CheckCircle2 size={15} />
+                      <CheckCircle2 size={14} aria-hidden="true" />
                       {t("Confirmed")}
                     </span>
                   )

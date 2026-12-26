@@ -36,8 +36,17 @@ export function NetworkIcon({ chain }: { chain: number }) {
     seeds.network_icons[String(chain) as keyof typeof seeds.network_icons],
   );
   return (
-    <span className="coin">
+    <span className="coin" aria-hidden="true">
       {network ? <img alt="" src={network} /> : chainName(chain)[0]}
+    </span>
+  );
+}
+export function TokenIcon({ symbol }: { symbol: string }) {
+  const preset = seeds.assets.find((entry) => entry.symbol === symbol);
+  const token = image(preset?.token_icon ?? symbol);
+  return (
+    <span className="coin coin-token" aria-hidden="true">
+      {token ? <img alt="" src={token} /> : symbol[0]}
     </span>
   );
 }
@@ -52,7 +61,7 @@ export function Icon({ asset }: { asset: Pick<Asset, "symbol" | "chain"> }) {
   );
   const token = image(preset?.token_icon ?? asset.symbol);
   return (
-    <span className="coin">
+    <span className="coin" aria-hidden="true">
       {token ? <img alt="" src={token} /> : asset.symbol[0]}
       {network && <img className="network" alt="" src={network} />}
     </span>

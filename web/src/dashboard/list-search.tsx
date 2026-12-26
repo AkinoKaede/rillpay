@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
 
 export function ListSearch({
@@ -30,7 +31,7 @@ export function ListSearch({
         navigate(field.value);
       }}
     >
-      <input
+      <Input
         ref={input}
         type="search"
         name="search"

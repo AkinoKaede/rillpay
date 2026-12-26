@@ -7,7 +7,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::Path as FsPath,
     sync::{
-        Arc, LazyLock, OnceLock, PoisonError, RwLock,
+        Arc, LazyLock, PoisonError, RwLock,
         atomic::{AtomicBool, AtomicU64, AtomicUsize},
     },
 };
@@ -49,16 +49,6 @@ pub fn catalog_entry(id: i32) -> Option<&'static Network> {
     CATALOG.iter().find(|n| n.chain_id == id)
 }
 
-static ACTIVE: OnceLock<BTreeSet<i32>> = OnceLock::new();
-
-/// Whether this process serves a network, for code that has only a database handle.
-pub fn active(id: i32) -> bool {
-    ACTIVE.get().map_or_else(
-        || catalog_entry(id).is_some(),
-        |chains| chains.contains(&id),
-    )
-}
-
 /// An operator endpoint. The URL often contains an API key, so it has no Debug
 /// or Display form and must never reach a log line or an API response.
 pub struct Endpoint {
@@ -72,7 +62,7 @@ pub struct Endpoint {
 
 /// How the gateway uses an endpoint added in the dashboard. It can add a vote
 /// to a quorum, but a result always needs an imported or bundled provider too.
-pub(super) struct Managed {
+pub(crate) struct Managed {
     /// Carries the credential and only connects to public addresses.
     pub client: reqwest::Client,
     pub weight: u64,
@@ -92,7 +82,7 @@ impl Endpoint {
         })
     }
 
-    pub(super) fn managed(url: Url, managed: Managed) -> Arc<Self> {
+    pub(crate) fn managed(url: Url, managed: Managed) -> Arc<Self> {
         Arc::new(Self {
             url,
             health: super::providers::Health::default(),
@@ -141,12 +131,31 @@ impl Runtime {
     }
 
     /// Drop the entire worker (including sockets and in-flight backfills) on
-    /// shutdown. A restart always reloads the last committed scan cursor.
+    /// shutdown or disable. A restart always reloads the last committed scan cursor.
+    #[cfg(test)]
     pub(crate) async fn while_running<F: Future<Output = ()>>(&self, worker: impl Fn() -> F) {
+        let (_tx, stop) = tokio::sync::watch::channel(false);
+        self.while_running_until(stop, worker).await;
+    }
+
+    pub(crate) async fn while_running_until<F: Future<Output = ()>>(
+        &self,
+        mut stop: tokio::sync::watch::Receiver<bool>,
+        worker: impl Fn() -> F,
+    ) {
         let mut state = self.disabled.subscribe();
-        while state.wait_for(|disabled| !disabled).await.is_ok() {
+        while !*stop.borrow() {
+            let ready = tokio::select! {
+                biased;
+                _ = stop.changed() => return,
+                res = state.wait_for(|disabled| !disabled) => res.is_ok(),
+            };
+            if !ready {
+                return;
+            }
             tokio::select! {
                 biased;
+                _ = stop.changed() => return,
                 _ = state.changed() => (),
                 () = worker() => return,
             }
@@ -223,11 +232,6 @@ const SHARED: [&str; 4] = ["registry", "deployer", "factory", "executor"];
 impl Networks {
     pub fn get(&self, id: i32) -> Result<&Chain> {
         self.chains.get(&id).context("NETWORK_UNAVAILABLE")
-    }
-
-    /// Make these the networks that `active` reports. Called once at startup.
-    pub fn activate(&self) {
-        let _ = ACTIVE.set(self.chains.keys().copied().collect());
     }
 
     pub fn contains(&self, id: i32) -> bool {

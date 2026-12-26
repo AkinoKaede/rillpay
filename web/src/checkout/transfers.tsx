@@ -65,18 +65,26 @@ export function PendingRow({
       <TransferRow
         slots={slots}
         entry={entry}
-        state={t(
-          entry.confirmation_mode === "safe"
-            ? "Safe Block"
-            : "Waiting for Final Confirmation",
-        )}
+        state={
+          <span className="pending-state">
+            {t(
+              entry.confirmation_mode === "safe"
+                ? "Safe Block"
+                : "Waiting for Final Confirmation",
+            )}
+          </span>
+        }
       />
     );
   return (
     <TransferRow
       slots={slots}
       entry={entry}
-      state={Math.min(entry.confirmations, required) + " / " + required}
+      state={
+        <span className="pending-state">
+          {Math.min(entry.confirmations, required)} / {required}
+        </span>
+      }
     >
       <progress
         aria-label={t("Confirmations")}

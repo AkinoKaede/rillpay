@@ -274,12 +274,14 @@ async fn enqueue_all(app: &App) -> Result<()> {
 }
 // Fees and quiet windows also change without a new transfer. Multiple schedulers
 // coalesce into one outstanding evaluation, using the same worker as event-driven jobs.
-pub async fn schedule(app: App) {
-    loop {
+pub async fn schedule(app: App, mut stop: tokio::sync::watch::Receiver<bool>) {
+    while !*stop.borrow() {
         if let Err(err) = enqueue_all(&app).await {
-            tracing::warn!(%err,"Sweep scheduling delayed");
+            tracing::warn!(%err, "Sweep scheduling delayed");
         }
-        tokio::time::sleep(Duration::from_secs(30)).await;
+        if crate::shared::sleep_or_stop(Duration::from_secs(30), &mut stop).await {
+            break;
+        }
     }
 }
 

@@ -160,9 +160,15 @@ pub async fn exhausted(db: &impl ConnectionTrait, application_id: &str) -> Resul
 
 /// Page through an application's deliveries, including older events of one order.
 pub async fn history(db: &DatabaseConnection, application_id: &str, data: &Value) -> Result<Value> {
-    use sea_orm::{Condition, sea_query::extension::postgres::PgExpr};
+    use sea_orm::{Condition, PaginatorTrait, sea_query::extension::postgres::PgExpr};
     let search = data["search"].as_str().unwrap_or("").trim();
     ensure!(search.len() <= 128, "INVALID_INPUT");
+    let (requested_page, page_size) =
+        crate::http::overview::resolve_page(data["page"].as_u64(), data["page_size"].as_u64())?;
+    let mut base_count = queue::Entity::find()
+        .inner_join(outbox::Entity)
+        .filter(queue::Column::Consumer.eq("webhooks"))
+        .filter(outbox::Column::ApplicationId.eq(application_id));
     let mut query = queue::Entity::find()
         .find_also_related(outbox::Entity)
         .filter(queue::Column::Consumer.eq("webhooks"))
@@ -176,26 +182,51 @@ pub async fn history(db: &DatabaseConnection, application_id: &str, data: &Value
                     .eq(search),
             );
         }
-        query = query.filter(matches);
+        query = query.filter(matches.clone());
+        base_count = base_count.filter(matches);
     }
-    if let Some(state) = data["state"].as_str().filter(|s| !s.is_empty()) {
+    let state_filter = data["state"].as_str().filter(|s| !s.is_empty());
+    if let Some(state) = state_filter {
         ensure!(
             ["pending", "running", "retry", "succeeded", "dead"].contains(&state),
             "INVALID_INPUT"
         );
         query = query.filter(queue::Column::State.eq(state));
     }
+    let count_state = |state: &str| {
+        base_count
+            .clone()
+            .filter(queue::Column::State.eq(state))
+            .count(db)
+    };
+    let all = base_count.clone().count(db).await?;
+    let pending = count_state("pending").await?;
+    let running = count_state("running").await?;
+    let retry = count_state("retry").await?;
+    let succeeded = count_state("succeeded").await?;
+    let dead = count_state("dead").await?;
+    let total = match state_filter {
+        Some("pending") => pending,
+        Some("running") => running,
+        Some("retry") => retry,
+        Some("succeeded") => succeeded,
+        Some("dead") => dead,
+        _ => all,
+    };
+    let (page, pages, offset) = crate::http::overview::clamp_page(requested_page, page_size, total);
     if let Some(cursor) = data["cursor"].as_str().filter(|s| !s.is_empty()) {
         let before: i64 = cursor.parse().context("INVALID_CURSOR")?;
         query = query.filter(queue::Column::Id.lt(before));
+    } else if offset > 0 {
+        query = query.offset(offset);
     }
     let mut rows = query
         .order_by_desc(queue::Column::Id)
-        .limit(51)
+        .limit(page_size as u64 + 1)
         .all(db)
         .await?;
-    let more = rows.len() > 50;
-    rows.truncate(50);
+    let more = rows.len() > page_size;
+    rows.truncate(page_size);
     let next = rows
         .last()
         .filter(|_| more)
@@ -229,7 +260,19 @@ pub async fn history(db: &DatabaseConnection, application_id: &str, data: &Value
             }))
         })
         .collect();
-    Ok(json!({"deliveries":deliveries,"next":next}))
+    Ok(json!({
+        "deliveries": deliveries,
+        "next": next,
+        "pagination": crate::http::overview::page_meta(page, page_size, total, pages),
+        "counts": {
+            "all": all,
+            "pending": pending,
+            "running": running,
+            "retry": retry,
+            "succeeded": succeeded,
+            "dead": dead,
+        },
+    }))
 }
 
 pub async fn redeliver(

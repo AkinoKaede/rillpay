@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { useState, type ComponentProps, type ReactNode } from "react";
+import { Check, ChevronDown, Ellipsis } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -34,7 +34,7 @@ export function Menu({
             className="gap-3 py-2"
           >
             {label}
-            {active && <Check className="ml-auto" />}
+            {active && <Check className="ms-auto" />}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -42,10 +42,35 @@ export function Menu({
   );
 }
 
+export function RowMenu({
+  items,
+  disabled,
+}: {
+  items: ComponentProps<typeof Menu>["items"];
+  disabled?: boolean;
+}) {
+  return (
+    <Menu
+      trigger={
+        <Button
+          variant="ghost"
+          size="icon"
+          disabled={disabled}
+          aria-label={t("More")}
+        >
+          <Ellipsis />
+        </Button>
+      }
+      items={items}
+    />
+  );
+}
+
 type ChoiceOptions<T> = {
   options: T[];
   label?: string;
   format?: (value: T) => string;
+  icon?: (value: T) => ReactNode;
 };
 
 export function Choice<T extends string | number>({
@@ -54,6 +79,7 @@ export function Choice<T extends string | number>({
   onChange,
   label,
   format = (v) => t(String(v)),
+  icon,
   disabled,
 }: ChoiceOptions<T> & {
   value: T;
@@ -71,12 +97,22 @@ export function Choice<T extends string | number>({
           disabled={disabled}
           aria-label={label && labeled(label, text)}
         >
-          <span className="truncate">{text}</span>
+          <span className="flex min-w-0 items-center gap-2 truncate">
+            {icon?.(value)}
+            <span className="truncate">{text}</span>
+          </span>
           <ChevronDown />
         </Button>
       }
       items={options.map((v) => ({
-        label: format(v),
+        label: icon ? (
+          <span className="flex items-center gap-2">
+            {icon(v)}
+            <span>{format(v)}</span>
+          </span>
+        ) : (
+          format(v)
+        ),
         active: value === v,
         action: () => {
           if (v !== value) onChange(v);

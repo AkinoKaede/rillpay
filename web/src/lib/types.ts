@@ -121,11 +121,19 @@ export type ReviewPreview = {
   outcome?: string;
   accumulating?: boolean;
 };
+export type Pagination = {
+  page: number;
+  page_size: number;
+  total: number;
+  pages: number;
+};
 export type Dashboard = {
   applications: Application[];
   orders: Order[];
   /** Cursor of the next page of orders, or of payments when those are searched. */
   next: string | null;
+  pagination?: Pagination;
+  counts?: Record<string, number>;
   assets: (Asset & { preset: boolean })[];
   balances: {
     id: string;

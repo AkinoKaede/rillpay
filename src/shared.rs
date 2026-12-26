@@ -2,6 +2,22 @@ use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use rand::distributions::{Alphanumeric, DistString};
 use serde_json::Value;
+use std::time::Duration;
+
+/// Sleep for `duration`, waking immediately and returning `true` once shutdown is requested.
+pub async fn sleep_or_stop(
+    duration: Duration,
+    stop: &mut tokio::sync::watch::Receiver<bool>,
+) -> bool {
+    if *stop.borrow() {
+        return true;
+    }
+    tokio::select! {
+        biased;
+        changed = stop.changed() => changed.is_err() || *stop.borrow(),
+        () = tokio::time::sleep(duration) => *stop.borrow(),
+    }
+}
 
 const ID_SUFFIX_LEN: usize = 24;
 

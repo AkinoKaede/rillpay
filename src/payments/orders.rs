@@ -45,7 +45,11 @@ fn payment_expiry(value: &Value) -> Result<Option<DateTime<Utc>>> {
     Ok(Some(end))
 }
 
-async fn payment_options(db: &impl ConnectionTrait, request: &Value) -> Result<Option<Value>> {
+async fn payment_options(
+    db: &impl ConnectionTrait,
+    networks: Option<&crate::networks::Networks>,
+    request: &Value,
+) -> Result<Option<Value>> {
     if request.is_null() {
         return Ok(None);
     }
@@ -57,13 +61,13 @@ async fn payment_options(db: &impl ConnectionTrait, request: &Value) -> Result<O
         .limit(512)
         .all(db)
         .await?;
-    let accepting = settings::accepting(db).await?;
+    let accepting = settings::accepting(db, networks).await?;
     let mut ids = std::collections::BTreeSet::new();
     for option in choices {
         let chain = option["chain_id"].as_i64().context("INVALID_CHAIN")?;
         let token = code(field(option, "token")?)?;
         let mut matches = enabled.iter().filter(|a| {
-            hosted::connected(a)
+            hosted::connected(a, networks)
                 && accepting.contains(&a.chain)
                 && i64::from(a.chain) == chain
                 && a.symbol == token
@@ -119,6 +123,7 @@ pub async fn require_enabled(
 
 pub async fn require_token(
     db: &impl ConnectionTrait,
+    networks: Option<&crate::networks::Networks>,
     currency: &str,
     options: Option<&Value>,
 ) -> Result<()> {
@@ -132,11 +137,11 @@ pub async fn require_token(
         accepted = accepted.filter(assets::Column::Id.is_in(ids));
     }
     let accepted = accepted.limit(128).all(db).await?;
-    let accepting = settings::accepting(db).await?;
+    let accepting = settings::accepting(db, networks).await?;
     ensure!(
         accepted
             .iter()
-            .any(|a| hosted::connected(a) && accepting.contains(&a.chain)),
+            .any(|a| hosted::connected(a, networks) && accepting.contains(&a.chain)),
         "ASSET_DISABLED"
     );
     Ok(())
@@ -145,6 +150,7 @@ pub async fn require_token(
 pub async fn create(
     db: &sea_orm::DatabaseTransaction,
     origin: &str,
+    networks: Option<&crate::networks::Networks>,
     application_id: &str,
     d: &Value,
 ) -> Result<Value> {
@@ -185,9 +191,9 @@ pub async fn create(
         ensure!(amount > tolerance, "INVALID_AMOUNT");
         (amount, tolerance)
     };
-    let options = payment_options(db, &d["payment_options"]).await?;
+    let options = payment_options(db, networks, &d["payment_options"]).await?;
     if deposit && !mixed {
-        require_token(db, &currency, options.as_ref()).await?;
+        require_token(db, networks, &currency, options.as_ref()).await?;
     }
     let token = (!deposit).then(key);
     let expires_at = payment_expiry(&d["expires_at"])?;

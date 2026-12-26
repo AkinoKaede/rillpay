@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { locale, t } from "@/i18n";
-import { OrdersChart, type Point } from "./charts";
+import { OrdersChart, OrdersTable, type Point } from "./charts";
 import type { Summary } from "./types";
 import type { Go } from "./overview";
 
@@ -30,16 +31,39 @@ export function OrderStatistics({
   go: Go;
 }) {
   const { current } = data;
+  const [view, setView] = useState<"chart" | "table">("chart");
   return (
     <div className="panel widget">
       <div className="pair">
         <h3>{t("Orders")}</h3>
-        <small className="legend">
-          <span>{t("Orders")}</span>
-          <span data-series="paid">{t("Paid")}</span>
-        </small>
+        <div className="actions">
+          <small className="legend">
+            <span>{t("Orders")}</span>
+            <span data-series="paid">{t("Paid")}</span>
+          </small>
+          <div className="view-toggle" role="group" aria-label={t("View")}>
+            <button
+              type="button"
+              aria-pressed={view === "chart"}
+              onClick={() => setView("chart")}
+            >
+              {t("Chart")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={view === "table"}
+              onClick={() => setView("table")}
+            >
+              {t("Table")}
+            </button>
+          </div>
+        </div>
       </div>
-      <OrdersChart series={series} />
+      {view === "chart" ? (
+        <OrdersChart series={series} />
+      ) : (
+        <OrdersTable series={series} />
+      )}
       <div className="pair">
         {t("Active Addresses")}
         <b>{current.active}</b>

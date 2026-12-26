@@ -1,4 +1,4 @@
-use crate::{App, auth, field, hosted::payment, response};
+use crate::{App, auth, hosted::payment, response};
 use anyhow::{Result, ensure};
 use axum::{
     extract::{Path, State},
@@ -11,8 +11,14 @@ use axum::{
 use casbin::CoreApi;
 use futures_util::stream;
 use sea_orm::sqlx::postgres::PgListener;
-use std::{convert::Infallible, time::Duration};
-use tokio::sync::broadcast::error::RecvError;
+use std::{
+    convert::Infallible,
+    time::{Duration, Instant},
+};
+use tokio::sync::{broadcast::error::RecvError, watch};
+
+/// Minimum interval between repeated session re-validations on an open SSE stream.
+const AUTH_RECHECK_INTERVAL: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 pub struct Change(Option<String>, String);
@@ -30,21 +36,27 @@ pub async fn rpc_changed(app: &App) -> Result<()> {
         .await?;
     Ok(())
 }
-async fn forward(app: &App) -> Result<()> {
+async fn forward(app: &App, stop: &mut watch::Receiver<bool>) -> Result<()> {
     let mut listener = PgListener::connect_with(app.db.get_postgres_connection_pool()).await?;
     listener.listen("rillpay_changes").await?;
     loop {
-        let msg = listener.recv().await?;
+        let msg = tokio::select! {
+            biased;
+            _ = stop.changed() => return Ok(()),
+            msg = listener.recv() => msg?,
+        };
         let (application_id, aggregate) = serde_json::from_str(msg.payload())?;
         let _ = app.changes.send(Change(application_id, aggregate));
     }
 }
-pub async fn listen(app: App) {
-    loop {
-        if let Err(err) = forward(&app).await {
-            tracing::warn!(%err,"Change feed disconnected");
+pub async fn listen(app: App, mut stop: watch::Receiver<bool>) {
+    while !*stop.borrow() {
+        if let Err(err) = forward(&app, &mut stop).await {
+            tracing::warn!(%err, "Change feed disconnected");
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        if crate::shared::sleep_or_stop(Duration::from_secs(2), &mut stop).await {
+            break;
+        }
     }
 }
 
@@ -55,23 +67,24 @@ enum Scope {
     },
     /// The link was replaced, so its last event is out and the stream ends.
     Ended,
-    Application(String, HeaderMap),
+    Application {
+        id: String,
+        headers: HeaderMap,
+        checked_at: Instant,
+    },
 }
 
 async fn authorize(app: &App, headers: &HeaderMap, application_id: &str) -> Result<()> {
     let user = auth::user(app, headers).await?;
-    ensure!(
-        crate::shared::is_application_id(application_id),
-        "NOT_FOUND"
-    );
+    let application_id = crate::types::ApplicationId::parse(application_id)?;
     ensure!(
         app.policy.enforce((
-            field(&user, "role")?,
-            user["application_id"].as_str().unwrap_or(""),
-            application_id,
+            user.role.as_str(),
+            user.scope(),
+            application_id.as_str(),
             "overview"
         ))?,
-        "FORBIDDEN"
+        crate::ErrorCode::Forbidden
     );
     Ok(())
 }
@@ -90,7 +103,7 @@ fn subscribe(app: App, scope: Scope) -> Response {
                 Ok(Change(application_id, aggregate)) => match &scope {
                     Scope::Checkout { order, .. } => order == &aggregate,
                     Scope::Ended => false,
-                    Scope::Application(id, _) => {
+                    Scope::Application { id, .. } => {
                         if application_id.is_none() && aggregate == "rpc" {
                             event = "rpc";
                         }
@@ -101,10 +114,17 @@ fn subscribe(app: App, scope: Scope) -> Response {
             if !relevant {
                 continue;
             }
-            if let Scope::Application(id, headers) = &scope
-                && authorize(&app, headers, id).await.is_err()
+            if let Scope::Application {
+                id,
+                headers,
+                checked_at,
+            } = &mut scope
+                && checked_at.elapsed() >= AUTH_RECHECK_INTERVAL
             {
-                return None;
+                if authorize(&app, headers, id).await.is_err() {
+                    return None;
+                }
+                *checked_at = Instant::now();
             }
             if let Scope::Checkout { token, .. } = &scope
                 && !matches!(payment(&app, token).await, Ok(Some(_)))
@@ -142,7 +162,14 @@ pub async fn application(
     headers: HeaderMap,
 ) -> Response {
     match authorize(&app, &headers, &application_id).await {
-        Ok(()) => subscribe(app, Scope::Application(application_id, headers)),
+        Ok(()) => subscribe(
+            app,
+            Scope::Application {
+                id: application_id,
+                headers,
+                checked_at: Instant::now(),
+            },
+        ),
         Err(err) => response(Err(err)),
     }
 }

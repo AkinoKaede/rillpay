@@ -40,7 +40,15 @@ export function Lookup({ chain }: { chain: number }) {
           }
         }}
       >
-        <Field name="hash" label="Transaction ID" placeholder="0x" />
+        <Field
+          name="hash"
+          label="Transaction ID"
+          autoComplete="off"
+          maxLength={66}
+          spellCheck={false}
+          placeholder="0x…"
+          className="font-mono"
+        />
       </Submit>
       <div role="status" className="lookup">
         {replies.map((reply) => (

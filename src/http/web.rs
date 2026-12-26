@@ -2,8 +2,8 @@ use crate::App;
 use axum::{
     Router,
     extract::Path,
-    http::{StatusCode, header},
-    response::{Html, IntoResponse},
+    http::{HeaderMap, Method, StatusCode, Uri, header},
+    response::{Html, IntoResponse, Response},
     routing::get,
 };
 use include_dir::{Dir, include_dir};
@@ -21,11 +21,12 @@ pub fn router() -> Router<App> {
             get(|| async {
                 (
                     [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../../web/public/rillpay.js"),
+                    include_str!("../../web/dist/rillpay.js"),
                 )
             }),
         )
         .route("/assets/{*path}", get(asset))
+        .fallback(not_found)
 }
 
 async fn index() -> impl IntoResponse {
@@ -33,6 +34,28 @@ async fn index() -> impl IntoResponse {
         [(header::CACHE_CONTROL, "no-store")],
         Html(include_str!("../../web/dist/index.html")),
     )
+}
+
+async fn not_found(method: Method, uri: Uri, headers: HeaderMap) -> Response {
+    let path = uri.path();
+    let reserved = path.starts_with("/api/")
+        || path.starts_with("/assets/")
+        || path.starts_with("/openapi/")
+        || path == "/metrics"
+        || path == "/health";
+    let wants_html = headers
+        .get(header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|accept| accept.contains("text/html"));
+    if (method == Method::GET || method == Method::HEAD) && !reserved && wants_html {
+        return (
+            StatusCode::NOT_FOUND,
+            [(header::CACHE_CONTROL, "no-store")],
+            Html(include_str!("../../web/dist/index.html")),
+        )
+            .into_response();
+    }
+    StatusCode::NOT_FOUND.into_response()
 }
 
 async fn asset(Path(path): Path<String>) -> Result<impl IntoResponse, StatusCode> {

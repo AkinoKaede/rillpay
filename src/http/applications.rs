@@ -46,14 +46,17 @@ pub async fn catalog(State(app): State<App>, Path(op): Path<String>) -> Response
                 .all(&app.db)
                 .await
             {
-                Ok(mut rows) => match crate::blockchain::settings::accepting(&app.db).await {
-                    Ok(accepting) => {
-                        rows.retain(|row| accepting.contains(&row.chain));
-                        let active = crate::hosted::available_assets(&app, rows).await;
-                        Ok(Value::Array(active.iter().map(asset).collect()))
+                Ok(mut rows) => {
+                    match crate::blockchain::settings::accepting(&app.db, Some(&app.networks)).await
+                    {
+                        Ok(accepting) => {
+                            rows.retain(|row| accepting.contains(&row.chain));
+                            let active = crate::hosted::available_assets(&app, rows).await;
+                            Ok(Value::Array(active.iter().map(asset).collect()))
+                        }
+                        Err(error) => Err(error),
                     }
-                    Err(error) => Err(error),
-                },
+                }
                 Err(error) => Err(error.into()),
             }
         }
@@ -349,14 +352,22 @@ async fn process(
                 "reference": account.order_id,
                 "payment_options": account.payment_options,
             });
-            payments::orders::create(&tx, &app.origin, application_id, &input).await?
+            payments::orders::create(
+                &tx,
+                &app.origin,
+                Some(&app.networks),
+                application_id,
+                &input,
+            )
+            .await?
         }
         "payments" => {
             data["kind"] = json!("payment");
             data["reference"] = data["order_id"].clone();
             data["fiat"] = data["currency"].clone();
             field(&data, "reference")?;
-            payments::orders::create(&tx, &app.origin, application_id, &data).await?
+            payments::orders::create(&tx, &app.origin, Some(&app.networks), application_id, &data)
+                .await?
         }
         "payment-cancellations" => {
             let id = field(&data, "id")?;

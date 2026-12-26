@@ -5,12 +5,13 @@ html:has(.checkout:not(.embedded)) {
 // During iframe resizing, a transient vertical scrollbar must not change
 // the available width or trigger another layout breakpoint.
 html:has(.checkout.embedded, .deposit-widget) {
+  overflow-x: hidden;
   scrollbar-width: none;
 }
 .checkout {
   min-height: 100dvh;
   padding: 0 20px 48px;
-  background: var(--color-secondary);
+  background: var(--surface-canvas);
   header {
     max-width: 1060px;
     height: 84px;
@@ -24,10 +25,8 @@ html:has(.checkout.embedded, .deposit-widget) {
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: 22px;
-  background: white;
-  box-shadow:
-    0 12px 50px #0000000b,
-    0 2px 6px #00000006;
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-elevated);
   .pair {
     color: var(--color-muted-foreground);
     font-size: 13px;
@@ -111,67 +110,104 @@ html:has(.checkout.embedded, .deposit-widget) {
 // Amount and state on the first line, network and transaction ID on the second.
 .payments {
   display: grid;
-  gap: 18px;
+  gap: 8px;
   li {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    column-gap: 14px;
+    column-gap: 12px;
+    row-gap: 4px;
+    padding: 10px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 12px;
+    background: var(--surface-panel);
     font-size: 13px;
+    min-width: 0;
   }
   .coin {
     grid-row: span 2;
+    align-self: center;
   }
   b {
+    min-width: 0;
     font-size: 14px;
     font-weight: 560;
+    font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
     // Its value in the currency of the account, or why it is under review.
     span {
       display: inline-block;
       margin-inline-start: 8px;
       color: var(--color-muted-foreground);
-      font-size: 13px;
-      font-weight: 400;
+      font-size: 12.5px;
+      font-weight: 450;
     }
   }
   li > small {
+    min-width: 0;
     display: flex;
     flex-wrap: wrap;
-    column-gap: 10px;
+    align-items: baseline;
+    column-gap: 8px;
+    row-gap: 2px;
+    font-size: 12px;
+    color: var(--color-muted-foreground);
+    font-variant-numeric: tabular-nums;
   }
   .state,
   .tx {
     justify-self: end;
+    white-space: nowrap;
   }
   .state {
+    font-size: 12px;
     font-weight: 560;
-    max-width: 12em;
+    font-variant-numeric: tabular-nums;
     text-align: end;
-    text-wrap: balance;
+    flex-shrink: 0;
   }
   .settled,
-  .tx {
-    display: flex;
+  .review,
+  .pending-state {
+    display: inline-flex;
     align-items: center;
     gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    line-height: 1.4;
+    white-space: nowrap;
   }
   .settled {
     color: var(--color-success);
+    background: var(--color-success-surface);
   }
   .review {
     color: var(--color-warning);
+    background: var(--color-warning-surface);
+  }
+  .pending-state {
+    color: var(--color-muted-foreground);
+    background: var(--surface-subtle);
   }
   .tx {
-    // Lines the copy icon up with the text edge above it.
-    margin: -4px -8px -4px 0;
-    gap: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    font-size: 12px;
     color: var(--color-muted-foreground);
+    .addr {
+      gap: 2px;
+    }
+    button {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+    }
   }
   progress {
     grid-column: 1 / -1;
     height: 4px;
-    margin-top: 10px;
+    margin-top: 6px;
   }
 }
 // The exact amount to send, next to the address it goes to.
@@ -200,13 +236,14 @@ html:has(.checkout.embedded, .deposit-widget) {
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: 16px;
+  background: #fff;
 }
 .address {
   gap: 6px;
   padding: 11px 13px;
   border: 1px solid var(--color-border);
   border-radius: 10px;
-  background: var(--color-secondary);
+  background: var(--surface-subtle);
   code {
     flex: 1;
     font-size: 15px;
@@ -224,7 +261,7 @@ html:has(.checkout.embedded, .deposit-widget) {
     stroke-width: 1.6;
   }
   &[data-status="confirming"] > svg {
-    color: #737373;
+    color: var(--color-muted-foreground);
   }
   &[data-status="expired"] > svg {
     color: var(--color-warning);
@@ -330,12 +367,13 @@ body:has(.deposit-widget, .checkout.embedded) {
   }
   .history {
     grid-column: 1 / -1;
-    gap: 16px;
+    gap: 12px;
   }
   .history .payments {
     max-height: 380px;
     overflow-y: auto;
-    padding: 2px 8px 2px 2px;
+    overflow-x: hidden;
+    padding: 0;
   }
   .widget-choice,
   .pay-main > p {
@@ -353,6 +391,18 @@ body:has(.deposit-widget, .checkout.embedded) {
     border: 0;
     border-radius: 0;
     background: transparent;
+    // Translucent neutral tokens inherit the host card's exact tint (Mantine dark/light, zinc, slate, etc.).
+    --surface-panel: rgb(17 19 24 / 0.02);
+    --surface-subtle: rgb(17 19 24 / 0.045);
+    --surface-hover: rgb(17 19 24 / 0.055);
+    --surface-active: rgb(17 19 24 / 0.08);
+    --hairline: rgb(17 19 24 / 0.11);
+    --hairline-strong: rgb(17 19 24 / 0.22);
+    --color-background: var(--surface-panel);
+    --color-secondary: var(--surface-subtle);
+    --color-muted: var(--surface-subtle);
+    --color-accent: var(--surface-hover);
+    --color-border: var(--hairline);
     .widget-options {
       padding-top: 2px;
     }
@@ -363,9 +413,39 @@ body:has(.deposit-widget, .checkout.embedded) {
       padding-inline: 2px;
     }
     .history {
-      padding-bottom: 0;
+      padding-bottom: 4px;
     }
   }
+}
+:root.dark .pay-card[data-inline] {
+  --surface-panel: rgb(255 255 255 / 0.035);
+  --surface-subtle: rgb(255 255 255 / 0.06);
+  --surface-hover: rgb(255 255 255 / 0.085);
+  --surface-active: rgb(255 255 255 / 0.11);
+  --hairline: rgb(255 255 255 / 0.11);
+  --hairline-strong: rgb(255 255 255 / 0.22);
+  --input-border: rgb(255 255 255 / 0.16);
+  --ink-primary: #f3f4f6;
+  --ink-secondary: #d4d7dd;
+  --ink-muted: #a1a8b5;
+  --color-background: var(--surface-panel);
+  --color-foreground: var(--ink-primary);
+  --color-secondary: var(--surface-subtle);
+  --color-secondary-foreground: var(--ink-secondary);
+  --color-muted: var(--surface-subtle);
+  --color-muted-foreground: var(--ink-muted);
+  --color-accent: var(--surface-hover);
+  --color-accent-foreground: var(--ink-primary);
+  --color-border: var(--hairline);
+  --color-input: var(--input-border);
+  --color-success: #5ce1b8;
+  --color-success-surface: rgb(52 211 153 / 0.15);
+  --color-warning: #f5be5b;
+  --color-warning-surface: rgb(245 190 91 / 0.15);
+  --color-info: #94c6ff;
+  --color-info-surface: rgb(148 198 255 / 0.15);
+  --color-danger: #ffa3ae;
+  --color-danger-surface: rgb(255 163 174 / 0.15);
 }
 // The first row anchors the selectors. Only the rows below them grow as
 // transfers arrive. On phones the same DOM order puts history last.
@@ -434,6 +514,26 @@ body:has(.deposit-widget, .checkout.embedded) {
     min-height: calc(660px + 2 * var(--inset));
   }
 }
+@container (max-width: 520px) {
+  .pay-card {
+    .history .payments {
+      li {
+        row-gap: 4px;
+        column-gap: 10px;
+      }
+      .coin {
+        grid-row: span 3;
+        align-self: start;
+        margin-top: 2px;
+      }
+      small,
+      .tx {
+        grid-column: 2 / -1;
+        justify-self: start;
+      }
+    }
+  }
+}
 @container (max-width: 480px) {
   .pay-card {
     .pay-head {
@@ -444,24 +544,6 @@ body:has(.deposit-widget, .checkout.embedded) {
     }
     .pair {
       flex-wrap: wrap;
-    }
-    .history .payments {
-      li {
-        row-gap: 3px;
-        column-gap: 8px;
-      }
-      .coin {
-        grid-row: span 3;
-        align-self: start;
-      }
-      small,
-      .tx {
-        grid-column: 2/-1;
-        justify-self: start;
-      }
-      .tx {
-        margin: -4px 0 -4px -8px;
-      }
     }
   }
 }

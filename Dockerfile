@@ -18,7 +18,6 @@ COPY Cargo.toml Cargo.lock ./
 COPY src/ src/
 COPY resources/ resources/
 COPY contracts/releases/ contracts/releases/
-COPY web/public/ web/public/
 COPY --from=frontend /src/web/dist web/dist/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \

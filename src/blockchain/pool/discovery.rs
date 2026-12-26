@@ -112,13 +112,13 @@ async fn import(app: &App, net: &Network, catalog: &Value) -> Result<Value> {
     Ok(json!({"count":added}))
 }
 
-pub(super) async fn refresh(app: &App, id: i32) -> Result<Value> {
+pub(crate) async fn refresh(app: &App, id: i32) -> Result<Value> {
     let net = catalog_entry(id).context("INVALID_CHAIN")?;
     import(app, net, &chainlist(app).await.unwrap_or_default()).await
 }
 
-pub async fn worker(app: App) {
-    loop {
+pub async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool>) {
+    while !*stop.borrow() {
         use chains::Column as C;
         if let Ok(rows) = chains::Entity::find()
             .filter(C::Monitoring.eq(true))
@@ -146,6 +146,8 @@ pub async fn worker(app: App) {
                 })
                 .await;
         }
-        tokio::time::sleep(Duration::from_secs(30)).await;
+        if crate::shared::sleep_or_stop(Duration::from_secs(30), &mut stop).await {
+            break;
+        }
     }
 }

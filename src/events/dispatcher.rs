@@ -36,18 +36,20 @@ pub async fn dispatch(db: &DatabaseConnection) -> Result<bool> {
         .into_iter()
         .map(|event| (event.id, event))
         .collect();
+    let auto_sweep = config::Entity::find_by_id(true)
+        .filter(config::Column::AutoSweep.eq(true))
+        .exists(&tx)
+        .await?;
     for row in &pending {
         // The outbox row references its event, so the event always exists.
         let Some(event) = events.remove(&row.event_id) else {
             continue;
         };
-        if matches!(
-            event.kind.as_str(),
-            "balance.changed" | "sweeps.settings_changed" | "rate.updated"
-        ) && config::Entity::find_by_id(true)
-            .filter(config::Column::AutoSweep.eq(true))
-            .exists(&tx)
-            .await?
+        if auto_sweep
+            && matches!(
+                event.kind.as_str(),
+                "balance.changed" | "sweeps.settings_changed" | "rate.updated"
+            )
         {
             jobs::enqueue(&tx, "sweeps", Some(event.id), "*").await?;
         }
@@ -63,17 +65,17 @@ pub async fn dispatch(db: &DatabaseConnection) -> Result<bool> {
     Ok(pending.len() == BATCH)
 }
 
-pub async fn run(app: App) {
-    loop {
+pub async fn run(app: App, mut stop: tokio::sync::watch::Receiver<bool>) {
+    while !*stop.borrow() {
         let busy = dispatch(&app.db).await.unwrap_or_else(|err| {
-            tracing::error!(%err,"Event dispatch delayed");
+            tracing::error!(%err, "Event dispatch delayed");
             false
         });
         if let Err(err) = streams::publish(&app).await {
-            tracing::warn!(%err,"Queue wake-up delayed");
+            tracing::warn!(%err, "Queue wake-up delayed");
         }
-        if !busy {
-            tokio::time::sleep(Duration::from_millis(300)).await;
+        if !busy && crate::shared::sleep_or_stop(Duration::from_millis(300), &mut stop).await {
+            break;
         }
     }
 }

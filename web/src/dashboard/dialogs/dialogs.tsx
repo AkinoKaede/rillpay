@@ -2,6 +2,14 @@ import { Copy } from "@/components/address";
 import { Field, Submit } from "@/components/form";
 import { Confirm, Modal } from "@/components/modal";
 import { t } from "@/i18n";
+import { report } from "@/lib/errors";
+import {
+  CURRENCY_PATTERN,
+  DECIMAL_PATTERN,
+  NON_BLANK_PATTERN,
+  normalizeCode,
+  normalizeDecimal,
+} from "@/lib/validation";
 import type { Act } from "../act";
 import { AssetForm } from "./asset-form";
 import { InviteForm } from "./invite-form";
@@ -27,11 +35,21 @@ export function AdminDialog({
   application,
   show,
 }: Props) {
+  const close = () => show("");
   return (
-    <Modal title={modal} close={() => show("")}>
+    <Modal title={modal} close={close}>
       {modal === "Add Application" && (
-        <Submit label="Create" action={(d) => act("applications", d)}>
-          <Field name="name" label="Name" />
+        <Submit
+          label="Create"
+          close={close}
+          action={(d) => act("applications", { name: d.name.trim() })}
+        >
+          <Field
+            name="name"
+            label="Name"
+            maxLength={64}
+            pattern={NON_BLANK_PATTERN}
+          />
         </Submit>
       )}
       {modal === "Add Asset" && (
@@ -39,13 +57,18 @@ export function AdminDialog({
           act={act}
           networks={networks}
           initial={Number(result.chain) || networks[0]}
+          close={close}
         />
       )}
       {modal === "Edit Minimum Deposit" && (
         <Submit
           label="Save"
+          close={close}
           action={(d) =>
-            act("asset-minimum", { id: result.id, amount: d.amount || "0" })
+            act("asset-minimum", {
+              id: result.id,
+              amount: normalizeDecimal(d.amount) || "0",
+            })
           }
         >
           <div className="pair">
@@ -57,6 +80,9 @@ export function AdminDialog({
             label="Minimum Deposit"
             initial={result.amount}
             required={false}
+            inputMode="decimal"
+            maxLength={60}
+            pattern={DECIMAL_PATTERN}
             placeholder="0"
           />
         </Submit>
@@ -138,11 +164,40 @@ export function AdminDialog({
         </Confirm>
       )}
       {["Add Rate", "Edit Rate", "Set Fixed Rate"].includes(modal) && (
-        <Submit label="Save" action={(d) => act("rate", { ...result, ...d })}>
+        <Submit
+          label="Save"
+          close={close}
+          action={async (d) => {
+            const fiat = normalizeCode(d.fiat ?? result.fiat);
+            const coin = normalizeCode(d.coin ?? result.coin);
+            const rate = normalizeDecimal(d.rate);
+            if (fiat === coin || !(Number(rate) > 0)) {
+              report(Error("INVALID_INPUT"));
+              return;
+            }
+            await act("rate", { ...result, fiat, coin, rate });
+          }}
+        >
           {modal === "Add Rate" ? (
             <div className="split">
-              <Field name="fiat" label="Currency" initial={result.fiat} />
-              <Field name="coin" label="Asset" placeholder="USDC" />
+              <Field
+                name="fiat"
+                label="Currency"
+                initial={result.fiat}
+                maxLength={12}
+                pattern={CURRENCY_PATTERN}
+                spellCheck={false}
+                className="uppercase"
+              />
+              <Field
+                name="coin"
+                label="Asset"
+                placeholder="USDC"
+                maxLength={12}
+                pattern={CURRENCY_PATTERN}
+                spellCheck={false}
+                className="uppercase"
+              />
             </div>
           ) : (
             <div className="pair">
@@ -155,6 +210,9 @@ export function AdminDialog({
             name="rate"
             label="Asset Units per Fiat Unit"
             initial={result.rate}
+            inputMode="decimal"
+            maxLength={60}
+            pattern={DECIMAL_PATTERN}
             placeholder="1"
           />
         </Submit>
@@ -218,7 +276,9 @@ export function AdminDialog({
             </div>
           </div>
         ))}
-      {modal === "Invite" && <InviteForm act={act} application={application} />}
+      {modal === "Invite" && (
+        <InviteForm act={act} application={application} close={close} />
+      )}
     </Modal>
   );
 }

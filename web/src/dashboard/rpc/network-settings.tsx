@@ -19,7 +19,9 @@ export function NetworkSettings({
       <section className="panel">
         <h3>{t("General")}</h3>
         <Submit
+          key={`${network.chain}:${network.display_name ?? ""}:${network.poll_interval_ms ?? ""}`}
           label="Save"
+          disabled={busy}
           action={({ display_name, poll_interval_ms }) =>
             act("network", {
               // An empty field goes back to the default.
@@ -51,6 +53,7 @@ export function NetworkSettings({
               required={false}
               min={900}
               max={60000}
+              step={1}
               initial={String(network.poll_interval_ms ?? "")}
               placeholder={String(network.default_poll_interval_ms)}
             />
@@ -65,6 +68,7 @@ export function NetworkSettings({
       <section className="panel">
         <h3>{t("Confirmations")}</h3>
         <ConfirmationSettings
+          key={`${network.chain}:${network.mode}:${network.depth}`}
           network={network}
           busy={busy}
           save={(values) => act("confirmations", values)}

@@ -231,10 +231,12 @@ pub async fn balances(app: &App, d: &Value) -> Result<Value> {
             .collect(),
     ))
 }
-pub async fn worker(app: App) {
-    loop {
+pub async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool>) {
+    while !*stop.borrow() {
         refresh(&app, false).await;
-        tokio::time::sleep(Duration::from_secs(5)).await;
+        if crate::shared::sleep_or_stop(Duration::from_secs(5), &mut stop).await {
+            break;
+        }
     }
 }
 

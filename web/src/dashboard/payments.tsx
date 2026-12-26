@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Webhook } from "lucide-react";
 import { Address } from "@/components/address";
-import { chainName } from "@/components/asset-icon";
+import { chainName, NetworkIcon } from "@/components/asset-icon";
 import { Badge, Table } from "@/components/table";
 import { Button } from "@/components/ui/button";
 import { date, t } from "@/i18n";
@@ -9,7 +9,7 @@ import { reviewReasons } from "@/lib/review-reasons";
 import type { Dashboard } from "@/lib/types";
 import { assetLabel } from "./asset-label";
 import { OrderLink } from "./order-link";
-import { Pager } from "./pager";
+import { Pagination } from "./pagination";
 import { PaymentReview } from "./payment-review";
 
 export function Payments({
@@ -17,8 +17,10 @@ export function Payments({
   canReview,
   applicationId,
   cursor,
+  busy,
   filtered,
   paginate,
+  onPage,
   openOrder,
   openWebhooks,
 }: {
@@ -26,8 +28,10 @@ export function Payments({
   canReview: boolean;
   applicationId: string;
   cursor: string;
+  busy?: boolean;
   filtered: boolean;
   paginate: (cursor: string) => void;
+  onPage: (page: number) => void;
   openOrder: (id: string) => void;
   openWebhooks?: (tx: string) => void;
 }) {
@@ -60,7 +64,14 @@ export function Payments({
               <OrderLink id={v.order_id} open={openOrder} />
             </td>
             <td data-label={t("Asset")}>
-              {v.asset ? assetLabel(data, v.asset) : chainName(v.chain)}
+              {v.asset ? (
+                assetLabel(data, v.asset)
+              ) : (
+                <span className="asset-inline">
+                  <NetworkIcon chain={v.chain} />
+                  <span>{chainName(v.chain)}</span>
+                </span>
+              )}
               {v.contract && (
                 <small>
                   <Address value={v.contract} />
@@ -113,7 +124,15 @@ export function Payments({
           </tr>
         ))}
       </Table>
-      <Pager {...{ cursor, paginate }} next={data.next} />
+      <Pagination
+        pagination={data.pagination}
+        itemCount={data.transfers.length}
+        cursor={cursor}
+        next={data.next}
+        busy={busy}
+        onPage={onPage}
+        onCursor={paginate}
+      />
       {selected && (canReview || selected.resolution) && (
         <PaymentReview
           {...{ applicationId, data }}

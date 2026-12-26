@@ -276,46 +276,47 @@ export function DepositContent({
           </div>
         )}
       </div>
-      <div className="history summary">
+      <div className="history summary" aria-live="polite">
         <h3>{t("Recents")}</h3>
-        {!pending.length && !recent_transactions.length && (
+        {pending.length + recent_transactions.length === 0 ? (
           <p>{t("No Payments Yet")}</p>
-        )}
-        <ul className="payments" aria-live="polite">
-          {pending.map((entry) => (
-            <PendingRow
-              slots={data.slots}
-              key={transferKey(entry)}
-              entry={entry}
-            />
-          ))}
-          {recent_transactions.map((entry) => {
-            const review = entry.status === "review";
-            const state = review ? (
-              <span className="review">{t("Review")}</span>
-            ) : entry.credit_id ? (
-              <span className="settled">
-                <CircleCheck size={15} />
-                {t("Credited")}
-              </span>
-            ) : (
-              t("Accumulating")
-            );
-            return (
-              <TransferRow
+        ) : (
+          <ul className="payments">
+            {pending.map((entry) => (
+              <PendingRow
                 slots={data.slots}
                 key={transferKey(entry)}
                 entry={entry}
-                state={state}
-                note={
-                  entry.value && entry.token !== currency
-                    ? received(entry.value, currency)
-                    : undefined
-                }
               />
-            );
-          })}
-        </ul>
+            ))}
+            {recent_transactions.map((entry) => {
+              const review = entry.status === "review";
+              const state = review ? (
+                <span className="review">{t("Review")}</span>
+              ) : entry.credit_id ? (
+                <span className="settled">
+                  <CircleCheck size={14} aria-hidden="true" />
+                  {t("Credited")}
+                </span>
+              ) : (
+                <span className="pending-state">{t("Accumulating")}</span>
+              );
+              return (
+                <TransferRow
+                  slots={data.slots}
+                  key={transferKey(entry)}
+                  entry={entry}
+                  state={state}
+                  note={
+                    entry.value && entry.token !== currency
+                      ? received(entry.value, currency)
+                      : undefined
+                  }
+                />
+              );
+            })}
+          </ul>
+        )}
       </div>
     </section>
   );

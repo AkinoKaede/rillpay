@@ -10,31 +10,40 @@ use anyhow::{Context, Result, ensure};
 use bigdecimal::BigDecimal;
 use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::{
-    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
     sea_query::{Expr, ExprTrait},
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-const PAGE: usize = 50;
-
 /// Issued deposit addresses, newest account first, then in the order they were added.
 pub async fn list(app: &App, application_id: &str, d: &Value) -> Result<Value> {
     let db = &app.db;
+    let search = d["search"].as_str().unwrap_or("").trim();
+    ensure!(search.len() <= 128, "INVALID_INPUT");
+    let (requested_page, page_size) =
+        super::overview::resolve_page(d["page"].as_u64(), d["page_size"].as_u64())?;
+
     let deposits = || {
         receivers::Entity::find()
             .find_also_related(orders::Entity)
             .filter(orders::Column::ApplicationId.eq(application_id))
             .filter(orders::Column::Kind.eq("deposit"))
     };
+    let mut count_query = receivers::Entity::find()
+        .inner_join(orders::Entity)
+        .filter(orders::Column::ApplicationId.eq(application_id))
+        .filter(orders::Column::Kind.eq("deposit"));
     let mut query = deposits();
-    let search = d["search"].as_str().unwrap_or("").trim();
-    ensure!(search.len() <= 128, "INVALID_INPUT");
     if let Ok(address) = search.parse::<Address>() {
         query = query.filter(receivers::Column::Address.eq(address));
+        count_query = count_query.filter(receivers::Column::Address.eq(address));
     } else if !search.is_empty() {
         query = query.filter(super::overview::order_matches(search));
+        count_query = count_query.filter(super::overview::order_matches(search));
     }
+    let total = count_query.count(db).await?;
+    let (page, pages, offset) = super::overview::clamp_page(requested_page, page_size, total);
     if let Some(cursor) = d["cursor"].as_str().filter(|s| !s.is_empty()) {
         let cursor = cursor.parse::<Address>().ok().context("INVALID_CURSOR")?;
         let (last, order) = deposits()
@@ -61,16 +70,18 @@ pub async fn list(app: &App, application_id: &str, d: &Value) -> Result<Value> {
                         .add(receivers::Column::Slot.gt(last.slot)),
                 ),
         );
+    } else if offset > 0 {
+        query = query.offset(offset);
     }
     let mut rows = query
         .order_by_desc(orders::Column::Created)
         .order_by_desc(orders::Column::Id)
         .order_by_asc(receivers::Column::Slot)
-        .limit(PAGE as u64 + 1)
+        .limit(page_size as u64 + 1)
         .all(db)
         .await?;
-    let more = rows.len() > PAGE;
-    rows.truncate(PAGE);
+    let more = rows.len() > page_size;
+    rows.truncate(page_size);
     let next = rows.last().filter(|_| more).map(|(r, _)| r.address);
     let addresses: Vec<_> = rows.iter().map(|(r, _)| r.address).collect();
 
@@ -134,5 +145,9 @@ pub async fn list(app: &App, application_id: &str, d: &Value) -> Result<Value> {
             "assets":assets.remove(&receiver.address).unwrap_or_default()
         }));
     }
-    Ok(json!({"addresses":result,"next":next}))
+    Ok(json!({
+        "addresses": result,
+        "next": next,
+        "pagination": super::overview::page_meta(page, page_size, total, pages),
+    }))
 }

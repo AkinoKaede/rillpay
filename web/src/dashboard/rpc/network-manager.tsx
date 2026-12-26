@@ -5,12 +5,14 @@ import { Tabs } from "radix-ui";
 import { toast } from "sonner";
 import { Copy } from "@/components/address";
 import { chainName, NetworkIcon } from "@/components/asset-icon";
+import { DetailList, DetailRow } from "@/components/details";
+import { ErrorState } from "@/components/error-state";
 import { LoadingRows } from "@/components/loading";
 import { Choice } from "@/components/menu";
 import { Confirm, Modal } from "@/components/modal";
 import { Badge } from "@/components/table";
 import { Button } from "@/components/ui/button";
-import { date, labeled, t } from "@/i18n";
+import { date, t } from "@/i18n";
 import { api } from "@/lib/api";
 import { explain } from "@/lib/errors";
 import { chainState, lag, successRate } from "../network-status";
@@ -91,10 +93,7 @@ export function NetworkManager({
   const data = query.data;
   if (!data)
     return query.error ? (
-      <div className="empty">
-        <span role="alert">{explain(query.error)}</span>
-        <Button onClick={() => query.refetch()}>{t("Retry")}</Button>
-      </div>
+      <ErrorState error={query.error} retry={() => query.refetch()} />
     ) : (
       <LoadingRows />
     );
@@ -165,10 +164,10 @@ export function NetworkManager({
           </Button>
           <Button
             variant="outline"
-            disabled={busy}
+            disabled={busy || query.isFetching}
             onClick={() => query.refetch()}
           >
-            <RefreshCw />
+            <RefreshCw className={query.isFetching ? "animate-spin" : ""} />
             {t("Refresh")}
           </Button>
         </div>
@@ -312,7 +311,11 @@ export function NetworkManager({
               </p>
             </Confirm>
           ) : modal === "Host Blocklist" ? (
-            <HostBlocklist hosts={data.blocked_hosts} act={act} />
+            <HostBlocklist
+              hosts={data.blocked_hosts}
+              act={act}
+              close={() => show("")}
+            />
           ) : modal === "Lookup" ? (
             <Lookup chain={network.chain} />
           ) : modal === "Delete" && selected ? (
@@ -336,42 +339,44 @@ export function NetworkManager({
                 {/* The shown address is not the real one when it hides a key. */}
                 {!selected.hidden_key && <Copy text={selected.url} />}
               </code>
-              <div>
-                {selected.provider} ({protocol(selected)})
-              </div>
-              <p>{labeled("Role", t(roleLabels[selected.role]))}</p>
-              <p>
-                {labeled(
-                  "Capability",
-                  selected.capabilities
-                    .map((name) => t(title(name)))
-                    .join(" / ") || "—",
-                )}
-              </p>
-              <p>
-                {labeled(
-                  "Updated",
-                  selected.checked ? date(selected.checked) : "—",
-                )}
-              </p>
-              <p>
-                {labeled("Failures", selected.failures)} {selected.error}
-              </p>
-              <p>
-                {labeled(
-                  "Last Success",
-                  selected.last_ok ? date(selected.last_ok) : "—",
-                )}
-              </p>
-              <p>
-                {labeled(
-                  "Next Check",
-                  selected.retry_at ? date(selected.retry_at) : "—",
-                )}
-              </p>
+              <DetailList className="border-t pt-3">
+                {[
+                  ["Provider", `${selected.provider} (${protocol(selected)})`],
+                  ["Role", t(roleLabels[selected.role])],
+                  [
+                    "Capability",
+                    selected.capabilities
+                      .map((name) => t(title(name)))
+                      .join(" / ") || "—",
+                  ],
+                  ["Updated", selected.checked ? date(selected.checked) : "—"],
+                  [
+                    "Failures",
+                    selected.error
+                      ? `${selected.failures} (${selected.error})`
+                      : String(selected.failures),
+                  ],
+                  [
+                    "Last Success",
+                    selected.last_ok ? date(selected.last_ok) : "—",
+                  ],
+                  [
+                    "Next Check",
+                    selected.retry_at ? date(selected.retry_at) : "—",
+                  ],
+                ].map(([label, value]) => (
+                  <DetailRow key={label} label={label}>
+                    {value}
+                  </DetailRow>
+                ))}
+              </DetailList>
             </>
           ) : (
-            <EndpointForm {...{ network, selected, busy, act }} />
+            <EndpointForm
+              key={selected?.id ?? "new"}
+              {...{ network, selected, busy, act }}
+              close={() => show("")}
+            />
           )}
         </Modal>
       )}

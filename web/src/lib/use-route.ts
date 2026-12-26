@@ -32,6 +32,7 @@ export type Route = {
   filter: DetailFilter;
   search: string;
   cursor: string;
+  pageNumber: number;
   /** The network open on the Networks page. */
   chain?: number;
 };
@@ -51,12 +52,15 @@ function read(): Route {
     if (value && !(dated && Number.isNaN(Date.parse(value))))
       filter[key] = value;
   }
+  const rawPage = Number(query.get("p"));
+  const pageNumber = Number.isInteger(rawPage) && rawPage > 1 ? rawPage : 1;
   return {
     page,
     tab: tabs[page]?.includes(tab) ? tab : "pending",
     filter,
     search: query.get("search")?.trim() ?? "",
     cursor: query.get("cursor") ?? "",
+    pageNumber,
     chain: Number(query.get("chain")) || undefined,
   };
 }
@@ -76,6 +80,7 @@ export function useRoute() {
       filter,
       search,
       cursor,
+      pageNumber,
       chain,
     }: Pick<Route, "page"> & Partial<Omit<Route, "page">>) => {
       const query = new URLSearchParams();
@@ -85,6 +90,7 @@ export function useRoute() {
         if (value) query.set(key, value);
       if (search) query.set("search", search);
       if (cursor) query.set("cursor", cursor);
+      else if (pageNumber && pageNumber > 1) query.set("p", String(pageNumber));
       if (chain) query.set("chain", String(chain));
       history.pushState(null, "", query.size ? `/?${query.toString()}` : "/");
       setRoute(read());

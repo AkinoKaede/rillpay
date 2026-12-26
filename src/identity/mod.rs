@@ -160,20 +160,32 @@ fn session(headers: &HeaderMap) -> Result<String> {
         .context("UNAUTHORIZED")?;
     Ok(format!("session:{token}"))
 }
-pub async fn user(app: &App, headers: &HeaderMap) -> Result<Value> {
+pub async fn user(app: &App, headers: &HeaderMap) -> Result<crate::types::AuthUser> {
     let saved: Option<String> = app.auth.clone().get(session(headers)?).await?;
-    let saved: Value = serde_json::from_str(&saved.context("UNAUTHORIZED")?)
+    let saved: Value = serde_json::from_str(&saved.context(crate::ErrorCode::Unauthorized)?)
         .ok()
-        .context("UNAUTHORIZED")?;
-    let entry = users::Entity::find_by_id(saved["name"].as_str().context("UNAUTHORIZED")?)
-        .one(&app.db)
-        .await?
-        .context("UNAUTHORIZED")?;
+        .context(crate::ErrorCode::Unauthorized)?;
+    let entry = users::Entity::find_by_id(
+        saved["name"]
+            .as_str()
+            .context(crate::ErrorCode::Unauthorized)?,
+    )
+    .one(&app.db)
+    .await?
+    .context(crate::ErrorCode::Unauthorized)?;
     ensure!(
         saved["record"] == fingerprint(&entry.record),
-        "UNAUTHORIZED"
+        crate::ErrorCode::Unauthorized
     );
-    Ok(json!({"name":entry.name,"role":entry.role,"application_id":entry.application_id}))
+    let role = entry
+        .role
+        .parse::<crate::types::Role>()
+        .map_err(|_| crate::ErrorCode::Unauthorized)?;
+    Ok(crate::types::AuthUser {
+        name: entry.name,
+        role,
+        application_id: entry.application_id,
+    })
 }
 pub fn respond(mut result: Result<Value>) -> Response {
     let token = result
@@ -272,7 +284,10 @@ pub async fn handle(
             "auth-security" | "auth-remove-passkey" | "auth-password" | "auth-password-finish"
         )
     {
-        ensure!(user(app, headers).await?["name"] == name, "FORBIDDEN");
+        ensure!(
+            user(app, headers).await?.name == name,
+            crate::ErrorCode::Forbidden
+        );
     }
     let mut record = account["record"].as_str().map(str::to_owned);
     let decode =

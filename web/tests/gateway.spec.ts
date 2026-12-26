@@ -1596,14 +1596,16 @@ test("A shared receiver credits each transfer once across network and address ch
 
     await page.goto("/?page=payments");
     await button("Next").click();
-    await expect(page).toHaveURL(/cursor=/);
-    await button("Latest").click();
-    await expect(page).not.toHaveURL(/cursor=/);
-    await button("Status: Any Status").click();
-    await page.getByRole("menuitem", { name: "Review" }).click();
+    await expect(page).toHaveURL(/p=2/);
+    await button("Previous").click();
+    await expect(page).not.toHaveURL(/p=/);
+    await page.getByRole("tab", { name: /^Review/ }).click();
     await expect(page).toHaveURL(/status=review/);
     await page.reload();
-    await expect(button("Status: Review")).toBeVisible();
+    await expect(page.getByRole("tab", { name: /^Review/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     const statuses = page.locator("tbody .badge");
     await expect(statuses.first()).toHaveText("Review");
     await expect(statuses.filter({ hasNotText: "Review" })).toHaveCount(0);
@@ -1622,7 +1624,10 @@ test("A shared receiver credits each transfer once across network and address ch
     await expect(page).toHaveURL("/?page=payments&status=confirmed");
     // A status from another list is ignored.
     await page.goto("/?page=orders&status=review");
-    await expect(button("Status: Any Status")).toBeVisible();
+    await expect(page.getByRole("tab", { name: /^All/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
 
     // The selected network survives a reload, and Back returns to the list.
     // Links from before the page was renamed still open it.

@@ -8,14 +8,29 @@ import { Head, Layout, LoadingAddress } from "./layout";
 import { PaymentPage } from "./payment-page";
 import { useCheckout } from "./use-checkout";
 
-export function Checkout({ token, user }: { token: string; user?: User }) {
+export function Checkout({
+  token,
+  user,
+  openDashboard,
+}: {
+  token: string;
+  user?: User;
+  openDashboard?: () => void;
+}) {
   const checkout = useCheckout(token);
   const { data, loading, error, refresh, reset } = checkout;
   if (data && !error) {
-    return <PaymentPage checkout={checkout} data={data} user={user} />;
+    return (
+      <PaymentPage
+        checkout={checkout}
+        data={data}
+        user={user}
+        openDashboard={openDashboard}
+      />
+    );
   }
   return (
-    <Layout>
+    <Layout openDashboard={openDashboard}>
       <div className="pay-side">
         <Head />
       </div>

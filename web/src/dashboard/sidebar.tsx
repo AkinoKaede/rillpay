@@ -52,6 +52,7 @@ type Props = {
   go: (page: string) => void;
   show: (modal: string) => void;
   signOut: () => void;
+  signingOut: boolean;
 };
 export function Sidebar({
   drawer,
@@ -63,10 +64,11 @@ export function Sidebar({
   go,
   show,
   signOut,
+  signingOut,
 }: Props) {
-  const current = data.applications.find(
-    (application) => application.id === applicationId,
-  )!;
+  const current =
+    data.applications.find((application) => application.id === applicationId) ??
+    data.applications[0];
   const owner = user.role === "owner";
   const link = ([title, Icon]: Item) => (
     <button
@@ -149,6 +151,7 @@ export function Sidebar({
           title={t("Sign Out")}
           variant="ghost"
           size="icon"
+          disabled={signingOut}
           onClick={signOut}
         >
           <LogOut />

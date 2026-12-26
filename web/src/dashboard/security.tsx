@@ -13,14 +13,16 @@ import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
 import { addPasskey, changePassword } from "@/auth/sign-in";
 import { Copy } from "@/components/address";
+import { ErrorState } from "@/components/error-state";
 import { Field, Submit } from "@/components/form";
 import { Confirm, Modal } from "@/components/modal";
 import { Button } from "@/components/ui/button";
 import { LoadingRows } from "@/components/loading";
 import { date, t } from "@/i18n";
 import { api } from "@/lib/api";
-import { explain, report } from "@/lib/errors";
+import { report } from "@/lib/errors";
 import type { User } from "@/lib/types";
+import { NON_BLANK_PATTERN, TOTP_PATTERN } from "@/lib/validation";
 
 type Passkey = {
   id: string;
@@ -54,6 +56,7 @@ function CodeField({ autoFocus }: { autoFocus?: boolean }) {
       inputMode="numeric"
       autoComplete="one-time-code"
       maxLength={6}
+      pattern={TOTP_PATTERN}
       autoFocus={autoFocus}
       className="font-mono tabular-nums"
     />
@@ -73,10 +76,7 @@ export function Security({ user }: { user: User }) {
   const status = query.data;
   if (!status)
     return query.error ? (
-      <div className="empty">
-        <span role="alert">{explain(query.error)}</span>
-        <Button onClick={() => query.refetch()}>{t("Retry")}</Button>
-      </div>
+      <ErrorState error={query.error} retry={() => query.refetch()} />
     ) : (
       <LoadingRows />
     );
@@ -175,7 +175,14 @@ export function Security({ user }: { user: User }) {
                 "Scan this QR code with an authenticator app, or enter the key manually.",
               )}
             </p>
-            <QRCodeSVG value={setup.options} size={176} marginSize={2} />
+            <div className="qr">
+              <QRCodeSVG
+                value={setup.options}
+                size={176}
+                marginSize={2}
+                fgColor="#171717"
+              />
+            </div>
             <div className="grid min-w-0 gap-5">
               <div className="grid gap-2">
                 <small>{t("Setup Key")}</small>
@@ -189,7 +196,11 @@ export function Security({ user }: { user: User }) {
                 close={() => setSetup(undefined)}
                 action={({ code }) =>
                   save(
-                    api("auth-totp-finish", { name, nonce: setup.nonce, code }),
+                    api("auth-totp-finish", {
+                      name,
+                      nonce: setup.nonce,
+                      code: code.trim(),
+                    }),
                     "Authenticator App Enabled",
                   )
                 }
@@ -259,7 +270,7 @@ export function Security({ user }: { user: User }) {
               action={({ current, replacement, confirmation, code }) =>
                 save(
                   replacement === confirmation
-                    ? changePassword(name, current, replacement, code)
+                    ? changePassword(name, current, replacement, code?.trim())
                     : Promise.reject(Error("PASSWORD_MISMATCH")),
                   "Password Changed",
                 )
@@ -299,14 +310,21 @@ export function Security({ user }: { user: User }) {
             <Submit
               label="Continue"
               close={() => setDialog("")}
-              action={({ label }) =>
-                save(addPasskey(name, label), "Passkey Added")
-              }
+              action={({ label }) => {
+                const trimmed = label.trim();
+                return save(
+                  trimmed
+                    ? addPasskey(name, trimmed)
+                    : Promise.reject(Error("INVALID_PASSKEY_NAME")),
+                  "Passkey Added",
+                );
+              }}
             >
               <Field
                 name="label"
                 label="Passkey Name"
                 maxLength={64}
+                pattern={NON_BLANK_PATTERN}
                 placeholder={t("Example: MacBook or YubiKey")}
               />
             </Submit>
@@ -317,7 +335,7 @@ export function Security({ user }: { user: User }) {
               close={() => setDialog("")}
               action={({ code }) =>
                 save(
-                  api("auth-totp-disable", { name, code }),
+                  api("auth-totp-disable", { name, code: code.trim() }),
                   "Authenticator App Disabled",
                 )
               }

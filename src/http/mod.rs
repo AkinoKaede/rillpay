@@ -5,8 +5,9 @@ pub mod client_ip;
 mod dashboard;
 pub mod documents;
 mod monitoring;
-mod overview;
+pub(crate) mod overview;
 pub mod realtime;
+pub(crate) mod rpc_admin;
 #[cfg(feature = "embed-web")]
 mod web;
 mod widget;
@@ -15,7 +16,7 @@ use anyhow::{Result, ensure};
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::HeaderMap,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -24,46 +25,7 @@ use tower_http::trace::TraceLayer;
 pub fn response(result: Result<Value>) -> Response {
     match result {
         Ok(data) => Json(data).into_response(),
-        Err(err) => {
-            if let Some(limit) = err.downcast_ref::<crate::limits::Limited>() {
-                return (
-                    StatusCode::TOO_MANY_REQUESTS,
-                    [("retry-after", limit.seconds.to_string())],
-                    Json(json!({"error":limit.code})),
-                )
-                    .into_response();
-            }
-            let msg = err.to_string();
-            let (status, reason) = match msg.as_str() {
-                "UNAUTHORIZED" | "LOGIN_FAILED" | "TOTP_REQUIRED" => {
-                    (StatusCode::UNAUTHORIZED, msg.as_str())
-                }
-                "FORBIDDEN" | "IP_NOT_ALLOWED" | "APPLICATION_DISABLED" => {
-                    (StatusCode::FORBIDDEN, msg.as_str())
-                }
-                "NOT_FOUND" => (StatusCode::NOT_FOUND, "NOT_FOUND"),
-                // Temporary conditions: the same request can succeed later.
-                "RPC_DISAGREEMENT" => (StatusCode::SERVICE_UNAVAILABLE, "RPC_ERROR"),
-                "RATE_UNAVAILABLE"
-                | "NETWORK_UNAVAILABLE"
-                | "NO_HEALTHY_RPC"
-                | "RPC_ERROR"
-                | "CHAIN_REORG" => (StatusCode::SERVICE_UNAVAILABLE, msg.as_str()),
-                "LIMITER_UNAVAILABLE" => {
-                    tracing::error!(error = ?err, "Rate limiter unavailable");
-                    (StatusCode::SERVICE_UNAVAILABLE, "LIMITER_UNAVAILABLE")
-                }
-                "CONFLICT" => (StatusCode::CONFLICT, "CONFLICT"),
-                _ if msg.chars().all(|c| c.is_ascii_uppercase() || c == '_') => {
-                    (StatusCode::BAD_REQUEST, msg.as_str())
-                }
-                _ => {
-                    tracing::error!(error=%err,"Request failed");
-                    (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR")
-                }
-            };
-            (status, Json(json!({"error":reason}))).into_response()
-        }
+        Err(err) => crate::error::into_http_response(err),
     }
 }
 async fn guarded(

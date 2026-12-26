@@ -159,7 +159,7 @@ async fn change(
         async {
             trusted(&app, &headers)?;
             let user = auth::user(&app, &headers).await?;
-            ensure!(user["role"] == "owner", "FORBIDDEN");
+            ensure!(user.is_owner(), crate::ErrorCode::Forbidden);
             let node = rpc_nodes::Entity::find_by_id(id)
                 .one(&app.db)
                 .await?

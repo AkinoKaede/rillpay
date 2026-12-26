@@ -4,3 +4,4 @@ pub mod history;
 pub mod orders;
 pub mod receivers;
 pub mod settlement;
+pub mod simulate;

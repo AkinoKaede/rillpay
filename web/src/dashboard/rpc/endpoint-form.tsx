@@ -1,7 +1,8 @@
 import { useState } from "react";
+import { Submit } from "@/components/form";
 import { FormChoice } from "@/components/menu";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import {
@@ -21,14 +22,18 @@ export function EndpointForm({
   selected,
   busy,
   act,
+  close,
 }: {
   network: Network;
   selected?: Node;
   busy: boolean;
   act: Act;
+  close?: () => void;
 }) {
   const restriction = roleRestriction(network, selected);
   const [addresses, setAddresses] = useState("");
+  const [clearKey, setClearKey] = useState(false);
+  const [pinned, setPinned] = useState(selected?.pinned ?? false);
   const lines = addresses.trim().split(/\n+/);
   const scheme = selected
     ? protocol(selected)
@@ -37,18 +42,21 @@ export function EndpointForm({
       : "HTTPS";
   const multiple = lines.length > 1;
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        const values = new FormData(e.currentTarget);
-        void act(selected ? "save" : "import", {
-          ...Object.fromEntries(values),
+    <Submit
+      label="Save"
+      disabled={busy}
+      close={close}
+      action={(values) =>
+        act(selected ? "save" : "import", {
+          ...values,
+          urls: values.urls.trim(),
+          provider: values.provider?.trim() ?? "",
           id: selected?.id,
-          weight: Number(values.get("weight")),
-          pinned: values.has("pinned"),
-          clear_key: values.has("clear_key"),
-        });
-      }}
+          weight: Number(values.weight) || 1,
+          pinned,
+          clear_key: clearKey,
+        })
+      }
     >
       <label>
         {t("Endpoint")} (HTTPS / WSS)
@@ -105,16 +113,20 @@ export function EndpointForm({
         />
       </label>
       {selected?.keyed && (
-        <label className="flex-row">
-          <input type="checkbox" name="clear_key" />
+        <label className="pair">
           {t("Delete API Key")}
+          <Switch checked={clearKey} onCheckedChange={setClearKey} />
         </label>
       )}
       <details className="advanced">
         <summary>{t("Advanced")}</summary>
         <label>
           {t("Provider")}
-          <Input name="provider" defaultValue={selected?.provider} />
+          <Input
+            name="provider"
+            maxLength={64}
+            defaultValue={selected?.provider}
+          />
         </label>
         <div className="split">
           <label>
@@ -134,20 +146,16 @@ export function EndpointForm({
               type="number"
               min={1}
               max={100}
+              step={1}
               defaultValue={selected?.weight ?? 1}
             />
           </label>
         </div>
-        <label className="flex-row">
-          <input
-            type="checkbox"
-            name="pinned"
-            defaultChecked={selected?.pinned}
-          />
+        <label className="pair">
           {t("Pin")}
+          <Switch checked={pinned} onCheckedChange={setPinned} />
         </label>
       </details>
-      <Button disabled={busy}>{t("Save")}</Button>
-    </form>
+    </Submit>
   );
 }
