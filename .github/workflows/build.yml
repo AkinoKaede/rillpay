@@ -9,12 +9,15 @@ on:
       - 'web/**'
       - 'scripts/**'
       - 'Cargo.*'
+      - deny.toml
+      - mise.toml
       - rust-toolchain.toml
       - package.json
       - 'pnpm-*.yaml'
       - 'docs/**'
       - README.md
       - CONTRIBUTING.md
+      - SECURITY.md
       - LICENSE
       - NOTICE
       - compose.yaml

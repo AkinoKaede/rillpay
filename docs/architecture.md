@@ -1,124 +1,189 @@
 # Architecture
 
-RillPay is one Rust binary with a React web app. PostgreSQL holds all lasting state. Redis carries job notices, sessions, rate limits and cache locks.
+RillPay ships as a single Rust binary (`rillpay`) with an embedded React web application (`--features embed-web`). **PostgreSQL** stores all durable state (orders, ledger transfers, contract plans, RPC credentials, and jobs). **Valkey / Redis** carries ephemeral coordination state (job wake-up notifications, login sessions, rate limits, widget sessions, and cache locks).
 
 ```mermaid
 flowchart LR
-  Chains[Networks] --> Scanner
+  Chains[EVM Networks] --> Scanner
   Scanner --> DB[(PostgreSQL)]
-  Checkout --> API
+  Checkout[Checkout & Widgets] --> API[HTTP API]
   Dashboard --> API
-  Application --> API
+  App[Merchant Apps] --> API
   API --> DB
+  API <--> Redis[(Valkey / Redis)]
   DB --> Dispatcher
-  Dispatcher --> Jobs[Webhook, Sweep and Pricing Workers]
-  Jobs --> Application
+  Dispatcher --> Jobs[Webhook · Sweep · Pricing Workers]
+  Jobs --> App
   Jobs --> Chains
 ```
 
+---
+
 ## Code Map
 
-| Path | Contents |
+| Path | Responsibility |
 | --- | --- |
-| [src/http](../src/http) | Dashboard, checkout and application APIs, OpenAPI |
-| [src/identity](../src/identity) | Sign-in, sessions, passkeys, roles |
-| [src/payments](../src/payments) | Orders, quotes, receiving addresses, history |
-| [src/ledger](../src/ledger) | Totals, credits, payment and deposit minimums |
-| [src/blockchain](../src/blockchain) | Scanning, confirmations, RPC pool |
-| [src/sweeps](../src/sweeps) | Collecting funds, fee wallets |
-| [src/events](../src/events), [src/jobs](../src/jobs), [src/webhooks](../src/webhooks) | Events, durable jobs, deliveries |
-| [src/storage](../src/storage) | SeaORM entities and [versioned PostgreSQL migrations](../src/storage/migration) |
-| [contracts](../contracts), [src/contracts](../src/contracts) | Solidity releases, standalone deployment CLI and verified database import |
-| [web/src](../web/src) | Payment checkout, embedded deposit widget and dashboard |
+| [`src/http`](../src/http) | Dashboard, checkout, embed, and RFC 9421 Application APIs; OpenAPI spec & Scalar UI (`/docs/v1`) |
+| [`src/identity`](../src/identity) | OPAQUE password auth, sessions, WebAuthn passkeys, TOTP MFA, Casbin RBAC |
+| [`src/payments`](../src/payments) | Payment orders, deposit accounts, quote locking, receiving address allocation, history |
+| [`src/ledger`](../src/ledger) | Precision arithmetic, credit accounting, order minimums, tolerance & review workflows |
+| [`src/blockchain`](../src/blockchain) | Multi-chain block scanning, confirmation policies, RPC quorum pool & discovery |
+| [`src/sweeps`](../src/sweeps) | Gas-aware batch sweeping, fee cap enforcement, fee-wallet monitoring |
+| [`src/events`](../src/events), [`src/jobs`](../src/jobs), [`src/webhooks`](../src/webhooks) | Outbox events, PostgreSQL-leased durable jobs, Standard Webhooks delivery |
+| [`src/storage`](../src/storage) | SeaORM entities and [versioned PostgreSQL migrations](../src/storage/migration) |
+| [`src/contracts`](../src/contracts) | Self-verifying `CREATE2` handoff validation, on-chain UUPS checks, PostgreSQL import, RPC reserves |
+| [`contracts`](../contracts) | Foundry project: [`src/RillPay.sol`](../contracts/src/RillPay.sol), deployment/governance scripts, unit/fuzz/invariant tests |
+| [`web/src`](../web/src) | React 19 dashboard, hosted checkout page, and embeddable payment/deposit widgets |
 
-## Applications
+---
 
-A deployment has one treasury. Each application has its own API credentials, webhooks, IP allowlist, deposit preferences, orders and reporting. Signed requests use the application ID as the signature key ID. Adding an application writes to PostgreSQL and requires no chain transaction. The first application has the ID `default`. An owner can turn an application off. It then rejects signed requests and issues no orders or addresses, while scanning, settlement, webhooks and sweeps continue for funds already sent.
+## Multi-Application Tenancy
+
+A RillPay instance operates one shared on-chain treasury while hosting multiple isolated **applications**.
+
+- Each application maintains its own API secret, webhook endpoint and secret, IP allowlist, deposit currency/precision defaults, payment orders, deposit accounts, and reporting.
+- Signed requests identify the application using `keyid="<application_id>"` in the RFC 9421 `Signature-Input` header.
+- Creating an application writes only to PostgreSQL — no on-chain transaction is required. The initial application ID is `default`; additional applications receive IDs prefixed with `app_`.
+- Disabling an application immediately rejects new signed API calls, order creation, and address issuance, while allowing scanning, settlement, webhooks, and sweeps to complete for funds already in flight.
+
+---
 
 ## Orders and Deposit Accounts
 
-A **payment** stays open until paid or explicitly closed. Cancellation and settlement share the order lock. Once cancellation commits, even transfers mined earlier go to review. Confirmed funds count toward payment by receiving address, chain and token contract. When a group reaches its token minimum, its accumulated value counts together. The group can then accept a small final payment until its balance is swept to zero. The order is paid when qualifying funds reach the amount less tolerance. By default, a customer can combine assets and networks. Hosted checkout and the payment iframe use the same checkout component. Both share the quote calculation with the signed address API. The gateway reads pending transfers and confirmed totals under a shared order lock. It subtracts only pending amounts matching the address, chain and contract from the displayed payment request. The ledger waits for confirmation before applying the tolerance.
+### Payment Orders (`pay_…`)
 
-A **deposit account** has no amount due and stays open until it is closed. Confirmed transfers accumulate by receiving address, chain and token contract. Each group corresponds to one quote, the unit used for sweep balances. Each group must meet its token minimum. Each account records the application’s currency, precision and conversion settings at creation. Qualified groups share an account-level remainder. Credits round down at the configured precision under the order lock, and transfers below one credit unit wait for the next positive credit. Each credited transfer stores its credit ID. Each credit has its own `credit_id`.
+A **payment** targets a specific fiat or token amount and remains open until settled or explicitly cancelled:
 
-Only payments have persistent checkout tokens. Deposit accounts use signed application requests. The application can also issue a 15-minute widget session scoped to one open account. Redis holds the account ID and initial credited total. The iframe can select an eligible asset, switch or issue addresses, submit a transaction hash and read the account totals and up to 10 recent transfers, including pending transfers. It uses the same transfer history and confirmation policies as the application API. The embedding script asks the application backend for a fresh session before expiry. Address ownership and chain processing are independent of browser sessions.
+- Cancellation and settlement acquire the same PostgreSQL order lock. Once cancellation commits, any transfer processed afterward — even if mined earlier — is routed to **Review**.
+- Confirmed transfers are grouped by `(receiving_address, chain, token_contract)`. Once a group reaches its configured token minimum, its entire accumulated balance counts toward the order; additional small top-ups on that same group continue counting until the balance is swept to zero.
+- The order transitions to **paid** when qualifying confirmed value reaches `amount - tolerance`.
+- By default, payers can combine multiple assets and chains across any of the order's assigned addresses.
+- Hosted checkout, the payment iframe, and the signed address API share one quote calculation under the order lock. Displayed remaining amounts subtract only matching pending transfers `(address, chain, contract)` while waiting for on-chain confirmation before applying tolerance.
 
-### Addresses
+### Deposit Accounts (`dep_…`)
 
-Each order starts with one receiving address, which is the same on every network. Payments allow 3 addresses and deposit accounts 10. The first extra address is available immediately. Later additions require a 10-minute wait, with at most 3 extras per rolling day for deposits. PostgreSQL records creation times and serializes additions under the order lock. Redis limits address generation across orders by application and client network. Addresses are calculated with CREATE2, so no contract is deployed until funds are swept.
+A **deposit account** has no fixed amount due and remains open until explicitly closed:
 
-### Quotes
+- Confirmed transfers accumulate per `(receiving_address, chain, token_contract)` quote group (the same unit used for sweep balances), and each group must meet its token minimum before crediting.
+- Each account snapshots the application's currency, decimal precision (`0–48`), and auto-conversion setting at creation.
+- Qualifying groups share an account-level remainder; credits round down to the configured precision under the order lock, leaving sub-unit remainders to roll into the next credit. Each credit carries a unique `credit_id` referenced by its credited transfers.
+- Deposit accounts do not expose persistent public checkout URLs. Merchant backends interact via signed API requests or mint **15-minute scoped widget sessions** stored in Redis (holding the account ID and initial credited total). The embedded iframe can switch eligible assets, issue new addresses, submit transaction hashes, and inspect totals and the 10 most recent transfers (including pending). Address ownership and settlement remain completely independent of browser session lifetime.
 
-A payment quote fixes the exchange rate for one asset. Automatic rates are locked for 2 hours, plus 1 hour for the transfer to reach a block. Refreshing an expired quote keeps the address and ends the previous grace period. The ledger uses the block timestamp to look up the rate in effect, and uses the current rate at confirmation for transfers beyond the grace period. Fixed rates do not expire.
+### Receiving Addresses
 
-For order totals, RillPay adds the token amounts at each identical recorded rate before dividing to 48 decimal places. Minimums still apply independently to each address, network and contract. Lowering an asset minimum releases qualifying balances under the order lock in the same transaction.
+- Every order or deposit account starts with **1 receiving address**, valid on every supported EVM chain.
+- Payment orders allow up to **3 addresses**; deposit accounts allow up to **10 addresses**.
+- The first extra address can be issued immediately; subsequent additions enforce a **10-minute cooldown**, with a rolling 24-hour cap of **3 extra addresses** per deposit account.
+- PostgreSQL records timestamps and serializes issuance under the order lock; Redis enforces cross-order rate limits by application and client network.
+- Addresses are derived deterministically via `CREATE2`, so no receiver contract is deployed on-chain until its first sweep.
 
-RillPay records the rate for each transfer when it processes the network confirmation. A fixed rate for the pair takes priority. Otherwise RillPay uses the latest market rate within the configured cache lifetime and refreshes expired prices first. If no current rate is available, the deposit goes to review as `unpriced`. When several deposits reach the minimum together, each keeps its own value.
+### Quotes and Exchange Rates
 
-## From Transfer to Credit
+- A payment quote locks an asset's exchange rate for **2 hours**, plus a **1-hour grace window** for the transaction to be included in a block.
+- Refreshing an expired quote preserves the existing receiving address and ends the previous grace window.
+- At confirmation, the ledger matches the block timestamp against active/grace quotes; transfers arriving after grace use the current rate at confirmation. Fixed rates never expire.
+- Order totals sum token amounts grouped by identical recorded rate before dividing to **48 decimal places**. Lowering an asset minimum releases newly qualifying balances under the order lock within the same database transaction.
+- When confirming a transfer, fixed pair rates take precedence over market rates; if no fresh rate is available within cache TTL (after attempting a refresh), the transfer enters **Review** with reason `unpriced`.
 
-1. The scanner finds a transfer to a known address and shows it as pending.
-2. It waits for the confirmations set for that network.
-3. One database transaction records the transfer, updates the totals and stores the event. A transfer is identified by chain, transaction and log index, so it counts only once.
-4. The dispatcher turns the event into jobs.
-5. Workers send webhooks and evaluate sweeps. Open pages refresh through server-sent events.
+---
 
-A transfer that cannot be matched safely goes to **review**. The dashboard alert excludes unknown tokens and assets disallowed at receipt. The full queue is available under **Payments → Review**.
+## Transfer-to-Credit Pipeline
 
-The owner can select **Review Payment** to check the transfer and preview its effect on the order. A missing rate can be supplied for that transfer alone. Confirmation requires a recognized asset allowed for the order and applies the usual minimums and rounding. The resulting webhook references the original transaction. Transaction history shows one entry per transfer. **Ignore** moves the record to **Ignored** in the dashboard and leaves its API status as `review` because it remains uncredited. Both decisions record the actor and time.
+1. **Detection (`scanner`)** — Detects an incoming transfer to a known receiver address and records it as **pending**.
+2. **Confirmation (`scanner`)** — Waits until the block satisfies the network's confirmation policy (fixed block depth, `safe`, or `finalized`).
+3. **Atomic Ledger Commit** — In a single PostgreSQL transaction, records the transfer (deduplicated by `(chain, tx_hash, log_index)`), updates order/deposit totals, and inserts an outbox event.
+4. **Job Dispatch (`dispatcher`)** — Converts outbox events into leased PostgreSQL jobs and publishes a wake-up notice on Valkey/Redis.
+5. **Delivery & Settlement (`webhooks`, `sweeps`, SSE)** — Dispatches signed webhooks, evaluates automatic sweep triggers, and pushes live updates to connected checkout and dashboard pages via Server-Sent Events.
 
-## Jobs
+### Manual Review Queue
 
-Jobs are stored in PostgreSQL. Redis only announces them, so a Redis outage delays work but does not lose it. A worker leases a job for 60 seconds, and another worker takes over if the lease expires. Delivery is at least once, which is why webhooks carry a stable `webhook-id`.
+Transfers that cannot be safely auto-credited (such as post-cancellation arrivals, unpriced transfers, or disallowed tokens) move to **Review**. Dashboard badge alerts filter out unknown tokens and assets disallowed at receipt, while **Payments → Review** displays the complete queue.
 
-## Sweeps
+An Owner can inspect any item with **Review Payment**, supply a one-off exchange rate if missing, preview the resulting credit, and either:
 
-An operator can sweep an available balance at any time. With automatic sweeps on, RillPay checks every 30 seconds and when balances, rates or sweep settings change. Each network pools eligible balances across applications and assets. The worker attempts a sweep when any of these conditions holds.
+- **Confirm** (requires a recognized asset permitted on the order; applies normal minimums and rounding; emits webhooks referencing the original transaction), or
+- **Ignore** (moves the entry to **Ignored** in the dashboard while keeping its API status as `review`).
 
-- The network total reaches **Batch Threshold (USD)** and the oldest eligible balance has waited 5 minutes by default.
-- At least 16 balances are ready on the network.
-- A single balance is worth at least 1,000 USD.
-- A balance has waited 24 hours.
-- A balance has no current USD price and has waited the usual 5 minutes by default.
+Both actions record the acting user and timestamp.
 
-A balance starts waiting when its first transfer arrives after the balance was zero. A deposit account becomes eligible after 5 quiet minutes or 15 minutes of continuous receipts by default. Large balances and balances waiting 24 hours bypass this quiet period. Pending confirmations, reservations and retry delays still apply.
+---
 
-Each automatic sweep carries up to 64 balances. The worker splits batches whose gas limit exceeds 5,000,000, including the 20% margin on live networks. The worker groups identical assets where possible and spreads larger balances of each asset across its batches. It compares the estimated fee with **Fee Cap (%)**, which defaults to 1% of the transaction's total value. If the estimate is too high, the worker uses the average estimated cost per balance to select a smaller group of higher-value balances and estimates it again. Other balances stay pending. This check also applies to the 24-hour trigger.
+## Durable Job Queue
 
-If the network's native coin or any asset in a transaction lacks a current USD rate, the worker skips the percentage check for that transaction. A missing native coin rate alone still allows the worker to apply the batch threshold to priced tokens. All transactions require a gas estimate and enough native currency in the fee wallet.
+All background jobs live in **PostgreSQL**. Valkey/Redis acts strictly as a low-latency notification channel, so a cache outage may delay job pickup briefly without losing work.
 
-If estimation reverts, the worker splits the unsigned batch and retries each half. Isolated failures and disabled assets use exponential backoff from 1 to 64 minutes. Operators can retry manually.
+- Workers acquire **60-second leases** on jobs; expired leases are automatically reclaimed by healthy workers.
+- Job execution is **at-least-once**, which is why every outbound webhook includes a stable `webhook-id` for idempotent consumer deduplication.
 
-## Contracts
+---
 
-All contracts are in [RillPay.sol](../contracts/RillPay.sol).
+## Automatic Sweep Engine
+
+Operators can trigger manual sweeps at any time. When automatic sweeps are enabled, the `sweeps` worker evaluates each network every **30 seconds** and immediately upon balance, rate, or setting changes, pooling eligible balances across all applications and assets on that chain.
+
+### Trigger Conditions
+
+A sweep is triggered when any of the following conditions is met:
+
+1. Combined eligible USD value on the network reaches **Batch Threshold (USD)** and the oldest eligible balance has waited at least `RILLPAY_SWEEP_WAIT_SECS` (default: 5 minutes).
+2. At least **16 balances** are eligible on the network.
+3. Any single balance is worth at least **$1,000 USD**.
+4. Any eligible balance has waited **24 hours**.
+5. An unpriced balance has waited the default quiet period (`RILLPAY_SWEEP_WAIT_SECS`).
+
+A balance's wait timer starts on its first transfer after being zero. Deposit account balances also observe a quiet window (default **5 minutes** quiet, capped at **15 minutes** of continuous deposits), bypassed by large ($1,000+) or 24-hour-aged balances.
+
+### Batching, Gas Limits, and Fee Cap
+
+- Each sweep transaction carries up to **64 balances**.
+- Identical assets are grouped where possible and high-value balances are spread across batches.
+- Any batch whose estimated gas (including a **20% live safety margin**) exceeds **5,000,000 gas** is split automatically.
+- Estimated gas cost is checked against **Fee Cap (%)** (default: **1%** of batch USD value, enforced even on the 24-hour trigger). If exceeded, the worker uses average per-balance gas cost to select a smaller, higher-value subset and re-estimates, deferring dust balances.
+- If the native coin or any asset in the batch lacks a current USD price, the percentage cap is skipped for that transaction (missing native rate alone still enforces batch thresholds on priced tokens). Gas estimation and sufficient native balance in the fee wallet are always required.
+- If gas estimation reverts, the unsigned batch is recursively bisected to isolate the failing balance. Failing balances and disabled assets back off exponentially from **1 to 64 minutes** (manual retry is always available).
+
+---
+
+## Smart Contracts
+
+All production contracts reside in [`contracts/src/RillPay.sol`](../contracts/src/RillPay.sol) (Solidity `0.8.39`, Cancun EVM, `via_ir = true`, MIT license):
 
 | Contract | Role |
 | --- | --- |
-| `WalletRegistry` | Holds the chain’s shared treasury wallets and allowed assets, and can pause sweeps |
-| `RegistryProxy` | Stable UUPS entry point for `WalletRegistry`, shared by all receivers |
-| `Receiver` | The receiving address. It can only send funds to a wallet from the registry |
-| `ReceiverDeployer` | Deploys receivers and sweeps them, alone or in batches of one asset |
-| `PaymentFactory` | Sweeps mixed batches. The registry owner can upgrade it |
-| `RillProxy` | Proxy in front of `PaymentFactory` |
+| `WalletRegistry` | Stores the chain's authorized treasury wallets (1–32), allowed assets, pause state, and 2-step ownership (`Ownable2StepUpgradeable`) |
+| `RegistryProxy` | Immutable UUPS proxy for `WalletRegistry`, referenced by all receivers |
+| `Receiver` | Shared minimal-proxy implementation; transfers balances exclusively to a destination chosen by `WalletRegistry` |
+| `ReceiverDeployer` | Deploys `Receiver` clones via `CREATE2` and sweeps single-asset batches |
+| `PaymentFactory` | UUPS-upgradeable orchestrator for mixed-asset batch sweeps |
+| `RillProxy` | Immutable UUPS proxy for `PaymentFactory` |
 
-Live deployments use the same CREATE2 factory at `0x4e59b44847b379578588920ca78fbf26c0b4956c`, zero deployment salt, pinned creation code and original registry owner on every network. The registry proxy address is a constructor argument to `ReceiverDeployer`. Its first CREATE (nonce 1) deploys the shared `Receiver` implementation.
+### Deterministic Cross-Chain Addresses
 
-The gateway stores a random 32-byte salt per receiver slot and reuses it across networks and assets. It builds the EIP-1167 clone initialization code with the shared implementation and takes the last 20 bytes of `keccak256(0xff || deployer || salt || keccak256(cloneInitCode))`. The chain ID and asset are absent from this calculation. Each network has its own balances, wallet configuration, approvals and upgrades.
+1. Live deployments invoke Nick's deterministic `CREATE2` factory (`0x4e59b44847b379578588920ca78fbf26c0b4956c`) with salt `bytes32(0)`, identical creation init codes, and the same initial `owner` address on every target chain.
+2. `RegistryProxy` is passed as a constructor argument to `ReceiverDeployer`, whose first `CREATE` (nonce `1`) deploys the shared `Receiver` implementation.
+3. For each receiver slot, the gateway generates a random 32-byte salt stored in PostgreSQL and reused across every chain and asset:
 
-Anyone can trigger a sweep. The receiver calls the registry at transfer time, so wallet changes also apply to existing receivers. The registry selects one wallet for the entire balance using `keccak256(abi.encode(receiver, asset)) % wallets.length`. Each wallet has an equal chance across randomly generated receivers. Repeated sweeps of the same pair use the same wallet until the list changes. Reordering, adding or removing wallets can redirect funds. Total amounts per wallet can differ.
+   $$\text{address} = \text{last20}(\text{keccak256}(\texttt{0xff} \parallel \text{deployer} \parallel \text{salt} \parallel \text{keccak256}(\text{EIP1167InitCode}(\text{Receiver}))))$$
 
-The gateway checks registry availability before issuing an address. Scanning continues during pauses. For standard ERC-20 transfers the receiver verifies that the destination balance increased by the full amount. Fee-on-transfer and rebasing assets are unsupported.
+   Neither `chainId` nor token address enters the derivation, guaranteeing identical receiving addresses across all chains while keeping balances, wallets, approvals, and upgrades isolated per chain.
 
-The registry owner manages wallets, asset permissions, pauses and both UUPS upgrades. Each proxy initializes in its constructor. Both implementation contracts disable initialization. The registry stores its routing state under the ERC-7201 namespace `rillpay.storage.WalletRegistry`. Each upgrade checks that the new implementation has the correct component type. Both proxy addresses and all receiver predictions stay fixed across upgrades. The registry can change where existing receivers send funds, so its upgrade authority controls routing for all deposits. The current owner proposes an ownership transfer and the next owner accepts it.
+### Treasury Routing & Upgrade Governance
 
-## Limits
+- **Permissionless Sweeps:** Anyone can invoke a sweep, but `Receiver` always queries `WalletRegistry` at transfer time so wallet updates apply immediately to both undeployed and already-deployed receivers.
+- **Destination Selection:** `WalletRegistry` picks one destination per sweep via `keccak256(abi.encode(receiver, asset)) % wallets.length`. Distribution is uniform across random receivers and deterministic for a given `(receiver, asset)` pair until the wallet list changes.
+- **Strict ERC-20 Accounting:** For ERC-20 sweeps, `Receiver` asserts that the destination wallet's balance increased by the exact transferred amount. **Fee-on-transfer and rebasing tokens are unsupported.**
+- **UUPS Upgrades:** Both `WalletRegistry` and `PaymentFactory` share the registry owner as upgrade authority, disable implementation initializers, store registry state under ERC-7201 namespace `rillpay.storage.WalletRegistry`, and enforce `proxiableUUID()`, `upgradeKind()`, and `rillPayComponent()` checks. Proxy addresses and predicted receiver addresses remain unchanged across upgrades, and the Rust gateway verifies active implementations dynamically on-chain without static bytecode pinning.
 
-Know these before you accept real funds:
+---
 
-- **RPC trust** comes from operator-selected endpoints or the imported public providers and verified read reserves from the bundled catalog. Public critical reads need agreement from at least two domain groups. Domain diversity cannot guarantee independent infrastructure. With multiple endpoints a second node must confirm each payment. An explicit single endpoint is fully trusted. An owner can let a dashboard endpoint take part in these reads after it passes the deployment checks. It cannot confirm anything alone, because every agreement needs a vote from an imported endpoint or a verified reserve. Transactions are only broadcast through the imported endpoints. All other dashboard endpoints are only monitored.
-- **Executor key:** the key that pays sweep gas is a file on the server. There is no KMS or hardware signer. It cannot redirect funds, because receivers only pay wallets in the registry, but its gas balance is at risk.
-- **Stuck sweeps:** RillPay does not raise the fee of a sweep that is already sent. Later sweeps on that network wait behind it.
-- **Deep reorganizations:** scanning stops on a mismatch, but credited transfers are not reversed.
-- **Internal transfers:** native coins sent from inside a contract call are not detected.
-- **Audit:** the contracts have not been audited.
+## Security Model and Limits
+
+Review every limitation below before operating on real networks:
+
+- **Unaudited Contracts:** `contracts/src/RillPay.sol` has not received a formal third-party audit.
+- **RPC Trust Model:** Critical reads on public RPC networks require consensus across at least **two distinct domain groups** (sourced from imported providers and verified rotating read reserves). Domain separation reduces but cannot eliminate shared upstream infrastructure risk. Configuring a single `RILLPAY_RPC_<chain>` override grants that endpoint full trust. Dashboard-added endpoints can vote only after passing deployment/height verification and can never confirm a payment without at least one imported endpoint or verified reserve agreeing. Sweep transactions are broadcast exclusively through imported HTTP endpoints.
+- **Online Executor Key:** The sweep fee wallet is stored as a `0600` file on the server (no KMS/HSM integration). It cannot redirect customer funds, but its native gas balance is exposed if the host is compromised.
+- **Stuck Sweep Transactions:** RillPay does not perform RBF gas-price bumping for already-broadcast sweep transactions; subsequent sweeps on that chain queue behind a stuck nonce.
+- **Deep Reorganizations:** If an already-settled block is reorganized out, scanning halts immediately (`CHAIN_REORG`) for manual reconciliation — previously credited orders/deposits are not automatically reversed.
+- **Internal Native Transfers:** Native coin transfers sent via internal contract calls (rather than top-level transactions) are not detected by the scanner.
+- **Token Restrictions:** Fee-on-transfer, rebasing, and non-standard balance-mutating ERC-20 tokens are unsupported.
