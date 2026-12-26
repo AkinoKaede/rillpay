@@ -402,3 +402,227 @@ test("Favicons are linked and served at the site root", async ({
     expect((await response.body()).byteLength).toBeGreaterThan(0);
   }
 });
+
+test("Grouped asset picker renders preset token icons for symbol variants", async ({
+  page,
+}) => {
+  const expiresAt = new Date(Date.now() + 900000).toISOString();
+  await page.route("**/api/checkout/v1/test*", (route) =>
+    route.fulfill({
+      json: {
+        live: true,
+        pending_transactions: [],
+        recent_transactions: [],
+        order: {
+          id: "ord_test",
+          token: "test",
+          name: "Demo Shop",
+          reference: "ref_1",
+          kind: "payment",
+          fiat: "USD",
+          amount: "10",
+          paid: "0",
+          remaining: "10",
+          credited: "0",
+          deposit_precision: null,
+          status: "open",
+          mixed: false,
+          tolerance: "0",
+          created: new Date().toISOString(),
+          expires_at: expiresAt,
+          expired: false,
+          pending: "0",
+        },
+        assets: [
+          {
+            id: "1-ETH",
+            chain: 1,
+            symbol: "ETH",
+            contract: "",
+            decimals: 18,
+            enabled: true,
+            connected: true,
+            min_deposit: "0.00032",
+          },
+          {
+            id: "1-USDT",
+            chain: 1,
+            symbol: "USDT",
+            contract: "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+            decimals: 6,
+            enabled: true,
+            connected: true,
+            min_deposit: "0.5",
+          },
+          {
+            id: "137-USDC",
+            chain: 137,
+            symbol: "USDC",
+            contract: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+            decimals: 6,
+            enabled: true,
+            connected: true,
+            min_deposit: "0.01",
+          },
+          {
+            id: "137-USDC.e",
+            chain: 137,
+            symbol: "USDC.e",
+            contract: "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174",
+            decimals: 6,
+            enabled: true,
+            connected: true,
+            min_deposit: "0.01",
+          },
+          {
+            id: "1-USDS",
+            chain: 1,
+            symbol: "USDS",
+            contract: "0xdC035D45d973E3EC169d2276DDab16f1e407384F",
+            decimals: 18,
+            enabled: true,
+            connected: true,
+            min_deposit: "0.5",
+          },
+          {
+            id: "137-USDT0",
+            chain: 137,
+            symbol: "USDT0",
+            contract: "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
+            decimals: 6,
+            enabled: true,
+            connected: true,
+            min_deposit: "0.01",
+          },
+          {
+            id: "100-XDAI",
+            chain: 100,
+            symbol: "XDAI",
+            contract: "",
+            decimals: 18,
+            enabled: true,
+            connected: true,
+            min_deposit: "0.01",
+          },
+          {
+            id: "143-MON",
+            chain: 143,
+            symbol: "MON",
+            contract: "",
+            decimals: 18,
+            enabled: true,
+            connected: true,
+            min_deposit: "1.2",
+          },
+          {
+            id: "146-S",
+            chain: 146,
+            symbol: "S",
+            contract: "",
+            decimals: 18,
+            enabled: true,
+            connected: true,
+            min_deposit: "19.5",
+          },
+          {
+            id: "196-OKB",
+            chain: 196,
+            symbol: "OKB",
+            contract: "",
+            decimals: 18,
+            enabled: true,
+            connected: true,
+            min_deposit: "0.01",
+          },
+          {
+            id: "80094-BERA",
+            chain: 80094,
+            symbol: "BERA",
+            contract: "",
+            decimals: 18,
+            enabled: true,
+            connected: true,
+            min_deposit: "0.16",
+          },
+          {
+            id: "8453-cbBTC",
+            chain: 8453,
+            symbol: "cbBTC",
+            contract: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf",
+            decimals: 8,
+            enabled: true,
+            connected: true,
+            min_deposit: "0.00001",
+          },
+          {
+            id: "1-wstETH",
+            chain: 1,
+            symbol: "wstETH",
+            contract: "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0",
+            decimals: 18,
+            enabled: true,
+            connected: true,
+            min_deposit: "0.00032",
+          },
+          {
+            id: "1-USDe",
+            chain: 1,
+            symbol: "USDe",
+            contract: "0x4c9EDD5852cd905f086C759E8383e09bff1E68B3",
+            decimals: 18,
+            enabled: true,
+            connected: true,
+            min_deposit: "0.5",
+          },
+        ],
+        address_limit: 5,
+        next_address_at: null,
+        slots: [],
+      },
+    }),
+  );
+  await page.goto("/pay/test");
+  const symbols = page.locator(".asset-grid.symbols");
+  await expect(symbols).toBeVisible();
+  for (const symbol of [
+    "ETH",
+    "USDT",
+    "USDC",
+    "USDC.e",
+    "USDS",
+    "USDT0",
+    "XDAI",
+    "MON",
+    "S",
+    "OKB",
+    "BERA",
+    "cbBTC",
+    "wstETH",
+    "USDe",
+  ]) {
+    const img = symbols
+      .getByRole("button", { name: symbol, exact: true })
+      .locator(".coin img");
+    await expect(img).toHaveCount(1);
+    await expect(img).toHaveAttribute("src", /^data:image\/svg\+xml,/);
+  }
+  const usdtSrc = await symbols
+    .getByRole("button", { name: "USDT", exact: true })
+    .locator(".coin img")
+    .getAttribute("src");
+  const usdt0Src = await symbols
+    .getByRole("button", { name: "USDT0", exact: true })
+    .locator(".coin img")
+    .getAttribute("src");
+  const usdcSrc = await symbols
+    .getByRole("button", { name: "USDC", exact: true })
+    .locator(".coin img")
+    .getAttribute("src");
+  const usdceSrc = await symbols
+    .getByRole("button", { name: "USDC.e", exact: true })
+    .locator(".coin img")
+    .getAttribute("src");
+  expect(usdt0Src).not.toBe(usdtSrc);
+  expect(usdceSrc).toBe(usdcSrc);
+});
+

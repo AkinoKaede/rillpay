@@ -3,14 +3,42 @@ import seeds from "../../../resources/asset-seeds.json";
 import networks from "../../../resources/networks.json";
 
 const icons = import.meta.glob<string>(
-  "../../node_modules/@web3icons/core/dist/svgs/{tokens,networks}/background/{ETH,USDT,USDC,DAI,WBTC,BNB,POL,AVAX,ethereum,optimism,binance-smart-chain,polygon,base,arbitrum-one,avalanche,CRO,XDAI,MON,S,OKB,SEI,MNT,CELO,BERA,cronos,gnosis,unichain,monad,sonic,plasma,x-layer,world,sei-network,mantle,celo,ink,linea,berachain,scroll}.svg.js",
+  "../../node_modules/@web3icons/core/dist/svgs/{tokens,networks}/background/{ETH,USDT,USDC,DAI,WBTC,BNB,POL,AVAX,CRO,SEI,MNT,CELO,PYUSD,FDUSD,USDE,TUSD,FRAX,LUSD,GHO,CRVUSD,EURC,EURS,EURE,USDD,GUSD,BTC,CBBTC,TBTC,RETH,CBETH,LINK,UNI,AAVE,ARB,OP,CRV,MKR,LDO,PENDLE,PEPE,SHIB,DOGE,SOL,TRX,MATIC,CAKE,GNO,ethereum,optimism,binance-smart-chain,polygon,base,arbitrum-one,avalanche,cronos,gnosis,unichain,monad,sonic,plasma,x-layer,world,sei-network,mantle,celo,ink,linea,berachain,scroll}.svg.js",
   { eager: true, import: "default" },
 );
-const image = (name: string) => {
-  const svg = Object.entries(icons).find(([path]) =>
+const localIcons = import.meta.glob<string>("../assets/icons/*.svg", {
+  eager: true,
+  query: "?raw",
+  import: "default",
+});
+const iconAliases: Record<string, string> = {
+  WPOL: "POL",
+  BTCB: "BTC",
+  "USD₮0": "USDT0",
+};
+const lookupSvg = (name: string) =>
+  localIcons["../assets/icons/" + name + ".svg"] ??
+  Object.entries(icons).find(([path]) =>
     path.endsWith("/" + name + ".svg.js"),
   )?.[1];
+const image = (name?: string) => {
+  if (!name) return undefined;
+  const upper = name.toUpperCase();
+  const alias = iconAliases[name] ?? iconAliases[upper];
+  const svg =
+    lookupSvg(name) ??
+    (upper !== name ? lookupSvg(upper) : undefined) ??
+    (alias ? lookupSvg(alias) : undefined);
   return svg ? "data:image/svg+xml," + encodeURIComponent(svg) : undefined;
+};
+const tokenImage = (symbol: string, chain?: number) => {
+  const preset =
+    (chain !== undefined
+      ? seeds.assets.find(
+          (entry) => entry.chain_id === chain && entry.symbol === symbol,
+        )
+      : undefined) ?? seeds.assets.find((entry) => entry.symbol === symbol);
+  return image(preset?.token_icon ?? symbol);
 };
 /** The name customers see. */
 export const standardName = (id: number) =>
@@ -42,8 +70,7 @@ export function NetworkIcon({ chain }: { chain: number }) {
   );
 }
 export function TokenIcon({ symbol }: { symbol: string }) {
-  const preset = seeds.assets.find((entry) => entry.symbol === symbol);
-  const token = image(preset?.token_icon ?? symbol);
+  const token = tokenImage(symbol);
   return (
     <span className="coin coin-token" aria-hidden="true">
       {token ? <img alt="" src={token} /> : symbol[0]}
@@ -56,10 +83,7 @@ export function Icon({ asset }: { asset: Pick<Asset, "symbol" | "chain"> }) {
       String(asset.chain) as keyof typeof seeds.network_icons
     ],
   );
-  const preset = seeds.assets.find(
-    (entry) => entry.chain_id === asset.chain && entry.symbol === asset.symbol,
-  );
-  const token = image(preset?.token_icon ?? asset.symbol);
+  const token = tokenImage(asset.symbol, asset.chain);
   return (
     <span className="coin" aria-hidden="true">
       {token ? <img alt="" src={token} /> : asset.symbol[0]}

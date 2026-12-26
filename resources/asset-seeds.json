@@ -161,7 +161,7 @@
       "symbol": "USDT0",
       "contract": "0x01bFF41798a0BcF287b996046Ca68b395DbC1071",
       "decimals": 6,
-      "token_icon": "USDT",
+      "token_icon": "USDT0",
       "enabled_by_default": false,
       "min_deposit": "0.01"
     },
@@ -249,7 +249,7 @@
       "symbol": "USDT0",
       "contract": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
       "decimals": 6,
-      "token_icon": "USDT",
+      "token_icon": "USDT0",
       "enabled_by_default": false,
       "min_deposit": "0.01"
     },
@@ -308,7 +308,7 @@
       "symbol": "USDT0",
       "contract": "0x102d758f688a4C1C5a80b116bD945d4455460282",
       "decimals": 6,
-      "token_icon": "USDT",
+      "token_icon": "USDT0",
       "enabled_by_default": false,
       "min_deposit": "0.01"
     },
@@ -367,7 +367,7 @@
       "symbol": "USDT0",
       "contract": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
       "decimals": 6,
-      "token_icon": "USDT",
+      "token_icon": "USDT0",
       "enabled_by_default": false,
       "min_deposit": "0.01"
     },
@@ -422,7 +422,7 @@
       "kind": "native",
       "symbol": "MON",
       "decimals": 18,
-      "token_icon": "MON",
+      "token_icon": "monad",
       "enabled_by_default": false,
       "min_deposit": "1.2"
     },
@@ -442,7 +442,7 @@
       "symbol": "USDT0",
       "contract": "0xe7cd86e13AC4309349F30B3435a9d337750fC82D",
       "decimals": 6,
-      "token_icon": "USDT",
+      "token_icon": "USDT0",
       "enabled_by_default": false,
       "min_deposit": "0.01"
     },
@@ -451,7 +451,7 @@
       "kind": "native",
       "symbol": "S",
       "decimals": 18,
-      "token_icon": "S",
+      "token_icon": "sonic",
       "enabled_by_default": false,
       "min_deposit": "19.5"
     },
@@ -460,7 +460,7 @@
       "kind": "native",
       "symbol": "OKB",
       "decimals": 18,
-      "token_icon": "OKB",
+      "token_icon": "x-layer",
       "enabled_by_default": false,
       "min_deposit": "0.01"
     },
@@ -470,7 +470,7 @@
       "symbol": "USDT0",
       "contract": "0x779Ded0c9e1022225f8E0630b35a9b54bE713736",
       "decimals": 6,
-      "token_icon": "USDT",
+      "token_icon": "USDT0",
       "enabled_by_default": false,
       "min_deposit": "0.01"
     },
@@ -582,7 +582,7 @@
       "kind": "native",
       "symbol": "BERA",
       "decimals": 18,
-      "token_icon": "BERA",
+      "token_icon": "berachain",
       "enabled_by_default": false,
       "min_deposit": "0.16"
     },
@@ -610,7 +610,7 @@
       "symbol": "USDT0",
       "contract": "0xB8CE59FC3717ada4C02eaDF9682A9e934F625ebb",
       "decimals": 6,
-      "token_icon": "USDT",
+      "token_icon": "USDT0",
       "enabled_by_default": false,
       "min_deposit": "0.1"
     },
