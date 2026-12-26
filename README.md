@@ -63,24 +63,24 @@ RillPay ships with built-in network metadata, preset token catalogs, and public 
 | Cronos | `25` | `CRO` | `finalized` |
 | BNB Smart Chain | `56` | `BNB` | `finalized` |
 | Gnosis | `100` | `XDAI` | `finalized` |
-| Unichain | `130` | `ETH` | 12 confirmations |
+| Unichain | `130` | `ETH` | 1 confirmation |
 | Polygon | `137` | `POL` | `finalized` |
 | Monad | `143` | `MON` | `finalized` |
 | Sonic | `146` | `S` | `finalized` |
-| X Layer | `196` | `OKB` | 12 confirmations |
+| X Layer | `196` | `OKB` | 1 confirmation |
 | opBNB | `204` | `BNB` | `finalized` |
-| World Chain | `480` | `ETH` | 6 confirmations |
+| World Chain | `480` | `ETH` | 1 confirmation |
 | Sei Network | `1329` | `SEI` | `finalized` |
-| Mantle | `5000` | `MNT` | 6 confirmations |
+| Mantle | `5000` | `MNT` | 1 confirmation |
 | Base | `8453` | `ETH` | 1 confirmation |
 | Plasma | `9745` | `XPL` | `finalized` |
 | Arbitrum One | `42161` | `ETH` | 1 confirmation |
-| Celo | `42220` | `CELO` | 12 confirmations |
+| Celo | `42220` | `CELO` | 1 confirmation |
 | Avalanche C-Chain | `43114` | `AVAX` | `finalized` |
-| Ink | `57073` | `ETH` | 12 confirmations |
-| Linea | `59144` | `ETH` | 12 confirmations |
+| Ink | `57073` | `ETH` | 1 confirmation |
+| Linea | `59144` | `ETH` | 1 confirmation |
 | Berachain | `80094` | `BERA` | `finalized` |
-| Scroll | `534352` | `ETH` | 12 confirmations |
+| Scroll | `534352` | `ETH` | 1 confirmation |
 
 ---
 

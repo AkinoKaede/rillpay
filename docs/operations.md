@@ -93,7 +93,7 @@ Newly imported live chains start **Disabled**. On first activation, the scanner 
 
 Configure policies per chain under **Treasury → Networks → Settings** (defaults come from [`resources/networks.json`](../resources/networks.json); existing deployments keep saved policies unless you click **Reset → Save**). Policy changes apply immediately, including to pending transfers.
 
-- **Fixed Confirmations:** The inclusion block counts as confirmation `1`. Base, Optimism, and Arbitrum One default to `1` confirmation (sequencer speed, prior to Ethereum L1 finality). Switch to `finalized` with supporting RPC providers for irreversible payouts.
+- **Fixed Confirmations:** The inclusion block counts as confirmation `1`. Ethereum defaults to `12` confirmations. Single-sequencer Ethereum L2s (Arbitrum One, Base, Celo, Ink, Linea, Mantle, Optimism, Scroll, Unichain, World Chain, and X Layer) default to `1` confirmation (sequencer speed, prior to Ethereum L1 finality). Switch to `finalized` with supporting RPC providers for irreversible payouts.
 - **Tagged Modes (`safe` / `finalized`):** Avalanche C-Chain, Berachain, BNB Smart Chain, Cronos, Gnosis, Monad, opBNB, Plasma, Polygon, Sei, and Sonic default to `finalized`. If an RPC node stops returning the requested tag, settlement waits for a working provider rather than downgrading safety.
 
 ---

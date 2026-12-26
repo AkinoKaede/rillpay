@@ -42,7 +42,7 @@
     "name": "Unichain",
     "slug": "unichain",
     "native": "ETH",
-    "default_confirmations": 12
+    "default_confirmations": 1
   },
   {
     "chain_id": 137,
@@ -73,7 +73,7 @@
     "name": "X Layer",
     "slug": "x-layer",
     "native": "OKB",
-    "default_confirmations": 12
+    "default_confirmations": 1
   },
   {
     "chain_id": 204,
@@ -88,7 +88,7 @@
     "name": "World Chain",
     "slug": "world-chain",
     "native": "ETH",
-    "default_confirmations": 6
+    "default_confirmations": 1
   },
   {
     "chain_id": 1329,
@@ -103,7 +103,7 @@
     "name": "Mantle",
     "slug": "mantle",
     "native": "MNT",
-    "default_confirmations": 6
+    "default_confirmations": 1
   },
   {
     "chain_id": 8453,
@@ -132,7 +132,7 @@
     "name": "Celo",
     "slug": "celo",
     "native": "CELO",
-    "default_confirmations": 12
+    "default_confirmations": 1
   },
   {
     "chain_id": 43114,
@@ -147,14 +147,14 @@
     "name": "Ink",
     "slug": "ink",
     "native": "ETH",
-    "default_confirmations": 12
+    "default_confirmations": 1
   },
   {
     "chain_id": 59144,
     "name": "Linea",
     "slug": "linea",
     "native": "ETH",
-    "default_confirmations": 12
+    "default_confirmations": 1
   },
   {
     "chain_id": 80094,
@@ -169,6 +169,6 @@
     "name": "Scroll",
     "slug": "scroll",
     "native": "ETH",
-    "default_confirmations": 12
+    "default_confirmations": 1
   }
 ]

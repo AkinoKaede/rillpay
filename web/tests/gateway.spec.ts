@@ -300,7 +300,9 @@ test("A shared receiver credits each transfer once across network and address ch
         required_confirmations: 1,
       }),
     );
-    for (const chain of [10, 8453, 42161]) {
+    for (const chain of [
+      10, 130, 196, 480, 5000, 8453, 42161, 42220, 57073, 59144, 534352,
+    ]) {
       expect(policies).toContainEqual(
         expect.objectContaining({
           chain_id: chain,
