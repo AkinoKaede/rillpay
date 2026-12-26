@@ -1,6 +1,7 @@
 mod config;
 pub mod context;
 mod redis_config;
+pub(crate) mod signer;
 
 use crate::{
     blockchain::scanner,

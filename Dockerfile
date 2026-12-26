@@ -11,6 +11,7 @@ COPY web/ web/
 RUN pnpm --dir web build
 
 FROM rust:1.100.1-trixie AS builder
+ARG CARGO_FEATURES=embed-web
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src/ src/
@@ -18,7 +19,7 @@ COPY resources/ resources/
 COPY --from=frontend /src/web/dist web/dist/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --locked --release --features embed-web --bin rillpay \
+    cargo build --locked --release --features "${CARGO_FEATURES}" --bin rillpay \
     && cp target/release/rillpay /rillpay
 
 FROM debian:trixie-slim

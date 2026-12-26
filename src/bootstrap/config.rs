@@ -1,3 +1,4 @@
+use super::signer::KmsSpec;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::{net::IpAddr, path::PathBuf};
@@ -75,6 +76,7 @@ pub struct Config {
     pub origin: url::Url,
     pub hostname: String,
     pub executor_key_file: Option<PathBuf>,
+    pub executor_kms: Option<KmsSpec>,
     pub http_host: IpAddr,
     pub http_port: u16,
     pub sweep_wait_secs: u32,
@@ -151,12 +153,21 @@ impl Config {
             .parse::<u32>()
             .context("Invalid RILLPAY_SWEEP_WAIT_SECS")?;
         let executor_key_file = variable("RILLPAY_EXECUTOR_KEY_FILE").map(PathBuf::from);
+        let executor_kms = variable("RILLPAY_EXECUTOR_KMS")
+            .as_deref()
+            .map(KmsSpec::parse)
+            .transpose()?;
+        ensure!(
+            executor_key_file.is_none() || executor_kms.is_none(),
+            "Set either RILLPAY_EXECUTOR_KEY_FILE or RILLPAY_EXECUTOR_KMS, not both"
+        );
         Ok(Self {
             live,
             state_dir,
             origin,
             hostname,
             executor_key_file,
+            executor_kms,
             http_host,
             http_port,
             sweep_wait_secs,

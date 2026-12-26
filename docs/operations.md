@@ -20,6 +20,7 @@ This guide covers day-to-day administration, configuration, RPC management, back
 | `RILLPAY_MODE` | `live` | `live` for real networks; `local` for local Anvil devnets |
 | `RILLPAY_STATE_DIR` | *Required* (`.local/devnet` in local mode) | Private (`0700`) directory holding `opaque`, `rpc.key`, and default `executor.key` |
 | `RILLPAY_EXECUTOR_KEY_FILE` | `$RILLPAY_STATE_DIR/executor.key` | Hex private key (`0600`) paying sweep gas; omit to run read-only/settlement-only without sending sweeps |
+| `RILLPAY_EXECUTOR_KMS` | Off | Cloud KMS/HSM executor key (`aws:<id>`, `azure:<url>`, or `gcp:<resource>`); mutually exclusive with `RILLPAY_EXECUTOR_KEY_FILE` |
 | `RILLPAY_ORIGIN` | *Required* (`http://localhost:5173` in local mode) | Public HTTPS origin (`scheme://host[:port]`, no path) for links, RFC 9421 signatures, WebAuthn passkeys, and Turnstile |
 | `RILLPAY_HTTP_HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | HTTP bind address |
 | `RILLPAY_HTTP_PORT` | `5173` (`17890` without `embed-web`) | HTTP listening port |
@@ -28,6 +29,14 @@ This guide covers day-to-day administration, configuration, RPC management, back
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Off | Cloudflare Turnstile challenge on dashboard sign-in (set both) |
 | `RILLPAY_TELEGRAM_BOT_TOKEN`, `RILLPAY_TELEGRAM_CHAT_ID` | Off | Telegram bot notifications for low fee-wallet balances |
 | `RUST_LOG` | `rillpay=info` | Tracing filter (e.g., `rillpay=info,tower_http=warn`) |
+
+### Cloud KMS / HSM Executor Signers
+
+Instead of storing a raw private key in `executor.key`, you can sign sweeps with AWS KMS, Azure Key Vault / Managed HSM, or GCP Cloud KMS by building with the matching Cargo feature (`kms-aws`, `kms-azure`, `kms-gcp`, or `kms` for all three; for Docker pass `--build-arg CARGO_FEATURES=embed-web,kms`):
+
+- **AWS (`--features kms-aws`)**: `RILLPAY_EXECUTOR_KMS="aws:<key-id-or-arn-or-alias>"` using an asymmetric `ECC_SECG_P256K1` (`SIGN_VERIFY`) key and standard AWS credentials (`kms:GetPublicKey` + `kms:Sign`).
+- **Azure (`--features kms-azure`)**: `RILLPAY_EXECUTOR_KMS="azure:https://<vault>.vault.azure.net/keys/<name>[/<version>]"` (or `managedhsm.azure.net`) using an `EC` / `EC-HSM` `P-256K` key (`keys/get` + `keys/sign`). Authenticates via Workload Identity (`AZURE_FEDERATED_TOKEN_FILE`), Service Principal (`AZURE_TENANT_ID` + `AZURE_CLIENT_ID` + `AZURE_CLIENT_SECRET`), or Managed Identity (optionally scoped with `AZURE_CLIENT_ID`).
+- **GCP (`--features kms-gcp`)**: `RILLPAY_EXECUTOR_KMS="gcp:projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>/cryptoKeyVersions/<version>"` using an `ASYMMETRIC_SIGN` / `EC_SIGN_SECP256K1_SHA256` key and Google Application Default Credentials (`cloudkms.cryptoKeyVersions.viewPublicKey` + `cloudkms.cryptoKeyVersions.useToSign`).
 
 ### Redis / Valkey Logical Databases
 

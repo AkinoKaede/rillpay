@@ -8,9 +8,8 @@ use crate::{App, blockchain::decoder::number, chain::rpc, field};
 use alloy::{
     consensus::{SignableTransaction, TxEip1559, TxEnvelope},
     eips::eip2718::Encodable2718,
-    network::TxSignerSync,
-    primitives::{Address, TxKind, U256, hex, keccak256},
-    signers::local::PrivateKeySigner,
+    network::TxSigner,
+    primitives::{Address, Signature, TxKind, U256, hex, keccak256},
 };
 use anyhow::{Context, Result, bail, ensure};
 use sea_orm::{
@@ -60,8 +59,8 @@ impl Fees {
     }
 }
 
-pub(crate) fn sign(
-    key: &PrivateKeySigner,
+pub(crate) async fn sign<S: TxSigner<Signature> + Sync + ?Sized>(
+    key: &S,
     evm_id: i64,
     nonce: i64,
     request: &Value,
@@ -81,9 +80,9 @@ pub(crate) fn sign(
         value: U256::ZERO,
         // Contract creation calldata can exceed the public API string limit.
         input: serde_json::from_value(request["data"].clone())?,
-        ..Default::default()
+        ..TxEip1559::default()
     };
-    let signature = key.sign_transaction_sync(&mut tx)?;
+    let signature = key.sign_transaction(&mut tx).await?;
     Ok(TxEnvelope::from(tx.into_signed(signature)).encoded_2718())
 }
 
@@ -137,7 +136,7 @@ pub async fn submit(
     }
     let nonce = next_nonce(app, chain, &sender).await?;
     let raw = if let Some(key) = &app.executor {
-        sign(key, evm_id, nonce, &request)?
+        sign(key.signer(), evm_id, nonce, &request).await?
     } else {
         request["nonce"] = json!(format!("0x{nonce:x}"));
         let signed = rpc(app, chain, "eth_signTransaction", json!([request])).await?;
@@ -442,15 +441,17 @@ pub async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy::{consensus::Transaction, eips::eip2718::Decodable2718};
+    use alloy::{
+        consensus::Transaction, eips::eip2718::Decodable2718, signers::local::PrivateKeySigner,
+    };
 
-    #[test]
-    fn signed_sweeps_are_bound_to_one_chain_and_the_executor() {
+    #[tokio::test]
+    async fn signed_sweeps_are_bound_to_one_chain_and_the_executor() {
         let key = PrivateKeySigner::random();
         let fees = Fees::new(U256::from(12), U256::from(10)).unwrap();
         let mut request = json!({"from":key.address(),"to":Address::repeat_byte(2),"data":"0x1234",
             "gas":"0x5208","maxFeePerGas":fees.max,"maxPriorityFeePerGas":fees.tip});
-        let raw = sign(&key, 8453, 7, &request).unwrap();
+        let raw = sign(&key, 8453, 7, &request).await.unwrap();
         let tx = TxEnvelope::decode_2718(&mut raw.as_slice()).unwrap();
         assert_eq!(*tx.tx_hash(), keccak256(&raw));
         assert_eq!(
@@ -466,6 +467,6 @@ mod tests {
         assert_eq!(signer, key.address());
 
         request["from"] = json!(Address::repeat_byte(3));
-        assert!(sign(&key, 8453, 7, &request).is_err());
+        assert!(sign(&key, 8453, 7, &request).await.is_err());
     }
 }

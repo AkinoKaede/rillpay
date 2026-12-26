@@ -1,7 +1,11 @@
-use super::{config::Config, redis_config::RedisClients};
+use super::{
+    config::Config,
+    redis_config::RedisClients,
+    signer::{Executor, KmsSpec},
+};
 use crate::{auth, field, networks, storage as db};
-use alloy::{primitives::Address, signers::local::PrivateKeySigner};
-use anyhow::{Context, Result, ensure};
+use alloy::primitives::Address;
+use anyhow::{Result, ensure};
 use casbin::Enforcer;
 use redis::aio::ConnectionManager;
 use sea_orm::DatabaseConnection;
@@ -24,7 +28,7 @@ pub struct Services {
     pub networks: networks::Networks,
     pub deployment: Option<crate::contracts::Bundle>,
     /// Signs sweeps on live networks. Local Anvil accounts are unlocked in the node.
-    pub executor: Option<PrivateKeySigner>,
+    pub executor: Option<Executor>,
     pub opaque: opaque_ke::ServerSetup<auth::Suite>,
     pub webauthn: Webauthn,
     pub policy: Enforcer,
@@ -32,25 +36,20 @@ pub struct Services {
 }
 
 // Only roles that submit sweeps need the key, so a missing default file is allowed.
-fn executor(
+async fn executor(
     state_dir: &Path,
     configured: Option<&Path>,
+    kms: Option<&KmsSpec>,
     networks: &networks::Networks,
-) -> Result<Option<PrivateKeySigner>> {
-    let required = configured.is_some();
-    let path = configured.map_or_else(|| state_dir.join("executor.key"), Path::to_path_buf);
-    if !required && !path.exists() {
+) -> Result<Option<Executor>> {
+    let Some(key) = Executor::load(Some(state_dir), configured, kms).await? else {
         return Ok(None);
-    }
-    let key = String::from_utf8(networks::private_file(&path)?)
-        .ok()
-        .and_then(|raw| raw.trim().parse::<PrivateKeySigner>().ok())
-        .with_context(|| format!("{} must hold one hex private key", path.display()))?;
+    };
     let expected: Address = field(networks.shared()?, "executor")?.parse()?;
     ensure!(
         key.address() == expected,
         "{} is the key of {}, but the deployment uses executor {expected}",
-        path.display(),
+        key.source(),
         key.address()
     );
     Ok(Some(key))
@@ -73,8 +72,10 @@ pub async fn build_with_config(db: DatabaseConnection, config: &Config) -> Resul
         executor(
             &config.state_dir,
             config.executor_key_file.as_deref(),
+            config.executor_kms.as_ref(),
             &networks,
-        )?
+        )
+        .await?
     } else {
         None
     };

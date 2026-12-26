@@ -5,8 +5,11 @@ pub(crate) mod reserves;
 mod rpc;
 mod verify;
 
-use crate::networks;
-use alloy::{primitives::Address, signers::local::PrivateKeySigner};
+use crate::{
+    bootstrap::signer::{Executor, KmsSpec},
+    networks,
+};
+use alloy::primitives::Address;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
 use rpc::Rpc;
@@ -58,14 +61,6 @@ enum Command {
     Import { file: PathBuf },
 }
 
-fn read_key(path: &Path) -> Result<PrivateKeySigner> {
-    let raw = networks::private_file(path)?;
-    std::str::from_utf8(&raw)
-        .ok()
-        .and_then(|key| key.trim().parse().ok())
-        .with_context(|| format!("Expected one hex private key in {}", path.display()))
-}
-
 impl Args {
     fn file(&self) -> Option<&Path> {
         match &self.command {
@@ -74,21 +69,19 @@ impl Args {
         }
     }
 
-    fn state(&self, dir: Option<&Path>, stored: Option<Bundle>) -> Result<Bundle> {
+    async fn state(&self, dir: Option<&Path>, stored: Option<Bundle>) -> Result<Bundle> {
         let mut executor = self.executor;
-        let key = env::var_os("RILLPAY_EXECUTOR_KEY_FILE").map(PathBuf::from);
-        let default = dir.map(|d| d.join("executor.key"));
-        let path = if let Some(key) = key.as_deref() {
-            Some(key)
-        } else if let Some(default) = default.as_deref()
-            && default.try_exists()?
-        {
-            Some(default)
-        } else {
-            None
-        };
-        if let Some(path) = path {
-            let address = read_key(path)?.address();
+        let key = env::var_os("RILLPAY_EXECUTOR_KEY_FILE")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let kms = env::var("RILLPAY_EXECUTOR_KMS")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .as_deref()
+            .map(KmsSpec::parse)
+            .transpose()?;
+        if let Some(signer) = Executor::load(dir, key.as_deref(), kms.as_ref()).await? {
+            let address = signer.address();
             ensure!(
                 executor.is_none_or(|e| e == address),
                 "Executor key mismatch"
@@ -185,7 +178,7 @@ pub async fn run() -> Result<()> {
     } else {
         None
     };
-    let state = args.state(dir.as_deref(), stored)?;
+    let state = args.state(dir.as_deref(), stored).await?;
     let ids = args.targets(&state)?;
 
     let mut nodes = Vec::new();
