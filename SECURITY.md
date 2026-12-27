@@ -41,7 +41,7 @@ Before accepting live funds:
 - **Use a Safe multisig** as `RILLPAY_OWNER` at the same address on every chain (never a hot wallet or the executor key).
 - **Review EIP-7702 delegations** before enabling any destination wallet with delegated code.
 - **Pin independent RPC providers** or review public RPC quorum settings; understand that a single `RILLPAY_RPC_<chain>` override grants full trust to that provider.
-- **Terminate TLS at a reverse proxy** that strictly overwrites `X-Forwarded-For` and blocks external access to `/metrics`.
+- **Terminate TLS at a reverse proxy** that strictly overwrites `X-Forwarded-For`, and keep `METRICS_ADDR` (if enabled) bound to loopback, a private management interface, or an internal Docker network.
 - **Keep `/var/lib/rillpay` (`0700`) and `executor.key` (`0600`) private**, and back up PostgreSQL together with the state directory.
 - **Require MFA** (passkeys and/or TOTP authenticator) on all Owner and Operator dashboard accounts.
 - **Review [Security Model and Limits](docs/architecture.md#security-model-and-limits)** for known protocol boundaries (deep reorganizations, fee-on-transfer/rebasing tokens, internal native transfers, and gas-price stuck sweeps).

@@ -1,0 +1,454 @@
+{
+  "apiVersion": 1,
+  "groups": [
+    {
+      "orgId": 1,
+      "name": "RillPay",
+      "folder": "RillPay",
+      "interval": "1m",
+      "rules": [
+        {
+          "uid": "rillpay-process-down",
+          "title": "Process Not Reporting",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "label_replace(absent(up{job=\"rillpay\"} == 1), \"job\", \"rillpay\", \"\", \"\")",
+                "instant": true,
+                "range": false
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "2m",
+          "annotations": {
+            "summary": "{{ index .Labels \"job\" }} has no healthy metrics target."
+          },
+          "labels": {
+            "severity": "critical"
+          }
+        },
+        {
+          "uid": "rillpay-http-errors",
+          "title": "HTTP Server Errors",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "(\n  sum(increase(rillpay_http_requests_total{status=~\"5..\"}[5m]))\n  / sum(increase(rillpay_http_requests_total[5m]))\n) and on () (sum(increase(rillpay_http_requests_total[5m])) >= 20)",
+                "instant": true,
+                "range": false
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.05
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "5m",
+          "annotations": {
+            "summary": "Over 5% of HTTP requests returned 5xx in the last 5 minutes."
+          },
+          "labels": {
+            "severity": "critical"
+          }
+        },
+        {
+          "uid": "rillpay-rpc-errors",
+          "title": "RPC Error Rate High",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "(\n  sum by (chain) (increase(rillpay_rpc_requests_total{result!=\"ok\"}[10m]))\n  / sum by (chain) (increase(rillpay_rpc_requests_total[10m]))\n) and on (chain) (sum by (chain) (increase(rillpay_rpc_requests_total[10m])) >= 10)",
+                "instant": true,
+                "range": false
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.25
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "5m",
+          "annotations": {
+            "summary": "Over 25% of RPC requests on chain {{ index .Labels \"chain\" }} failed in the last 10 minutes."
+          },
+          "labels": {
+            "severity": "warning"
+          }
+        },
+        {
+          "uid": "rillpay-rpc-quorum-failures",
+          "title": "RPC Quorum Unavailable",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "sum by (chain) (increase(rillpay_rpc_quorum_failures_total[10m]))",
+                "instant": true,
+                "range": false
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "ge",
+                      "params": [
+                        3
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "2m",
+          "annotations": {
+            "summary": "Chain {{ index .Labels \"chain\" }} experienced 3 or more RPC quorum failures in 10 minutes."
+          },
+          "labels": {
+            "severity": "critical"
+          }
+        },
+        {
+          "uid": "rillpay-rpc-no-healthy-nodes",
+          "title": "No Healthy RPC Nodes",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "(max by (chain) (rillpay_rpc_nodes{health=\"healthy\"}) == 0) and on (chain) (sum by (chain) (max by (chain, health) (rillpay_rpc_nodes)) > 0)",
+                "instant": true,
+                "range": false
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "lt",
+                      "params": [
+                        1
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "5m",
+          "annotations": {
+            "summary": "Chain {{ index .Labels \"chain\" }} has no healthy enabled RPC nodes."
+          },
+          "labels": {
+            "severity": "critical"
+          }
+        },
+        {
+          "uid": "rillpay-block-lag",
+          "title": "Chain Scan Lagging",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "max by (chain) (rillpay_block_lag)",
+                "instant": true,
+                "range": false
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        50
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "5m",
+          "annotations": {
+            "summary": "Chain {{ index .Labels \"chain\" }} scanner is more than 50 blocks behind head."
+          },
+          "labels": {
+            "severity": "warning"
+          }
+        },
+        {
+          "uid": "rillpay-job-backlog",
+          "title": "Jobs Waiting for a Worker",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "max by (consumer) (rillpay_oldest_job_seconds)",
+                "instant": true,
+                "range": false
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        300
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "5m",
+          "annotations": {
+            "summary": "A ready {{ index .Labels \"consumer\" }} job has waited over 5 minutes for a worker."
+          },
+          "labels": {
+            "severity": "warning"
+          }
+        },
+        {
+          "uid": "rillpay-dead-jobs",
+          "title": "Dead Jobs Present",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "max by (consumer) (rillpay_jobs_dead)",
+                "instant": true,
+                "range": false
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "5m",
+          "annotations": {
+            "summary": "Dead {{ index .Labels \"consumer\" }} jobs require operator inspection."
+          },
+          "labels": {
+            "severity": "warning"
+          }
+        },
+        {
+          "uid": "rillpay-scan-errors",
+          "title": "Scanner Errors",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "sum(increase(rillpay_scan_errors_total[15m]))",
+                "instant": true,
+                "range": false
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "ge",
+                      "params": [
+                        5
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "5m",
+          "annotations": {
+            "summary": "5 or more blockchain scanner errors occurred in the last 15 minutes."
+          },
+          "labels": {
+            "severity": "warning"
+          }
+        }
+      ]
+    }
+  ]
+}

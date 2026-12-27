@@ -24,6 +24,7 @@ This guide covers day-to-day administration, configuration, RPC management, back
 | `RILLPAY_ORIGIN` | *Required* (`http://localhost:5173` in local mode) | Public HTTPS origin (`scheme://host[:port]`, no path) for links, RFC 9421 signatures, WebAuthn passkeys, and Turnstile |
 | `RILLPAY_HTTP_HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | HTTP bind address |
 | `RILLPAY_HTTP_PORT` | `5173` (`17890` without `embed-web`) | HTTP listening port |
+| `METRICS_ADDR` | Off | Dedicated Prometheus metrics bind address (`127.0.0.1:9464`, `:9464`, etc.); serves `GET /metrics` on a separate listener across `all`, `serve`, and `worker` roles |
 | `RILLPAY_SWEEP_WAIT_SECS` | `300` | Minimum wait time (seconds) before pooling balances into an automatic sweep |
 | `RATE_API_URL` | `@fawazahmed0/currency-api` (jsDelivr) | Base URL for automatic exchange rates (appends `<lowercase_code>.json`) |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Off | Cloudflare Turnstile challenge on dashboard sign-in (set both) |
@@ -183,7 +184,29 @@ Always back up **PostgreSQL** and **`RILLPAY_STATE_DIR`** (Docker volumes `postg
 ## Monitoring & Alerts
 
 - **Health Check:** `GET /health` returns HTTP `200` with body `ok`.
-- **Prometheus Metrics:** Exposed at `GET /metrics` on the API port. **Keep `/metrics` internal** — it has no authentication.
+- **Prometheus Metrics (`METRICS_ADDR`):** Disabled by default and never exposed on the public API port (`5173`). Set `METRICS_ADDR` (for example `127.0.0.1:9464` or `:9464` on an internal network) to serve `GET /metrics` on a dedicated listener across `rillpay all`, `rillpay serve`, and `rillpay worker <kind>`. Keep `METRICS_ADDR` internal — `/metrics` has no authentication.
+
+### Exported Metric Families
+
+- **HTTP API** — `rillpay_http_requests_total{method, route, status}` and `rillpay_http_request_duration_seconds{method, route}` (using matched route templates or `unmatched` so label cardinality stays bounded).
+- **RPC & Quorum** — `rillpay_rpc_requests_total{chain, method, result}`, `rillpay_rpc_request_duration_seconds{chain, method}`, `rillpay_rpc_quorum_failures_total{chain, method}`, and `rillpay_rpc_nodes{chain, health}` (`healthy`, `degraded`, `down`).
+- **Blockchain, Payments & Queues** — `rillpay_blocks_total`, `rillpay_block_lag`, `rillpay_scan_errors_total`, `rillpay_transfers_total`, `rillpay_sweeps_total`, `rillpay_jobs_total`, `rillpay_jobs_ready`, `rillpay_jobs_dead`, `rillpay_oldest_job_seconds`, and `rillpay_queue_errors_total`.
+- **Process Resources** — `process_start_time_seconds`, and on Linux `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_virtual_memory_bytes`, and `process_open_fds`.
+
+### Example Prometheus & Grafana Stack
+
+The repository includes an optional Compose overlay ([`compose.observability.yaml`](../compose.observability.yaml)) and provisioned configs under [`deploy/observability/`](../deploy/observability/):
+
+- Runs Prometheus and Grafana on an internal `metrics` Docker network (`rillpay` sets `METRICS_ADDR=:9464` internally without publishing port `9464` to the host).
+- Provisions the **RillPay | Service Health** dashboard ([`deploy/observability/grafana/dashboards/service-health.json`](../deploy/observability/grafana/dashboards/service-health.json)) and alert rules ([`deploy/observability/grafana/provisioning/alerting/rules.json`](../deploy/observability/grafana/provisioning/alerting/rules.json)) with Telegram contact-point routing.
+
+Set `GRAFANA_ADMIN_PASSWORD`, `GRAFANA_TELEGRAM_BOT_TOKEN`, and `GRAFANA_TELEGRAM_CHAT_ID` in `.env`, then start the stack:
+
+```sh
+docker compose -f compose.yaml -f compose.observability.yaml up -d
+```
+
+Grafana binds to `127.0.0.1:${GRAFANA_PORT:-3000}` by default; expose it only behind a private tunnel or authenticated proxy.
 
 ### Critical Log Signals
 

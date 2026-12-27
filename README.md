@@ -21,7 +21,7 @@ Assign multiple deterministic receiving addresses to a single payment order or d
 - **Non-Custodial Treasury Routing** — Funds swept from receivers can only be transferred to treasury destinations registered in the chain's `WalletRegistry` (up to 32 destinations with uniform per-receiver distribution). The online sweep executor only pays gas and can never redirect funds.
 - **Gas-Aware Automatic Sweeps** — Batches up to **64 balances** per sweep transaction, splits batches exceeding 5,000,000 gas, enforces configurable USD batch thresholds and percentage fee caps, and isolates failing assets with exponential backoff.
 - **Multi-Application API & Webhooks** — Host multiple isolated applications on one treasury, each with its own [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) HMAC-SHA256 API credentials, IP allowlists, deposit rules, and [Standard Webhooks](https://www.standardwebhooks.com/) deliveries. Interactive OpenAPI reference is served at `/docs/v1`.
-- **Hardened Operations & Security** — Multi-provider RPC quorum with automatic public-endpoint discovery, OPAQUE password authentication + WebAuthn passkeys + TOTP MFA, Casbin RBAC (`Owner`, `Operator`, `Viewer`), PostgreSQL-durable job queues, Prometheus `/metrics`, and Telegram fee-wallet alerts.
+- **Hardened Operations & Security** — Multi-provider RPC quorum with automatic public-endpoint discovery, OPAQUE password authentication + WebAuthn passkeys + TOTP MFA, Casbin RBAC (`Owner`, `Operator`, `Viewer`), PostgreSQL-durable job queues, dedicated Prometheus `METRICS_ADDR` endpoint (with an example Prometheus + Grafana Compose overlay), and Telegram fee-wallet alerts.
 - **Upgradeable Foundry Contract Workflow** — Smart contracts are developed, tested, deployed, governed, and UUPS-upgraded natively with Foundry (`forge`, `cast`, `anvil`), with Safe Transaction Builder v1.0 batch export and zero static bytecode pinning in the Rust server.
 
 ---
@@ -148,14 +148,16 @@ Follow the step-by-step **[Production Deployment Guide](docs/deployment.md)** fo
 
 ```text
 .
-├── src/                # Rust gateway binary (HTTP API, scanner, ledger, sweeps, webhooks, contracts CLI)
-├── contracts/          # Foundry project (src/RillPay.sol, script/, test/, foundry.toml)
-├── web/                # React 19 + TypeScript dashboard, checkout, and embeddable widgets
-├── resources/          # Network catalog, asset presets, RPC seed directory, OpenAPI guide
-├── scripts/            # Local devnet launcher, release packager, Docker smoke test
-├── docs/               # Architecture, deployment, and operations documentation
-├── compose.yaml        # Production Docker Compose stack (PostgreSQL 19, Valkey 9, RillPay)
-└── Dockerfile          # Multi-stage Debian Trixie container image
+├── src/                        # Rust gateway binary (HTTP API, scanner, ledger, sweeps, webhooks, contracts CLI)
+├── contracts/                  # Foundry project (src/RillPay.sol, script/, test/, foundry.toml)
+├── web/                        # React 19 + TypeScript dashboard, checkout, and embeddable widgets
+├── resources/                  # Network catalog, asset presets, RPC seed directory, OpenAPI guide
+├── scripts/                    # Local devnet launcher, release packager, Docker smoke test
+├── deploy/observability/       # Example Prometheus config, Grafana dashboard, and alert rules
+├── docs/                       # Architecture, deployment, and operations documentation
+├── compose.yaml                # Production Docker Compose stack (PostgreSQL 19, Valkey 9, RillPay)
+├── compose.observability.yaml  # Optional Prometheus + Grafana overlay for METRICS_ADDR
+└── Dockerfile                  # Multi-stage Debian Trixie container image
 ```
 
 ---

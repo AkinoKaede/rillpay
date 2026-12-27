@@ -1,7 +1,10 @@
 use super::signer::KmsSpec;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
-use std::{net::IpAddr, path::PathBuf};
+use std::{
+    net::{IpAddr, SocketAddr},
+    path::PathBuf,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -79,6 +82,7 @@ pub struct Config {
     pub executor_kms: Option<KmsSpec>,
     pub http_host: IpAddr,
     pub http_port: u16,
+    pub metrics_addr: Option<SocketAddr>,
     pub sweep_wait_secs: u32,
 }
 
@@ -148,6 +152,11 @@ impl Config {
             .unwrap_or_else(|| "127.0.0.1".to_owned())
             .parse::<IpAddr>()
             .context("Invalid RILLPAY_HTTP_HOST")?;
+        let metrics_addr = variable("METRICS_ADDR")
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .map(|value| crate::observability::parse_metrics_addr(&value))
+            .transpose()?;
         let sweep_wait_secs = variable("RILLPAY_SWEEP_WAIT_SECS")
             .unwrap_or_else(|| "300".to_owned())
             .parse::<u32>()
@@ -170,6 +179,7 @@ impl Config {
             executor_kms,
             http_host,
             http_port,
+            metrics_addr,
             sweep_wait_secs,
         })
     }

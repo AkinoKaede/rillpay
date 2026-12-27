@@ -1,0 +1,71 @@
+# Prometheus and Grafana overlay. Metrics stay on an internal network;
+# Grafana listens on the host's loopback only.
+#   docker compose -f compose.yaml -f compose.observability.yaml up -d
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "50m", max-file: "5"}
+
+services:
+  rillpay:
+    environment:
+      METRICS_ADDR: ":9464"
+    networks: [default, metrics]
+
+  prometheus:
+    image: prom/prometheus:v3
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-1y}
+      - --storage.tsdb.retention.size=${PROMETHEUS_RETENTION_SIZE:-20GB}
+      # Counts the first increment of a new series, e.g. a chain's first RPC error.
+      - --enable-feature=created-timestamp-zero-ingestion
+    volumes:
+      - ./deploy/observability/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks: [metrics]
+    logging: *logging
+
+  grafana:
+    image: grafana/grafana:13.2
+    environment:
+      GF_SECURITY_ADMIN_USER: "${GRAFANA_ADMIN_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # Use only bundled plugins; never download or update them at runtime.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_SERVER_ROOT_URL: "${GRAFANA_ROOT_URL:-http://localhost:3000/}"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/service-health.json
+      TELEGRAM_BOT_TOKEN: "${GRAFANA_TELEGRAM_BOT_TOKEN:?Set GRAFANA_TELEGRAM_BOT_TOKEN}"
+      TELEGRAM_CHAT_ID: "${GRAFANA_TELEGRAM_CHAT_ID:?Set GRAFANA_TELEGRAM_CHAT_ID}"
+    volumes:
+      - ./deploy/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    tmpfs: [/tmp]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    depends_on: [prometheus]
+    restart: unless-stopped
+    # metrics is internal; the default network lets Grafana reach Telegram.
+    networks: [metrics, default]
+    logging: *logging
+
+volumes:
+  prometheus-data:
+  grafana-data:
+
+networks:
+  metrics:
+    internal: true

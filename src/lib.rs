@@ -9,6 +9,7 @@ mod identity;
 mod jobs;
 mod ledger;
 mod limits;
+mod observability;
 mod payments;
 mod pricing;
 mod shared;

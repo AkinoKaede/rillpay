@@ -49,6 +49,10 @@ pub async fn run() -> Result<()> {
         )
         .init();
     let config = Config::load()?;
+    let metrics_listener = match config.metrics_addr {
+        Some(addr) => Some(crate::observability::bind(addr).await?),
+        None => None,
+    };
     let db = storage::connect().await?;
     let app = context::build_with_config(db, &config).await?;
     crate::blockchain::settings::refresh(&app).await?;
@@ -60,10 +64,23 @@ pub async fn run() -> Result<()> {
     {
         tracing::warn!("No executor key: payments settle, but sweeps cannot be sent");
     }
-    let metrics = metrics_exporter_prometheus::PrometheusBuilder::new().install_recorder()?;
+    let metrics_enabled = metrics_listener.is_some();
     let (stop, mut stopped) = watch::channel(false);
     let mut background = JoinSet::new();
     let mut workers = JoinSet::new();
+    if let Some(listener) = metrics_listener {
+        let handle = crate::observability::install_recorder()?;
+        tracing::info!(address = %listener.local_addr()?, "Metrics server ready");
+        background.spawn(crate::observability::upkeep(
+            handle.clone(),
+            stopped.clone(),
+        ));
+        workers.spawn(crate::observability::serve(
+            listener,
+            handle,
+            stopped.clone(),
+        ));
+    }
     background.spawn(crate::blockchain::pool::metrics(
         app.clone(),
         stopped.clone(),
@@ -130,8 +147,14 @@ pub async fn run() -> Result<()> {
     if role.includes(Role::Serve) {
         let listener = tokio::net::TcpListener::bind((config.http_host, config.http_port)).await?;
         background.spawn(http::realtime::listen(app.clone(), stopped.clone()));
-        background.spawn(jobs::observe(app.db.clone(), stopped.clone()));
-        let router = http::router(app.clone(), metrics);
+        if metrics_enabled {
+            background.spawn(jobs::observe(app.db.clone(), stopped.clone()));
+            background.spawn(crate::observability::observe_rpc_nodes(
+                app.clone(),
+                stopped.clone(),
+            ));
+        }
+        let router = http::router(app.clone());
         tracing::info!(address = %listener.local_addr()?, "RillPay gateway ready");
         workers.spawn(async move {
             if let Err(err) = axum::serve(

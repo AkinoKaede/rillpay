@@ -70,7 +70,7 @@ async fn history(
     };
     response(result.await)
 }
-pub fn router(app: App, metrics: metrics_exporter_prometheus::PrometheusHandle) -> Router {
+pub fn router(app: App) -> Router {
     let router = Router::new()
         .merge(monitoring::routes())
         .route(
@@ -102,8 +102,7 @@ pub fn router(app: App, metrics: metrics_exporter_prometheus::PrometheusHandle) 
             app.clone(),
             client_ip::admit,
         ))
-        .route("/health", get(|| async { "ok" }))
-        .route("/metrics", get(move || async move { metrics.render() }));
+        .route("/health", get(|| async { "ok" }));
     #[cfg(feature = "embed-web")]
     let router = router.merge(web::router());
     router
@@ -121,6 +120,9 @@ pub fn router(app: App, metrics: metrics_exporter_prometheus::PrometheusHandle) 
                 }
                 response
             },
+        ))
+        .layer(axum::middleware::from_fn(
+            crate::observability::http_metrics,
         ))
         .layer(TraceLayer::new_for_http())
         .with_state(app)

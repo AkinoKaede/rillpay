@@ -208,8 +208,11 @@ pub async fn rpc(app: &App, chain: i32, method: &str, params: Value) -> Result<V
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         return read().await.inspect_err(|e| {
-            if method != "eth_blockNumber" && !e.is::<EstimateReverted>() {
-                tracing::warn!(chain, method, %e, "RPC quorum unavailable");
+            if !e.is::<EstimateReverted>() {
+                crate::observability::record_rpc_quorum_failure(chain, method);
+                if method != "eth_blockNumber" {
+                    tracing::warn!(chain, method, %e, "RPC quorum unavailable");
+                }
             }
         });
     }
@@ -377,7 +380,10 @@ pub(in crate::blockchain) async fn corroborate(
                 break;
             }
         }
-        ensure!(settled(&needed), "RPC_DISAGREEMENT");
+        if !settled(&needed) {
+            crate::observability::record_rpc_quorum_failure(chain, "corroborate");
+            bail!("RPC_DISAGREEMENT");
+        }
     }
     Ok(())
 }

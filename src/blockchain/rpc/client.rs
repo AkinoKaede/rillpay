@@ -183,6 +183,12 @@ pub(super) async fn post_to<T: RpcValue>(
         None
     };
     let elapsed = in_flight.finish(ok, tip);
+    let outcome = match &result {
+        Ok(_) if ok => "ok",
+        Ok(_) => "rpc_error",
+        Err(err) => crate::observability::classify_rpc_error(err),
+    };
+    crate::observability::record_rpc_request(chain.id, method, outcome, elapsed);
     pool::record(app, chain.id, ok, elapsed);
     result
 }

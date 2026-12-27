@@ -269,7 +269,7 @@ Download a release archive from [GitHub Releases](https://github.com/AkinoKaede/
 
 1. **Terminate TLS in front of `127.0.0.1:5173`** (or your configured `RILLPAY_PORT`).
    - **Overwrite `X-Forwarded-For`** on every incoming request — rate limiting and application IP allowlists depend on it.
-   - **Block public access to `/metrics`** — Prometheus metrics have no authentication.
+   - **Keep `METRICS_ADDR` off public interfaces** — `/metrics` is not served on the public API port (`5173`). When enabling Prometheus metrics via `METRICS_ADDR`, bind it to loopback, a private management IP, or an internal Docker network because `/metrics` has no authentication.
    - Ensure `RILLPAY_ORIGIN` matches the exact public `https://` scheme, hostname, and non-default port; WebAuthn passkeys, API signatures, and checkout links are bound to it.
 2. **Create the Owner account** immediately before opening public traffic, and enroll a passkey and/or TOTP authenticator under **Security**.
 3. **Enable networks & assets:** Newly imported chains start **Disabled**. Under **Treasury → Networks**, enable each chain you want to accept, configure RPC endpoints and confirmation policies, choose accepted assets under **Assets**, and configure automatic sweeps under **Treasury → Sweeps → Settings**.

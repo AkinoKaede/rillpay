@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+# DNS discovery finds every replica of a scaled service.
+scrape_configs:
+  - job_name: rillpay
+    dns_sd_configs:
+      - names: [rillpay]
+        type: A
+        port: 9464
+        refresh_interval: 30s
+  - job_name: prometheus
+    static_configs:
+      - targets: [localhost:9090]
