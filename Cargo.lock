@@ -6372,7 +6372,7 @@ dependencies = [
 
 [[package]]
 name = "rillpay"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "alloy",
  "anyhow",
