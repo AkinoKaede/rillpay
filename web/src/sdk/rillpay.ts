@@ -146,9 +146,10 @@ function createFrame(
   frame.allow = "clipboard-write";
   frame.referrerPolicy = "no-referrer";
   frame.style.cssText =
-    "display:block;width:100%;height:240px;border:0;background:transparent";
+    "display:block;width:100%;height:240px;border:0;background:transparent;visibility:hidden";
 
   let theme = initialTheme;
+  let acknowledged = false;
   let notifiedReady = false;
   const media = matchMedia("(prefers-color-scheme: dark)");
 
@@ -164,7 +165,14 @@ function createFrame(
     }
   }
 
+  function reveal() {
+    loader.remove();
+    host.style.minHeight = "";
+    frame.style.visibility = "";
+  }
+
   function markReady() {
+    reveal();
     if (notifiedReady) return;
     notifiedReady = true;
     onReady?.();
@@ -173,23 +181,25 @@ function createFrame(
   syncColorScheme(initialTheme);
   media.addEventListener("change", onSystemThemeChange);
 
-  // The page in the frame shows its own loader from here on.
-  function loaded() {
-    loader.remove();
-    host.style.minHeight = "";
-  }
-  frame.addEventListener("load", loaded);
+  // Reveal non-RillPay error pages whose load completes without posting any frame message.
+  frame.addEventListener("load", () => {
+    setTimeout(() => {
+      if (!acknowledged) markReady();
+    }, 0);
+  });
 
   function receive(event: MessageEvent<unknown>) {
     if (event.origin !== gateway || event.source !== frame.contentWindow)
       return;
-    loaded();
+    acknowledged = true;
     if (!isRecord(event.data)) return;
     if (event.data.type === "rillpay.resize") {
       const height = event.data.height;
       if (typeof height === "number" && Number.isFinite(height)) {
-        frame.style.height = `${Math.min(2400, Math.max(100, height))}px`;
-        markReady();
+        if (height > 0) {
+          frame.style.height = `${Math.min(2400, Math.max(100, height))}px`;
+        }
+        if (event.data.ready !== false) markReady();
       }
       return;
     }
@@ -346,7 +356,7 @@ function mountDeposit(
         if (currentTheme) url.searchParams.set("theme", currentTheme);
         frame.src = url.href;
         host.append(frame);
-        container.replaceChildren(host);
+        if (host.parentNode !== container) container.replaceChildren(host);
       } else {
         send();
       }

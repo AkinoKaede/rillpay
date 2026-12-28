@@ -58,7 +58,6 @@ export function DepositWidget() {
   if (!session) return <LoadingScreen />;
   return (
     <Session
-      key={session}
       session={session}
       {...{ slot, switchTo }}
       selected={selected}
@@ -80,7 +79,8 @@ function Session({
   selected: string;
   select: (id: string) => void;
 }) {
-  const [expired, expire] = useState(false);
+  const [expiredSession, expireSession] = useState<string | null>(null);
+  const expired = expiredSession === session;
   const client = useQueryClient();
   const key = (target: number) => ["widget", session, selected, target];
   const load = (target: number) =>
@@ -122,7 +122,7 @@ function Session({
   useEffect(() => {
     if (!end) return;
     const check = () => {
-      if (Date.now() >= Date.parse(end)) expire(true);
+      if (Date.now() >= Date.parse(end)) expireSession(session);
     };
     const timer = setTimeout(check, Math.max(0, Date.parse(end) - Date.now()));
     document.addEventListener("visibilitychange", check);
@@ -130,7 +130,7 @@ function Session({
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [end]);
+  }, [end, session]);
   if (expired || error?.message === "NOT_FOUND")
     return (
       <main className="deposit-widget">

@@ -21,11 +21,23 @@ export function notifyApplication(message: unknown) {
 
 export function observeFrame(root: HTMLElement) {
   if (!embedded || window.parent === window) return;
-  const observer = new ResizeObserver(() => {
+  let sentReady = false;
+  function measure() {
+    const ready = root.childElementCount > 0 && !root.querySelector(".splash");
+    if (!ready) return;
     const height = Math.ceil(
       Math.max(root.getBoundingClientRect().height, root.scrollHeight),
     );
-    window.parent.postMessage({ type: "rillpay.resize", height }, "*");
-  });
+    window.parent.postMessage(
+      { type: "rillpay.resize", height, ready: true },
+      "*",
+    );
+    sentReady = true;
+  }
+  const observer = new ResizeObserver(measure);
   observer.observe(root);
+  const mutations = new MutationObserver(() => {
+    if (!sentReady) measure();
+  });
+  mutations.observe(root, { childList: true, subtree: true });
 }

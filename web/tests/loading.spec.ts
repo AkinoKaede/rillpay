@@ -101,42 +101,67 @@ test("Checkout retries server errors without showing internal codes", async ({
   expect(attempts).toBe(4);
 });
 
-test("An embedded payment has one loader at a time", async ({ page }) => {
+test("An embedded payment keeps one continuous loader and defers onReady until content mounts", async ({
+  page,
+}) => {
   await closeOrder(page);
   const answer = await hold(page, "**/api/checkout/**");
   const start = await hold(page, "**/src/main.tsx*");
   const load = await hold(page, /\/pay\/test/);
   await openShop(page);
   await page.evaluate((url) => {
-    const { RillPay } = window as unknown as {
+    const scope = window as unknown as {
       RillPay: { mountPayment: (el: Element, options: object) => unknown };
+      readyCount: number;
     };
-    RillPay.mountPayment(document.querySelector("#host")!, { url });
+    scope.readyCount = 0;
+    scope.RillPay.mountPayment(document.querySelector("#host")!, {
+      url,
+      onReady: () => {
+        scope.readyCount += 1;
+      },
+    });
   }, origin + "/pay/test");
   const loader = page.locator("#host").getByRole("progressbar");
+  const iframe = page.locator("#host iframe");
   const frame = page.frameLocator("iframe");
   await expect(loader).toBeVisible();
+  await expect(iframe).toHaveCSS("visibility", "hidden");
   load();
-  await expect(frame.locator(".splash-track")).toBeVisible();
-  await expect(loader).toHaveCount(0);
-  await expect(frame.locator(".splash .brand")).toBeHidden();
-  await expect(frame.locator("body")).toHaveCSS(
-    "background-color",
-    "rgba(0, 0, 0, 0)",
-  );
+  await expect(frame.locator(".splash-track")).toHaveCount(1);
+  await expect(loader).toBeVisible();
+  await expect(iframe).toHaveCSS("visibility", "hidden");
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { readyCount: number }).readyCount,
+    ),
+  ).toBe(0);
   start();
   await expect(
     frame.locator('main.splash[role="status"] .splash-track'),
-  ).toBeVisible();
-  await expect(frame.locator(".splash .brand")).toBeHidden();
+  ).toHaveCount(1);
   await expect(frame.locator(".loading-quote")).toHaveCount(0);
+  await expect(loader).toBeVisible();
+  await expect(iframe).toHaveCSS("visibility", "hidden");
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { readyCount: number }).readyCount,
+    ),
+  ).toBe(0);
+  answer();
+  await expect(iframe).toHaveCSS("visibility", "visible");
+  await expect(loader).toHaveCount(0);
+  await expect(frame.getByRole("alert")).toBeVisible();
+  await expect(frame.locator(".splash")).toHaveCount(0);
   await expect(frame.locator("body")).toHaveCSS(
     "background-color",
     "rgba(0, 0, 0, 0)",
   );
-  answer();
-  await expect(frame.getByRole("alert")).toBeVisible();
-  await expect(frame.locator(".splash")).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { readyCount: number }).readyCount,
+    ),
+  ).toBe(1);
 });
 
 test("The deposit widget recovers silently after an RPC outage", async ({
@@ -207,10 +232,38 @@ test("A transfer waiting for finality shows a pending label without a count", as
   await expect(widget.getByRole("progressbar")).toHaveCount(0);
 });
 
-test("The deposit widget loads while its session is created", async ({
+test("The deposit widget keeps one loader until ready and defers onReady until deposit data renders", async ({
   page,
 }) => {
-  await closeOrder(page);
+  await page.route("**/api/widget/v1/deposit", (route) =>
+    route.fulfill({
+      json: {
+        assets: [
+          {
+            id: "8453-USDC",
+            chain: 8453,
+            symbol: "USDC",
+            contract: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          },
+        ],
+        slots: [{ slot: 1, address: "0x" + "1".repeat(40) }],
+        address_limit: 5,
+        next_address_at: null,
+        quote: {
+          address: "0x" + "1".repeat(40),
+          asset: "8453-USDC",
+          minimum: "1",
+          accumulated: "0",
+          remaining: "1",
+          rate: "1",
+        },
+        currency: "USD",
+        expires_at: new Date(Date.now() + 900000).toISOString(),
+        pending_transactions: [],
+        recent_transactions: [],
+      },
+    }),
+  );
   const answer = await hold(page, "**/api/widget/**");
   await openShop(page);
   await page.evaluate((url) => {
@@ -218,10 +271,21 @@ test("The deposit widget loads while its session is created", async ({
       RillPay: { mountDeposit: (el: Element, options: object) => unknown };
       finish: () => void;
       widget: unknown;
+      readyCount: number;
+      heightAtReady: number;
     };
+    scope.readyCount = 0;
+    scope.heightAtReady = 0;
     scope.widget = scope.RillPay.mountDeposit(
       document.querySelector("#host")!,
       {
+        onReady: () => {
+          scope.readyCount += 1;
+          const frame = document.querySelector("#host iframe");
+          scope.heightAtReady = frame
+            ? Math.round(frame.getBoundingClientRect().height)
+            : 0;
+        },
         createSession: () =>
           new Promise((resolve) => {
             scope.finish = () =>
@@ -239,20 +303,40 @@ test("The deposit widget loads while its session is created", async ({
   await page.evaluate(() =>
     (window as unknown as { finish: () => void }).finish(),
   );
+  const iframe = page.locator("#host iframe");
   const frame = page.frameLocator("iframe");
   await expect(
     frame.locator('main.splash[role="status"] .splash-track'),
-  ).toBeVisible();
-  await expect(frame.locator(".splash .brand")).toBeHidden();
+  ).toHaveCount(1);
   await expect(frame.locator(".loading-quote")).toHaveCount(0);
+  await expect(loader).toBeVisible();
+  await expect(iframe).toHaveCSS("visibility", "hidden");
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { readyCount: number }).readyCount,
+    ),
+  ).toBe(0);
+  answer();
+  await expect(iframe).toHaveCSS("visibility", "visible");
+  await expect(loader).toHaveCount(0);
+  await expect(frame.locator(".qr svg")).toBeVisible();
+  await expect(frame.locator(".splash")).toHaveCount(0);
   await expect(frame.locator("body")).toHaveCSS(
     "background-color",
     "rgba(0, 0, 0, 0)",
   );
-  await expect(loader).toHaveCount(0);
-  answer();
-  await expect(frame.getByRole("alert")).toBeVisible();
-  await expect(frame.locator(".splash")).toHaveCount(0);
+  const { readyCount, heightAtReady } = await page.evaluate(() => {
+    const scope = window as unknown as {
+      readyCount: number;
+      heightAtReady: number;
+    };
+    return {
+      readyCount: scope.readyCount,
+      heightAtReady: scope.heightAtReady,
+    };
+  });
+  expect(readyCount).toBe(1);
+  expect(heightAtReady).toBeGreaterThan(240);
   await page.evaluate(() =>
     (window as unknown as { widget: { destroy: () => void } }).widget.destroy(),
   );
