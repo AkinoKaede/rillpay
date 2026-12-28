@@ -4,6 +4,7 @@ html:has(.checkout:not(.embedded)) {
 }
 // During iframe resizing, a transient vertical scrollbar must not change
 // the available width or trigger another layout breakpoint.
+html.framed,
 html:has(.checkout.embedded, .deposit-widget) {
   overflow-x: hidden;
   scrollbar-width: none;
@@ -290,9 +291,13 @@ html:has(.checkout.embedded, .deposit-widget) {
 .loading-quote {
   min-height: 370px;
   .qr {
+    box-sizing: content-box;
     width: 212px;
     aspect-ratio: 1;
     background: var(--color-secondary);
+  }
+  &.compact .qr {
+    width: 188px;
   }
 }
 body:has(.deposit-widget, .checkout.embedded) {

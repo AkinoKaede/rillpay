@@ -59,11 +59,14 @@ export function Head({
 }
 
 /** Keeps the height of an address panel while one loads. */
-export function LoadingAddress() {
+export function LoadingAddress({ compact = false }: { compact?: boolean }) {
   return (
-    <div className="details loading-quote" role="status">
+    <div
+      className={"details loading-quote" + (compact ? " compact" : "")}
+      role="status"
+    >
       <span className="sr-only">{t("Loading")}</span>
-      <Skeleton className="mx-auto h-7 w-40" />
+      {!compact && <Skeleton className="mx-auto h-7 w-40" />}
       <div className="qr motion-safe:animate-pulse" />
       <Skeleton className="h-12 w-full" />
       <Skeleton className="h-10 w-full" />

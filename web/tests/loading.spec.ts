@@ -44,7 +44,9 @@ async function openShop(page: Page) {
   await page.goto(`http://localhost:${(shop.address() as AddressInfo).port}/`);
 }
 
-test("The payment page shows a splash, then a skeleton", async ({ page }) => {
+test("The payment page keeps the splash until the order loads", async ({
+  page,
+}) => {
   await closeOrder(page);
   const answer = await hold(page, "**/api/checkout/**");
   const start = await hold(page, "**/src/main.tsx*");
@@ -52,10 +54,14 @@ test("The payment page shows a splash, then a skeleton", async ({ page }) => {
   await expect(page.locator(".splash .brand")).toBeVisible();
   await expect(page.locator(".splash-track")).toBeVisible();
   start();
-  await expect(page.locator(".loading-quote")).toBeVisible();
-  await expect(page.locator(".splash")).toHaveCount(0);
+  await expect(page.locator('main.splash[role="status"] .brand')).toBeVisible();
+  await expect(
+    page.locator('main.splash[role="status"] .splash-track'),
+  ).toBeVisible();
+  await expect(page.locator(".loading-quote")).toHaveCount(0);
   answer();
   await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.locator(".splash")).toHaveCount(0);
   await expect(page.locator(".loading-quote")).toHaveCount(0);
 });
 
@@ -119,9 +125,18 @@ test("An embedded payment has one loader at a time", async ({ page }) => {
     "rgba(0, 0, 0, 0)",
   );
   start();
-  await expect(frame.locator(".loading-quote")).toBeVisible();
+  await expect(
+    frame.locator('main.splash[role="status"] .splash-track'),
+  ).toBeVisible();
+  await expect(frame.locator(".splash .brand")).toBeHidden();
+  await expect(frame.locator(".loading-quote")).toHaveCount(0);
+  await expect(frame.locator("body")).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
   answer();
   await expect(frame.getByRole("alert")).toBeVisible();
+  await expect(frame.locator(".splash")).toHaveCount(0);
 });
 
 test("The deposit widget recovers silently after an RPC outage", async ({
@@ -224,16 +239,111 @@ test("The deposit widget loads while its session is created", async ({
   await page.evaluate(() =>
     (window as unknown as { finish: () => void }).finish(),
   );
+  const frame = page.frameLocator("iframe");
   await expect(
-    page.frameLocator("iframe").locator(".loading-quote"),
+    frame.locator('main.splash[role="status"] .splash-track'),
   ).toBeVisible();
+  await expect(frame.locator(".splash .brand")).toBeHidden();
+  await expect(frame.locator(".loading-quote")).toHaveCount(0);
+  await expect(frame.locator("body")).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
   await expect(loader).toHaveCount(0);
   answer();
-  await expect(page.frameLocator("iframe").getByRole("alert")).toBeVisible();
+  await expect(frame.getByRole("alert")).toBeVisible();
+  await expect(frame.locator(".splash")).toHaveCount(0);
   await page.evaluate(() =>
     (window as unknown as { widget: { destroy: () => void } }).widget.destroy(),
   );
   await expect(page.locator("#host > *")).toHaveCount(0);
+});
+
+test("The deposit widget keeps its QR placeholder aligned in the right column while switching assets", async ({
+  page,
+}) => {
+  const switchGate = gate();
+  const assets = [
+    {
+      id: "8453-USDC",
+      chain: 8453,
+      symbol: "USDC",
+      contract: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    },
+    {
+      id: "137-USDT0",
+      chain: 137,
+      symbol: "USDT0",
+      contract: "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
+    },
+  ];
+  await page.route("**/api/widget/v1/deposit", async (route) => {
+    const body = route.request().postDataJSON() as { asset?: string };
+    if (body.asset === "137-USDT0") {
+      await switchGate.opened;
+    }
+    const chosen = body.asset ?? "8453-USDC";
+    await route.fulfill({
+      json: {
+        assets,
+        slots: [{ slot: 1, address: "0x" + "1".repeat(40) }],
+        address_limit: 5,
+        next_address_at: null,
+        quote: {
+          address: "0x" + "1".repeat(40),
+          asset: chosen,
+          minimum: "1",
+          accumulated: "0",
+          remaining: "1",
+          rate: "1",
+        },
+        currency: "USD",
+        expires_at: new Date(Date.now() + 900000).toISOString(),
+        pending_transactions: [],
+        recent_transactions: [],
+      },
+    });
+  });
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await openShop(page);
+  await page.evaluate((url) => {
+    const { RillPay } = window as unknown as {
+      RillPay: { mountDeposit: (el: Element, options: object) => unknown };
+    };
+    RillPay.mountDeposit(document.querySelector("#host")!, {
+      createSession: () =>
+        Promise.resolve({
+          url,
+          expires_at: new Date(Date.now() + 900000).toISOString(),
+        }),
+    });
+  }, origin + "/widget/deposit#test");
+
+  const widget = page.frameLocator("iframe");
+  const initialQr = widget.locator(
+    ".pay-card .details:not(.loading-quote) .qr",
+  );
+  await expect(initialQr).toBeVisible();
+  const initialBox = await initialQr.boundingBox();
+  expect(initialBox).not.toBeNull();
+
+  await widget.getByRole("button", { name: /USDT0/ }).click();
+  const skeletonQr = widget.locator(".pay-card .details.loading-quote .qr");
+  await expect(skeletonQr).toBeVisible();
+  const skeletonBox = await skeletonQr.boundingBox();
+  expect(skeletonBox).not.toBeNull();
+  expect(
+    Math.abs(
+      skeletonBox!.x +
+        skeletonBox!.width / 2 -
+        (initialBox!.x + initialBox!.width / 2),
+    ),
+  ).toBeLessThan(2);
+  expect(Math.abs(skeletonBox!.width - initialBox!.width)).toBeLessThan(2);
+
+  switchGate.open();
+  await expect(skeletonQr).toHaveCount(0);
+  await expect(initialQr).toBeVisible();
 });
 
 test("The deposit widget supports dark mode, live setTheme, and unclipped recents", async ({

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, Copy } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { Address } from "@/components/address";
+import { LoadingScreen } from "@/components/loading";
 import { Button } from "@/components/ui/button";
 import { msg, received, t } from "@/i18n";
 import { api, retryPaymentRead, ServiceError } from "@/lib/api";
@@ -54,20 +55,15 @@ export function DepositWidget() {
     };
   }, []);
   if (window.parent === window) return null;
+  if (!session) return <LoadingScreen />;
   return (
-    <main className="deposit-widget">
-      {session ? (
-        <Session
-          key={session}
-          session={session}
-          {...{ slot, switchTo }}
-          selected={selected}
-          select={select}
-        />
-      ) : (
-        <LoadingAddress />
-      )}
-    </main>
+    <Session
+      key={session}
+      session={session}
+      {...{ slot, switchTo }}
+      selected={selected}
+      select={select}
+    />
   );
 }
 
@@ -137,48 +133,59 @@ function Session({
   }, [end]);
   if (expired || error?.message === "NOT_FOUND")
     return (
-      <p role="alert" className="outcome">
-        {t("Session expired. Reopen the deposit widget.")}
-      </p>
+      <main className="deposit-widget">
+        <p role="alert" className="outcome">
+          {t("Session expired. Reopen the deposit widget.")}
+        </p>
+      </main>
     );
   if (error?.message === "CLOSED")
     return (
-      <p role="alert" className="outcome">
-        {t(
-          "This account no longer accepts deposits. Do not send funds to its addresses.",
-        )}
-      </p>
+      <main className="deposit-widget">
+        <p role="alert" className="outcome">
+          {t(
+            "This account no longer accepts deposits. Do not send funds to its addresses.",
+          )}
+        </p>
+      </main>
     );
   if (error instanceof ServiceError)
     return (
-      <div className="outcome">
-        <Button onClick={() => void refetch()}>{t("Try Again")}</Button>
-        {selected && (
-          <Button variant="outline" onClick={() => select("")}>
-            {msg.paymentOptions}
-          </Button>
-        )}
-      </div>
+      <main className="deposit-widget">
+        <div className="outcome">
+          <Button onClick={() => void refetch()}>{t("Try Again")}</Button>
+          {selected && (
+            <Button variant="outline" onClick={() => select("")}>
+              {msg.paymentOptions}
+            </Button>
+          )}
+        </div>
+      </main>
     );
   if (error)
     return (
-      <div role="alert" className="outcome">
-        {explain(error)}
-        <Button onClick={() => (selected ? select("") : void refetch())}>
-          {selected ? msg.paymentOptions : t("Try Again")}
-        </Button>
-      </div>
+      <main className="deposit-widget">
+        <div role="alert" className="outcome">
+          {explain(error)}
+          <Button onClick={() => (selected ? select("") : void refetch())}>
+            {selected ? msg.paymentOptions : t("Try Again")}
+          </Button>
+        </div>
+      </main>
     );
-  if (!data) return <LoadingAddress />;
+  if (!data) return <LoadingScreen />;
   return (
-    <DepositContent
-      data={data}
-      select={select}
-      {...{ slot, session }}
-      changing={change.isPending || isPlaceholderData}
-      switchTo={chooseSlot}
-      refresh={() => void refetch()}
-    />
+    <main className="deposit-widget">
+      <DepositContent
+        data={data}
+        select={select}
+        {...{ slot, session }}
+        switching={isPlaceholderData && !!selected && !data.quote}
+        changing={change.isPending || isPlaceholderData}
+        switchTo={chooseSlot}
+        refresh={() => void refetch()}
+      />
+    </main>
   );
 }
 
@@ -188,12 +195,14 @@ export function DepositContent({
   slot,
   switchTo,
   refresh,
+  switching,
   changing,
   session,
 }: {
   slot: number;
   switchTo: (slot: number) => void;
   refresh: () => void;
+  switching: boolean;
   changing: boolean;
   session: string;
   data: Deposit;
@@ -257,6 +266,8 @@ export function DepositContent({
             refresh={refresh}
           />
         </div>
+      ) : switching ? (
+        <LoadingAddress compact />
       ) : (
         !!assets.length && (
           <p className="widget-choice">
