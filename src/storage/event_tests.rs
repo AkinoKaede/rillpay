@@ -282,21 +282,29 @@ async fn recovery() -> Result<()> {
     let mut unknown = first.clone();
     unknown.idx = 2;
     unknown.contract = Address::repeat_byte(42);
-    let matches = ingestion::match_batch(&tx, &[first, second, unknown]).await?;
-    assert_eq!(matches.len(), 3);
+    let matches = ingestion::match_batch(&tx, 1, &[first, second, unknown.clone()]).await?;
+    assert_eq!(matches.len(), 2);
     for _ in 0..2 {
-        assert!(ingestion::apply(&tx, 1, 1, 100, &matches).await?);
+        assert!(!ingestion::apply(&tx, 1, 1, 100, &matches).await?);
     }
+    // Even if an unregistered token reaches ledger::post directly, ignore it.
+    assert!(
+        !ingestion::apply(
+            &tx,
+            1,
+            1,
+            100,
+            &[Matched {
+                movement: unknown,
+                order: "order".into(),
+            }],
+        )
+        .await?
+    );
     let saved = orders::Entity::find_by_id("order").one(&tx).await?.unwrap();
     assert_eq!(saved.status, "paid");
     assert_eq!(saved.paid, 10);
-    let observation = receiver_observations::Entity::find()
-        .one(&tx)
-        .await?
-        .unwrap();
-    assert_eq!(observation.reason, "unknown_asset");
-    assert_eq!(observation.units, 5);
-    assert!(observation.amount.is_none());
+    assert_eq!(receiver_observations::Entity::find().count(&tx).await?, 0);
     tx.rollback().await?;
     // Two slots on the same chain hold independent balances, including when
     // the operator lowers the token minimum and when a later transfer crosses it.

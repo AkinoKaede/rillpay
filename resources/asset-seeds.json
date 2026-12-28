@@ -44,7 +44,13 @@
     "https://api.coingecko.com/api/v3/coins/stargate-bridged-usdt0",
     "https://opbnb-bridge.bnbchain.org/",
     "https://tokens.coingecko.com/x-layer/all.json",
-    "https://web3.okx.com/xlayer/docs/"
+    "https://web3.okx.com/xlayer/docs/",
+    "https://docs.paxos.com/guides/stablecoin/pyusd/mainnet",
+    "https://www.firstdigitallabs.com/fdusd",
+    "https://www.coinbase.com/cbbtc",
+    "https://github.com/bnb-chain/opbnb-bridge-tokens",
+    "https://docs.celo.org/learn/bridged-tokens/native-ETH-bridging",
+    "https://developers.uniswap.org/docs/unichain/technical-information/contract-addresses"
   ],
   "assets": [
     {
@@ -103,6 +109,46 @@
       "contract": "0xdC035D45d973E3EC169d2276DDab16f1e407384F",
       "decimals": 18,
       "token_icon": "USDS",
+      "enabled_by_default": false,
+      "min_deposit": "0.5"
+    },
+    {
+      "chain_id": 1,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 1,
+      "kind": "erc20",
+      "symbol": "cbBTC",
+      "contract": "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf",
+      "decimals": 8,
+      "token_icon": "CBBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
+      "chain_id": 1,
+      "kind": "erc20",
+      "symbol": "FDUSD",
+      "contract": "0xc5f0f7b66764F6ec8C8Dff7BA683102295E16409",
+      "decimals": 18,
+      "token_icon": "FDUSD",
+      "enabled_by_default": false,
+      "min_deposit": "0.5"
+    },
+    {
+      "chain_id": 1,
+      "kind": "erc20",
+      "symbol": "PYUSD",
+      "contract": "0x6c3ea9036406852006290770BEdFcAbA0e23A0e8",
+      "decimals": 6,
+      "token_icon": "PYUSD",
       "enabled_by_default": false,
       "min_deposit": "0.5"
     },
@@ -166,6 +212,26 @@
       "min_deposit": "0.01"
     },
     {
+      "chain_id": 10,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x4200000000000000000000000000000000000006",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 10,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x68f180fcCe6836688e9084f035309E29Bf0A2095",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
       "chain_id": 56,
       "kind": "native",
       "symbol": "BNB",
@@ -201,6 +267,36 @@
       "contract": "0x1AF3F329e8BE154074D8769D1FFa4eE058B1DBc3",
       "decimals": 18,
       "token_icon": "DAI",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 56,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x2170Ed0880ac9A755fd29B2688956BD959F933F8",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 56,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x0555E30da8f98308EdB960aa94C0Db47230d2B9c",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
+      "chain_id": 56,
+      "kind": "erc20",
+      "symbol": "FDUSD",
+      "contract": "0xc5f0f7b66764F6ec8C8Dff7BA683102295E16409",
+      "decimals": 18,
+      "token_icon": "FDUSD",
       "enabled_by_default": false,
       "min_deposit": "0.01"
     },
@@ -250,6 +346,36 @@
       "contract": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
       "decimals": 6,
       "token_icon": "USDT0",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 137,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 137,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x1BFD67037B42Cf73acF2047067bd4F2C47D9BfD6",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
+      "chain_id": 137,
+      "kind": "erc20",
+      "symbol": "PYUSD",
+      "contract": "0x99aF3EeA856556646C98c8B9b2548Fe815240750",
+      "decimals": 6,
+      "token_icon": "PYUSD",
       "enabled_by_default": false,
       "min_deposit": "0.01"
     },
@@ -313,6 +439,36 @@
       "min_deposit": "0.01"
     },
     {
+      "chain_id": 8453,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x4200000000000000000000000000000000000006",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 8453,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x0555E30da8f98308EdB960aa94C0Db47230d2B9c",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
+      "chain_id": 8453,
+      "kind": "erc20",
+      "symbol": "cbBTC",
+      "contract": "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf",
+      "decimals": 8,
+      "token_icon": "CBBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
       "chain_id": 42161,
       "kind": "native",
       "symbol": "ETH",
@@ -372,6 +528,56 @@
       "min_deposit": "0.01"
     },
     {
+      "chain_id": 42161,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 42161,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
+      "chain_id": 42161,
+      "kind": "erc20",
+      "symbol": "cbBTC",
+      "contract": "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf",
+      "decimals": 8,
+      "token_icon": "CBBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
+      "chain_id": 42161,
+      "kind": "erc20",
+      "symbol": "FDUSD",
+      "contract": "0x93C9932E4afa59201F0B5E63f7d816516F1669fE",
+      "decimals": 18,
+      "token_icon": "FDUSD",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 42161,
+      "kind": "erc20",
+      "symbol": "PYUSD",
+      "contract": "0x46850aD61C2B7d64d08c9C754F45254596696984",
+      "decimals": 6,
+      "token_icon": "PYUSD",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
       "chain_id": 43114,
       "kind": "native",
       "symbol": "AVAX",
@@ -391,6 +597,56 @@
       "min_deposit": "0.01"
     },
     {
+      "chain_id": 43114,
+      "kind": "erc20",
+      "symbol": "USDT",
+      "contract": "0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7",
+      "decimals": 6,
+      "token_icon": "USDT",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 43114,
+      "kind": "erc20",
+      "symbol": "USDC.e",
+      "contract": "0xA7D7079b0FEaD91F3e65f86E8915Cb59c1a4C664",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 43114,
+      "kind": "erc20",
+      "symbol": "DAI",
+      "contract": "0xd586E7F844cEa2F87f50152665BCbc2C279D8d70",
+      "decimals": 18,
+      "token_icon": "DAI",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 43114,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x49D5c2BdFfac6CE2BFdB6640F4F80f226bc10bAB",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 43114,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x50b7545627a5162F82A992c33b87aDc75187B218",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
       "chain_id": 25,
       "kind": "native",
       "symbol": "CRO",
@@ -398,6 +654,66 @@
       "token_icon": "CRO",
       "enabled_by_default": false,
       "min_deposit": "7.3"
+    },
+    {
+      "chain_id": 25,
+      "kind": "erc20",
+      "symbol": "USDC",
+      "contract": "0x3D7F2C478aAfdB65542BCB44bCeeC05849999d2D",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 25,
+      "kind": "erc20",
+      "symbol": "USDC.e",
+      "contract": "0xc21223249CA28397B4B6541dfFaEcC539BfF0c59",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 25,
+      "kind": "erc20",
+      "symbol": "USDT",
+      "contract": "0x66e428c3f67a68878562e79A0234c1F83c208770",
+      "decimals": 6,
+      "token_icon": "USDT",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 25,
+      "kind": "erc20",
+      "symbol": "DAI",
+      "contract": "0xF2001B145b43032AAF5Ee2884e456CCd805F677D",
+      "decimals": 18,
+      "token_icon": "DAI",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 25,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0xe44Fd7fCb2b1581822D0c862B68222998a0c299a",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 25,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x062E66477Faf219F25D27dCED647BF57C3107d52",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
     },
     {
       "chain_id": 100,
@@ -409,6 +725,56 @@
       "min_deposit": "0.01"
     },
     {
+      "chain_id": 100,
+      "kind": "erc20",
+      "symbol": "USDC.e",
+      "contract": "0x2a22f9c3b484c3629090FeED35F17Ff8F88f76F0",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 100,
+      "kind": "erc20",
+      "symbol": "USDC",
+      "contract": "0xDDAfbb505ad214D7b80b1f830fcCc89B60fb7A83",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 100,
+      "kind": "erc20",
+      "symbol": "USDT",
+      "contract": "0x4ECaBa5870353805a9F068101A40E0f32ed605C6",
+      "decimals": 6,
+      "token_icon": "USDT",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 100,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x6A023CCd1ff6F2045C3309768eAd9E68F978f6e1",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 100,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x8e5bBbb09Ed1ebdE8674Cda39A0c169401db4252",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
       "chain_id": 130,
       "kind": "native",
       "symbol": "ETH",
@@ -416,6 +782,96 @@
       "token_icon": "ETH",
       "enabled_by_default": false,
       "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 130,
+      "kind": "erc20",
+      "symbol": "USDC",
+      "contract": "0x078D782b760474a361dDA0AF3839290b0EF57AD6",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 130,
+      "kind": "erc20",
+      "symbol": "USDT0",
+      "contract": "0x9151434b16b9763660705744891fA906F660EcC5",
+      "decimals": 6,
+      "token_icon": "USDT0",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 130,
+      "kind": "erc20",
+      "symbol": "USDT",
+      "contract": "0x588CE4F028D8e7B53B687865d6A67b3A54C75518",
+      "decimals": 6,
+      "token_icon": "USDT",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 130,
+      "kind": "erc20",
+      "symbol": "DAI",
+      "contract": "0x20CAb320A855b39F724131C69424240519573f81",
+      "decimals": 18,
+      "token_icon": "DAI",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 130,
+      "kind": "erc20",
+      "symbol": "USDS",
+      "contract": "0x116EE4d63847fb295dD919aE57B768EA3B2f7Bb4",
+      "decimals": 18,
+      "token_icon": "USDS",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 130,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x4200000000000000000000000000000000000006",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 130,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x0555E30da8f98308EdB960aa94C0Db47230d2B9c",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
+      "chain_id": 130,
+      "kind": "erc20",
+      "symbol": "cbBTC",
+      "contract": "0xb6A3E8e5715fd4c99EcEDaaAe121bDe4Ab6a1Ef1",
+      "decimals": 8,
+      "token_icon": "CBBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
+      "chain_id": 130,
+      "kind": "erc20",
+      "symbol": "PYUSD",
+      "contract": "0x0D2f98904D88909072eA6e61105CBBf78e6207c5",
+      "decimals": 6,
+      "token_icon": "PYUSD",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
     },
     {
       "chain_id": 143,
@@ -447,6 +903,36 @@
       "min_deposit": "0.01"
     },
     {
+      "chain_id": 143,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0xEE8c0E9f1BFFb4Eb878d8f15f368A02a35481242",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 143,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x0555E30da8f98308EdB960aa94C0Db47230d2B9c",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
+      "chain_id": 143,
+      "kind": "erc20",
+      "symbol": "cbBTC",
+      "contract": "0xd18B7EC58Cdf4876f6AFebd3Ed1730e4Ce10414b",
+      "decimals": 8,
+      "token_icon": "CBBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
       "chain_id": 146,
       "kind": "native",
       "symbol": "S",
@@ -454,6 +940,46 @@
       "token_icon": "sonic",
       "enabled_by_default": false,
       "min_deposit": "19.5"
+    },
+    {
+      "chain_id": 146,
+      "kind": "erc20",
+      "symbol": "USDC",
+      "contract": "0x29219dd400f2Bf60E5a23d13Be72B486D4038894",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 146,
+      "kind": "erc20",
+      "symbol": "USDT",
+      "contract": "0x6047828dc181963ba44974801FF68e538dA5eaF9",
+      "decimals": 6,
+      "token_icon": "USDT",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 146,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x50c42dEAcD8Fc9773493ED674b675bE577f2634b",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 146,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x0555E30da8f98308EdB960aa94C0Db47230d2B9c",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
     },
     {
       "chain_id": 196,
@@ -505,6 +1031,26 @@
       "min_deposit": "0.01"
     },
     {
+      "chain_id": 196,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x5A77f1443D16ee5761d310e38b62f77f726bC71c",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 196,
+      "kind": "erc20",
+      "symbol": "PYUSD",
+      "contract": "0x87b4a8176B3Df6b71e26CC095edcAf4Db07506B4",
+      "decimals": 6,
+      "token_icon": "PYUSD",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
       "chain_id": 204,
       "kind": "native",
       "symbol": "BNB",
@@ -524,6 +1070,16 @@
       "min_deposit": "0.01"
     },
     {
+      "chain_id": 204,
+      "kind": "erc20",
+      "symbol": "FDUSD",
+      "contract": "0x50c5725949A6F0c72E6C4a641F24049A917DB0Cb",
+      "decimals": 18,
+      "token_icon": "FDUSD",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
       "chain_id": 480,
       "kind": "native",
       "symbol": "ETH",
@@ -531,6 +1087,46 @@
       "token_icon": "ETH",
       "enabled_by_default": false,
       "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 480,
+      "kind": "erc20",
+      "symbol": "USDC",
+      "contract": "0x79A02482A880bCE3F13e09Da970dC34db4CD24d1",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 480,
+      "kind": "erc20",
+      "symbol": "USDT0",
+      "contract": "0x102d758f688a4C1C5a80b116bD945d4455460282",
+      "decimals": 6,
+      "token_icon": "USDT0",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 480,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x4200000000000000000000000000000000000006",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 480,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x03C7054BCB39f7b2e5B2c7AcB37583e32D70Cfa3",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
     },
     {
       "chain_id": 1329,
@@ -542,6 +1138,46 @@
       "min_deposit": "0.33"
     },
     {
+      "chain_id": 1329,
+      "kind": "erc20",
+      "symbol": "USDC",
+      "contract": "0xe15fC38F6D8c56aF07bbCBe3BAf5708A2Bf42392",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 1329,
+      "kind": "erc20",
+      "symbol": "USDT0",
+      "contract": "0x9151434b16b9763660705744891fA906F660EcC5",
+      "decimals": 6,
+      "token_icon": "USDT0",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 1329,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x160345fC359604fC6e70E3c5fAcbdE5F7A9342d8",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 1329,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x0555E30da8f98308EdB960aa94C0Db47230d2B9c",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
       "chain_id": 5000,
       "kind": "native",
       "symbol": "MNT",
@@ -549,6 +1185,46 @@
       "token_icon": "MNT",
       "enabled_by_default": false,
       "min_deposit": "0.025"
+    },
+    {
+      "chain_id": 5000,
+      "kind": "erc20",
+      "symbol": "USDC",
+      "contract": "0x09Bc4E0D864854c6aFB6eB9A9cdF58aC190D0dF9",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 5000,
+      "kind": "erc20",
+      "symbol": "USDT0",
+      "contract": "0x779Ded0c9e1022225f8E0630b35a9b54bE713736",
+      "decimals": 6,
+      "token_icon": "USDT0",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 5000,
+      "kind": "erc20",
+      "symbol": "USDT",
+      "contract": "0x201EBa5CC46D216Ce6DC03F6a759e8E766e956aE",
+      "decimals": 6,
+      "token_icon": "USDT",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 5000,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0xdEAddEaDdeadDEadDEADDEAddEADDEAddead1111",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
     },
     {
       "chain_id": 42220,
@@ -560,6 +1236,46 @@
       "min_deposit": "0.2"
     },
     {
+      "chain_id": 42220,
+      "kind": "erc20",
+      "symbol": "USDC",
+      "contract": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 42220,
+      "kind": "erc20",
+      "symbol": "USDT",
+      "contract": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+      "decimals": 6,
+      "token_icon": "USDT",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 42220,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0xD221812de1BD094f35587EE8E174B07B6167D9Af",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 42220,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x8aC2901Dd8A1F17a1A4768A6bA4C3751e3995B2D",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
       "chain_id": 57073,
       "kind": "native",
       "symbol": "ETH",
@@ -567,6 +1283,56 @@
       "token_icon": "ETH",
       "enabled_by_default": false,
       "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 57073,
+      "kind": "erc20",
+      "symbol": "USDC",
+      "contract": "0x2D270e6886d130D724215A266106e6832161EAEd",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 57073,
+      "kind": "erc20",
+      "symbol": "USDC.e",
+      "contract": "0xF1815bd50389c46847f0Bda824eC8da914045D14",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 57073,
+      "kind": "erc20",
+      "symbol": "USDT0",
+      "contract": "0x0200C29006150606B650577BBE7B6248F58470c1",
+      "decimals": 6,
+      "token_icon": "USDT0",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 57073,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x4200000000000000000000000000000000000006",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 57073,
+      "kind": "erc20",
+      "symbol": "PYUSD",
+      "contract": "0x142cdc44890978B506e745bB3Bd11607B7f7faEf",
+      "decimals": 6,
+      "token_icon": "PYUSD",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
     },
     {
       "chain_id": 59144,
@@ -578,6 +1344,56 @@
       "min_deposit": "0.0000064"
     },
     {
+      "chain_id": 59144,
+      "kind": "erc20",
+      "symbol": "USDC",
+      "contract": "0x176211869cA2b568f2A7D4EE941E073a821EE1ff",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 59144,
+      "kind": "erc20",
+      "symbol": "USDT",
+      "contract": "0xA219439258ca9da29E9Cc4cE5596924745e12B93",
+      "decimals": 6,
+      "token_icon": "USDT",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 59144,
+      "kind": "erc20",
+      "symbol": "DAI",
+      "contract": "0x4AF15ec2A0BD43Db75dd04E62FAA3B8EF36b00d5",
+      "decimals": 18,
+      "token_icon": "DAI",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 59144,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0xe5D7C2a44FfDDf6b295A15c148167daaAf5Cf34f",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.0000064"
+    },
+    {
+      "chain_id": 59144,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x3aAB2285ddcDdaD8edf438C1bAB47e1a9D05a9b4",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
       "chain_id": 80094,
       "kind": "native",
       "symbol": "BERA",
@@ -587,6 +1403,46 @@
       "min_deposit": "0.16"
     },
     {
+      "chain_id": 80094,
+      "kind": "erc20",
+      "symbol": "USDC.e",
+      "contract": "0x549943e04f40284185054145c6E4e9568C1D3241",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 80094,
+      "kind": "erc20",
+      "symbol": "USDT0",
+      "contract": "0x779Ded0c9e1022225f8E0630b35a9b54bE713736",
+      "decimals": 6,
+      "token_icon": "USDT0",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 80094,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x2F6F07CDcf3588944Bf4C42aC74ff24bF56e7590",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
+    },
+    {
+      "chain_id": 80094,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x0555E30da8f98308EdB960aa94C0Db47230d2B9c",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
+    },
+    {
       "chain_id": 534352,
       "kind": "native",
       "symbol": "ETH",
@@ -594,6 +1450,46 @@
       "token_icon": "ETH",
       "enabled_by_default": false,
       "min_deposit": "0.0000064"
+    },
+    {
+      "chain_id": 534352,
+      "kind": "erc20",
+      "symbol": "USDC",
+      "contract": "0x06eFdBFf2a14a7c8E15944D1F4A48F9F95F663A4",
+      "decimals": 6,
+      "token_icon": "USDC",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 534352,
+      "kind": "erc20",
+      "symbol": "USDT",
+      "contract": "0xf55BEC9cafDbE8730f096Aa55dad6D22d44099Df",
+      "decimals": 6,
+      "token_icon": "USDT",
+      "enabled_by_default": false,
+      "min_deposit": "0.01"
+    },
+    {
+      "chain_id": 534352,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x5300000000000000000000000000000000000004",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.0000064"
+    },
+    {
+      "chain_id": 534352,
+      "kind": "erc20",
+      "symbol": "WBTC",
+      "contract": "0x3C1BCa5a656e69edCD0D4E36BEbb3FcDAcA60Cf1",
+      "decimals": 8,
+      "token_icon": "WBTC",
+      "enabled_by_default": false,
+      "min_deposit": "0.00001"
     },
     {
       "chain_id": 9745,
@@ -623,6 +1519,16 @@
       "token_icon": "USDC",
       "enabled_by_default": false,
       "min_deposit": "0.1"
+    },
+    {
+      "chain_id": 9745,
+      "kind": "erc20",
+      "symbol": "WETH",
+      "contract": "0x9895D81bB462A195b4922ED7De0e3ACD007c32CB",
+      "decimals": 18,
+      "token_icon": "WETH",
+      "enabled_by_default": false,
+      "min_deposit": "0.00032"
     }
   ]
 }

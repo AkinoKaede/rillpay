@@ -150,7 +150,7 @@ async fn match_events(
     events.sort_by_key(|event| (event.position, event.idx));
     let mut matches = Vec::new();
     for batch in events.chunks(256) {
-        for event in ingestion::match_batch(&app.db, batch).await? {
+        for event in ingestion::match_batch(&app.db, chain, batch).await? {
             if !have_receipts && event.movement.idx == -1 {
                 let hash = event.movement.tx;
                 let r = rpc(app, chain, "eth_getTransactionReceipt", json!([hash])).await?;

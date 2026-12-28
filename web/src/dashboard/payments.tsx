@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Webhook } from "lucide-react";
 import { Address } from "@/components/address";
-import { chainName, NetworkIcon } from "@/components/asset-icon";
 import { Badge, Table } from "@/components/table";
 import { Button } from "@/components/ui/button";
 import { date, t } from "@/i18n";
@@ -64,15 +63,8 @@ export function Payments({
               <OrderLink id={v.order_id} open={openOrder} />
             </td>
             <td data-label={t("Asset")}>
-              {v.asset ? (
-                assetLabel(data, v.asset)
-              ) : (
-                <span className="asset-inline">
-                  <NetworkIcon chain={v.chain} />
-                  <span>{chainName(v.chain)}</span>
-                </span>
-              )}
-              {v.contract && (
+              {assetLabel(data, v.asset, v.chain)}
+              {v.contract && !/^0x0+$/.test(v.contract) && (
                 <small>
                   <Address value={v.contract} />
                 </small>

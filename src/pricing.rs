@@ -32,6 +32,9 @@ pub fn code(input: &str) -> Result<String> {
     if input.eq_ignore_ascii_case("USDC.e") {
         return Ok("USDC.e".into());
     }
+    if input.eq_ignore_ascii_case("cbBTC") {
+        return Ok("cbBTC".into());
+    }
     ensure!(
         (1..=12).contains(&input.len()) && input.bytes().all(|c| c.is_ascii_alphanumeric()),
         "INVALID_CURRENCY"
@@ -67,9 +70,23 @@ fn parse_rates(payload: &Value, base: &str) -> Result<Value> {
     if let Some(rate) = valid.remove("USDC.E") {
         valid.insert("USDC.e".into(), rate);
     }
+    if let Some(rate) = valid.remove("CBBTC") {
+        valid.insert("cbBTC".into(), rate);
+    }
     // Only inherit a market quote when the feed omits the variant. Asset
     // identities, manually configured rates and settlement rules stay separate.
-    for (variant, underlying) in [("USDC.e", "USDC"), ("USDT0", "USDT")] {
+    for (variant, underlying) in [
+        ("USDC.e", "USDC"),
+        ("USDT0", "USDT"),
+        ("USDS", "DAI"),
+        ("FDUSD", "USD"),
+        ("FDUSD", "USDC"),
+        ("PYUSD", "USD"),
+        ("PYUSD", "USDC"),
+        ("WETH", "ETH"),
+        ("WBTC", "BTC"),
+        ("cbBTC", "BTC"),
+    ] {
         if let Some(rate) = valid.get(underlying).cloned() {
             valid.entry(variant).or_insert(rate);
         }
@@ -235,12 +252,26 @@ mod tests {
     fn currency_api_rates_preserve_small_quotes_and_token_variants() -> Result<()> {
         let feed = json!({
             "date": "2026-12-25",
-            "vnd": {"btc": 7.7871555e-10, "usdt": 0.000038631376, "usdc": "0.00003861712"}
+            "vnd": {
+                "btc": 7.7871555e-10,
+                "eth": 1.25e-8,
+                "usd": 0.00003862,
+                "dai": 0.00003861,
+                "usdt": 0.000038631376,
+                "usdc": "0.00003861712"
+            }
         });
         let rates = parse_rates(&feed, "vnd")?;
         assert_eq!(rates["BTC"], "0.00000000077871555");
+        assert_eq!(rates["WBTC"], "0.00000000077871555");
+        assert_eq!(rates["cbBTC"], "0.00000000077871555");
+        assert_eq!(rates["WETH"], "0.0000000125");
         assert_eq!(rates["USDT0"], "0.000038631376");
         assert_eq!(rates["USDC.e"], "0.00003861712");
+        assert_eq!(rates["USDS"], "0.00003861");
+        assert_eq!(rates["FDUSD"], "0.00003862");
+        assert_eq!(rates["PYUSD"], "0.00003862");
+        assert_eq!(code("cbbtc")?, "cbBTC");
         assert!(parse_rates(&feed, "usd").is_err());
         Ok(())
     }

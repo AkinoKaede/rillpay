@@ -186,25 +186,11 @@ tbody tr {
 .link:hover {
   color: var(--color-chart);
 }
-.token-cell,
-.asset-inline {
+.token-cell {
   display: inline-flex;
   align-items: center;
   gap: 9px;
-}
-.token-cell {
   font-weight: 560;
-}
-.asset-inline .coin {
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-}
-.asset-inline .coin .network {
-  width: 13px;
-  height: 13px;
-  bottom: -2px;
-  inset-inline-end: -2px;
 }
 tr.row-inspectable {
   cursor: pointer;

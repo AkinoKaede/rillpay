@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Check, LoaderCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Address } from "@/components/address";
-import { chainName, NetworkIcon } from "@/components/asset-icon";
 import { DetailList, DetailRow } from "@/components/details";
 import { Drawer } from "@/components/modal";
 import { Badge } from "@/components/table";
@@ -127,14 +126,7 @@ export function PaymentReview({
     >
       <div className="grid min-w-0 gap-4 text-sm [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {payment.asset ? (
-            assetLabel(data, payment.asset)
-          ) : (
-            <span className="asset-inline">
-              <NetworkIcon chain={chain} />
-              <span>{chainName(chain)}</span>
-            </span>
-          )}
+          {assetLabel(data, payment.asset, chain)}
           <div className="text-end">
             <strong className="text-xl tabular-nums">
               {payment.amount && preview?.token

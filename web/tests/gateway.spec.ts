@@ -1267,6 +1267,11 @@ test("A shared receiver credits each transfer once across network and address ch
       quote.address,
       "3",
     );
+    const rejected = await page.request.post(path + "/transactions", {
+      headers: { origin },
+      data: { tx: unknown, chain_id: 1 },
+    });
+    expect(await rejected.json()).toEqual({ error: "TX_MISMATCH" });
     const reviews = async () =>
       (
         await post("/api/admin/v1/overview", {
@@ -1274,12 +1279,10 @@ test("A shared receiver credits each transfer once across network and address ch
           filter: { id: order.id, status: "review" },
         })
       ).transfers;
-    await expect
-      .poll(reviews)
-      .toMatchObject([{ tx: unknown, reason: "unknown_asset" }]);
     expect(await reviewCount()).toBe(before);
     for (const [id, reason] of [
       ["1-DAI", "asset_disabled"],
+      ["1-USDS", "asset_disabled"],
       ["8453-USDC", "unpriced"],
     ]) {
       const asset = dashboard.assets.find((row: Asset) => row.id === id);
@@ -1304,6 +1307,9 @@ test("A shared receiver credits each transfer once across network and address ch
       );
     }
     expect(await reviews()).toHaveLength(3);
+    expect(
+      (await reviews()).some((row: { tx: string }) => row.tx === unknown),
+    ).toBe(false);
     expect((await post(path)).order.paid).toBe("0");
     const unpriced = (await reviews()).find(
       (row: { reason: string }) => row.reason === "unpriced",
@@ -1381,7 +1387,7 @@ test("A shared receiver credits each transfer once across network and address ch
     await page.goto("/?page=payments&status=review&id=" + order.id);
     await page
       .locator("tbody tr")
-      .filter({ hasText: "Unknown Token" })
+      .filter({ hasText: "DAI" })
       .getByRole("button", { name: "Review Payment" })
       .click();
     await expect(button("Confirm Credit")).toHaveCount(0);
@@ -1482,7 +1488,14 @@ test("A shared receiver credits each transfer once across network and address ch
     ]);
     for (const asset of assets) {
       expect(asset.connected, asset.id).toBe(true);
-      await post("/api/admin/v1/asset", { id: asset.id, enabled: true });
+      const reply = await page.request.post(
+        `http://localhost:${apiPort}/api/admin/v1/asset`,
+        {
+          data: { id: asset.id, enabled: true },
+          headers: { origin, "X-Forwarded-For": "203.0.113.41" },
+        },
+      );
+      if (!reply.ok()) throw new Error(await reply.text());
     }
     const payment = await post("/api/admin/v1/create", {
       amount: "100000000",
@@ -1518,18 +1531,37 @@ test("A shared receiver credits each transfer once across network and address ch
       expected[asset.id] = amount;
     }
     await expect
-      .poll(async () => {
-        const { balances } = await post("/api/admin/v1/overview");
-        return Object.fromEntries(
-          balances
-            .filter((b: { order_id: string }) => b.order_id === payment.id)
-            .map((b: { asset: string; balance: string }) => [
-              b.asset,
-              b.balance,
-            ]),
-        );
-      })
+      .poll(
+        async () => {
+          const confirmed: Record<string, string> = {};
+          let cursor = "";
+          do {
+            const reply = await post("/api/admin/v1/overview", {
+              sections: ["payments"],
+              search_payments: true,
+              filter: { id: payment.id, status: "confirmed" },
+              cursor,
+            });
+            for (const row of reply.transfers) {
+              confirmed[row.asset] = row.amount;
+            }
+            cursor = reply.next ?? "";
+          } while (cursor);
+          return confirmed;
+        },
+        { timeout: 15000 },
+      )
       .toEqual(expected);
+    const { balances } = await post("/api/admin/v1/overview", {
+      sections: ["balances"],
+    });
+    const ownBalances = balances.filter(
+      (b: { order_id: string }) => b.order_id === payment.id,
+    );
+    expect(ownBalances.length).toBeGreaterThan(0);
+    for (const b of ownBalances) {
+      expect(b.balance).toBe(expected[b.asset]);
+    }
   });
 
   await test.step("Dashboard totals use confirmed transfers across all networks", async () => {

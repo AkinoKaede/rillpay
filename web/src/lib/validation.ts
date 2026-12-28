@@ -11,5 +11,7 @@ export function normalizeDecimal(value: string) {
 
 export function normalizeCode(value: string) {
   const trimmed = value.trim();
-  return /^usdc\.e$/i.test(trimmed) ? "USDC.e" : trimmed.toUpperCase();
+  if (/^usdc\.e$/i.test(trimmed)) return "USDC.e";
+  if (/^cbbtc$/i.test(trimmed)) return "cbBTC";
+  return trimmed.toUpperCase();
 }

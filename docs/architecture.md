@@ -97,7 +97,7 @@ A **deposit account** has no fixed amount due and remains open until explicitly 
 
 ### Manual Review Queue
 
-Transfers that cannot be safely auto-credited (such as post-cancellation arrivals, unpriced transfers, or disallowed tokens) move to **Review**. Dashboard badge alerts filter out unknown tokens and assets disallowed at receipt, while **Payments → Review** displays the complete queue.
+Transfers for contracts absent from the asset catalog are ignored at detection so unsolicited spam tokens do not enter pending transfers, review queues, or webhooks. Recognized transfers that cannot be safely auto-credited (such as post-cancellation arrivals, unpriced transfers, or disabled catalog assets) move to **Review**. Dashboard badge alerts filter out assets disallowed at receipt (and any historical unknown-token observations), while **Payments → Review** displays the complete queue.
 
 An Owner can inspect any item with **Review Payment**, supply a one-off exchange rate if missing, preview the resulting credit, and either:
 

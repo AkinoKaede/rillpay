@@ -122,7 +122,7 @@ pub async fn verify_order(
         &receipt["logs"],
         &mut events,
     )?;
-    let mut matches = ingestion::match_batch(db, &events).await?;
+    let mut matches = ingestion::match_batch(db, chain, &events).await?;
     matches.retain(|event| {
         event.order == order
             && target.is_none_or(|pair| (event.movement.address, event.movement.contract) == pair)

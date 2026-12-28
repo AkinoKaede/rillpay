@@ -3,7 +3,7 @@ use crate::{
     App, ledger, pricing,
     storage::{
         bytes::Address,
-        entity::{orders, receivers},
+        entity::{assets, orders, receivers},
     },
 };
 use anyhow::{Context, Result};
@@ -12,7 +12,7 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect,
 };
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     time::Duration,
 };
 
@@ -21,9 +21,15 @@ pub struct Matched {
     pub order: String,
 }
 
-// The destination owns the transfer. Keep every event in block/log order,
-// even if several movements in one transaction target the same receiver.
-pub async fn match_batch(db: &impl ConnectionTrait, batch: &[Movement]) -> Result<Vec<Matched>> {
+// The destination owns the transfer. Ignore tokens absent from the catalog so
+// unsolicited spam contracts never enter pending state, review queues or webhooks.
+// Keep every matched event in block/log order, even if several movements in one
+// transaction target the same receiver.
+pub async fn match_batch(
+    db: &impl ConnectionTrait,
+    chain: i32,
+    batch: &[Movement],
+) -> Result<Vec<Matched>> {
     if batch.is_empty() {
         return Ok(Vec::new());
     }
@@ -36,10 +42,31 @@ pub async fn match_batch(db: &impl ConnectionTrait, batch: &[Movement]) -> Resul
         .await?
         .into_iter()
         .collect();
+    if owners.is_empty() {
+        return Ok(Vec::new());
+    }
+    let contracts: HashSet<_> = batch
+        .iter()
+        .filter(|movement| owners.contains_key(&Address(movement.address)))
+        .map(|movement| Address(movement.contract))
+        .collect();
+    let known: HashSet<_> = assets::Entity::find()
+        .select_only()
+        .column(assets::Column::Contract)
+        .filter(assets::Column::Chain.eq(chain))
+        .filter(assets::Column::Contract.is_in(contracts))
+        .into_tuple::<Address>()
+        .all(db)
+        .await?
+        .into_iter()
+        .collect();
     Ok(batch
         .iter()
         .filter_map(|movement| {
             let order = owners.get(&Address(movement.address))?;
+            if !known.contains(&Address(movement.contract)) {
+                return None;
+            }
             Some(Matched {
                 movement: movement.clone(),
                 order: order.clone(),

@@ -86,7 +86,7 @@ export function Icon({ asset }: { asset: Pick<Asset, "symbol" | "chain"> }) {
   const token = tokenImage(asset.symbol, asset.chain);
   return (
     <span className="coin" aria-hidden="true">
-      {token ? <img alt="" src={token} /> : asset.symbol[0]}
+      {token ? <img alt="" src={token} /> : asset.symbol[0] || "?"}
       {network && <img className="network" alt="" src={network} />}
     </span>
   );

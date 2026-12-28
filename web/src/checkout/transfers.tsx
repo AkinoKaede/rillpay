@@ -24,12 +24,13 @@ export function TransferRow({
 }) {
   const receiver =
     slots.length > 1 && slots.find((s) => s.address === entry.address);
+  const token = entry.token && entry.token !== "UNKNOWN" ? entry.token : null;
   return (
     <li>
-      <Icon asset={{ symbol: entry.token ?? "?", chain: entry.chain_id }} />
+      <Icon asset={{ symbol: token ?? "?", chain: entry.chain_id }} />
       <b>
-        {entry.token
-          ? [entry.amount, entry.token].filter(Boolean).join(" ")
+        {token
+          ? [entry.amount, token].filter(Boolean).join(" ")
           : t("Unknown Token")}
         {note && <span>{note}</span>}
       </b>

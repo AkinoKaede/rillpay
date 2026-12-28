@@ -146,7 +146,7 @@ pub async fn post(
         Ok(true)
     };
     let Some(asset) = asset.as_ref() else {
-        return hold("unknown_asset").await;
+        return Ok(false);
     };
     if !routing::allowed(&order, asset) {
         return hold("asset_disabled").await;

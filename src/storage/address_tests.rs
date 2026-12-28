@@ -318,6 +318,6 @@ async fn check_receiver_filter(
     let batch = BatchFilter::new();
     app.receiver_filter.retain(db, &batch, &mut both).await;
     assert!(matches!(batch.get(), Some(Some(_))));
-    assert_eq!(ingestion::match_batch(db, &both).await?.len(), 2);
+    assert_eq!(ingestion::match_batch(db, 1, &both).await?.len(), 2);
     Ok(())
 }

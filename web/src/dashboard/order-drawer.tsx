@@ -9,7 +9,6 @@ import {
   Webhook,
 } from "lucide-react";
 import { Address, Copy } from "@/components/address";
-import { chainName, NetworkIcon } from "@/components/asset-icon";
 import { DetailList, DetailRow } from "@/components/details";
 import { Drawer } from "@/components/modal";
 import { Badge } from "@/components/table";
@@ -216,14 +215,7 @@ export function OrderDrawer({
                   className="grid gap-2 rounded-xl border border-border bg-card p-3"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    {tx.asset ? (
-                      assetLabel(data, tx.asset)
-                    ) : (
-                      <span className="asset-inline">
-                        <NetworkIcon chain={tx.chain} />
-                        <span>{chainName(tx.chain)}</span>
-                      </span>
-                    )}
+                    {assetLabel(data, tx.asset, tx.chain)}
                     <Badge status={tx.status} />
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">

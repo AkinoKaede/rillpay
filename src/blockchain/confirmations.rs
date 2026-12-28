@@ -196,17 +196,14 @@ pub async fn stage(
         {
             continue;
         }
-        let asset = asset_for(tx, block.chain, m.contract).await?;
-        let quote = match &asset {
-            Some(asset) => find_quote(tx, Address(m.address), &asset.id)
-                .await?
-                .map(|q| q.id),
-            None => None,
+        let Some(asset) = asset_for(tx, block.chain, m.contract).await? else {
+            continue;
         };
-        let amount = bigdecimal::BigDecimal::new(
-            m.units.to_string().parse()?,
-            asset.as_ref().map_or(0, |a| i64::from(a.decimals)),
-        );
+        let quote = find_quote(tx, Address(m.address), &asset.id)
+            .await?
+            .map(|q| q.id);
+        let amount =
+            bigdecimal::BigDecimal::new(m.units.to_string().parse()?, i64::from(asset.decimals));
         let changed = pending_rows::Entity::insert(pending_rows::ActiveModel {
             chain: Set(block.chain),
             tx: Set(key.1),
