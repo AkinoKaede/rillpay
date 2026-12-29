@@ -16,6 +16,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { msg, t } from "@/i18n";
 import { report } from "@/lib/errors";
 import { useTheme } from "@/lib/theme";
+import { useTitle } from "@/lib/use-title";
 import { USERNAME_PATTERN } from "@/lib/validation";
 import { passkey, passwordLogin } from "./sign-in";
 
@@ -39,6 +40,7 @@ export function Login({
   const [busy, setBusy] = useState(false);
   const [mfa, setMfa] = useState(false);
   const title = register ? "Create Account" : "Sign In";
+  useTitle([t(title)]);
   async function login(data?: FormData) {
     setBusy(true);
     const username = name.trim();

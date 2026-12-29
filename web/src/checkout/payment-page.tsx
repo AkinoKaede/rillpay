@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { amount, locale, msg, outstanding, received, t } from "@/i18n";
 import type { Checkout, User } from "@/lib/types";
 import { useOrderExpiry } from "@/lib/use-order-expiry";
+import { useTitle } from "@/lib/use-title";
 import { AddressPanel } from "./address-panel";
 import { AssetPicker } from "./asset-picker";
 import { Countdown } from "./countdown";
@@ -105,6 +106,17 @@ export function PaymentPage({
   const total = amount(order.amount, order.fiat);
   const headline =
     open && started ? outstanding(order.remaining, order.fiat) : total;
+  const statusTitle =
+    order.status === "paid"
+      ? msg.paymentReceived
+      : order.status !== "open"
+        ? t(order.status[0].toUpperCase() + order.status.slice(1))
+        : expired && !inProgress
+          ? t("Order Expired")
+          : covered
+            ? t("Confirming Your Payment")
+            : headline;
+  useTitle([statusTitle, order.name], false);
   return (
     <Layout openDashboard={openDashboard}>
       <div className="pay-side">

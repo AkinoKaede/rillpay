@@ -9,6 +9,7 @@ import { msg, received, t } from "@/i18n";
 import { api, retryPaymentRead, ServiceError } from "@/lib/api";
 import { copy } from "@/lib/clipboard";
 import { explain, report } from "@/lib/errors";
+import { useTitle } from "@/lib/use-title";
 import type {
   Asset,
   Checkout,
@@ -35,6 +36,7 @@ type Deposit = Pick<Checkout, "slots" | "address_limit" | "next_address_at"> & {
 };
 
 export function DepositWidget() {
+  useTitle([t("Deposit")], false);
   const [session, setSession] = useState(location.hash.slice(1));
   const [selected, select] = useState("");
   const [slot, switchTo] = useState(1);

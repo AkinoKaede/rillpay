@@ -1,8 +1,10 @@
 import { ListSearch } from "./list-search";
 import { useEffect, useState } from "react";
 import { Menu as Bars, Plus, FlaskConical, X } from "lucide-react";
+import { chainName } from "@/components/asset-icon";
 import { useLiveQuery } from "@/lib/use-live-query";
 import { useRoute, type DetailFilter } from "@/lib/use-route";
+import { useTitle } from "@/lib/use-title";
 import { WebhookDeliveries, type Scope } from "./webhook-deliveries";
 import { AdminDialog } from "./dialogs/dialogs";
 import { toast } from "sonner";
@@ -73,9 +75,14 @@ export function Dashboard({
   const from = addresses ? "" : cursor;
   const currentPage = addresses ? 1 : pageNumber;
 
-  useEffect(() => {
-    document.title = t(page) + " | RillPay";
-  }, [page]);
+  const sectionTab =
+    page === "Sweeps" && owner
+      ? { fees: "Fee Wallets", policy: "Settings" }[tab]
+      : page === "Networks"
+        ? { assets: "Assets", settings: "Settings" }[tab]
+        : undefined;
+  const network = page === "Networks" && chain ? chainName(chain) : undefined;
+  useTitle([sectionTab && t(sectionTab), network, t(page)]);
 
   const [drawer, setDrawer] = useState(false);
   const [signingOut, setSigningOut] = useState(false);

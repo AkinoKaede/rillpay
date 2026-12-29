@@ -920,3 +920,202 @@ test("Passkey sign-in works without entering a username", async ({ page }) => {
   await passkeyButton.click();
   await expect.poll(() => passkeyPayload).toEqual({ captcha: "" });
 });
+
+test("Pages set hyphen-separated titles across auth, 404, dashboard, and checkout", async ({
+  page,
+}) => {
+  await page.route("**/api/admin/v1/auth-status", (route) =>
+    route.fulfill({ json: { initial: false, live: true } }),
+  );
+  await page.goto("/does-not-exist");
+  await expect(page).toHaveTitle("Page Not Found - RillPay");
+  await page.getByRole("button", { name: "Go Home" }).click();
+  await expect(page).toHaveTitle("Sign In - RillPay");
+
+  await page.unroute("**/api/admin/v1/auth-status");
+  await page.route("**/api/admin/v1/auth-status", (route) =>
+    route.fulfill({ json: { initial: true, live: true } }),
+  );
+  await page.goto("/");
+  await expect(page).toHaveTitle("Create Account - RillPay");
+
+  await page.unroute("**/api/admin/v1/auth-status");
+  await page.route("**/api/admin/v1/auth-status", (route) =>
+    route.fulfill({
+      json: {
+        initial: false,
+        live: true,
+        user: { name: "admin", application_id: null, role: "owner" },
+      },
+    }),
+  );
+  await page.route("**/api/admin/v1/overview", (route) =>
+    route.fulfill({
+      json: {
+        applications: [
+          {
+            id: "default",
+            name: "Default Application",
+            enabled: true,
+            deposit_currency: "USD",
+            deposit_precision: 2,
+            deposit_convert: true,
+            webhook: null,
+            ip_allowlist: null,
+            keyed: false,
+          },
+        ],
+        assets: [],
+        config: {
+          mode: "auto",
+          ttl: 900,
+          threshold: "10",
+          fee_bps: 0,
+          auto_sweep: true,
+        },
+        chains: [],
+        networks: [8453],
+        network_settings: [{ chain: 8453, display_name: null }],
+        network: {
+          deployer: "0x0000000000000000000000000000000000000001",
+          registry: "0x0000000000000000000000000000000000000002",
+          factory: "0x0000000000000000000000000000000000000003",
+        },
+      },
+    }),
+  );
+  await page.route("**/api/admin/v1/stats", (route) =>
+    route.fulfill({
+      json: {
+        period: "7d",
+        received: "0",
+        orders: 0,
+        paid: 0,
+        expired: 0,
+        pending_sweep: "0",
+        avg_payment_seconds: null,
+        series: [],
+        by_network: [],
+        by_asset: [],
+        recent: [],
+        alerts: {
+          review: 0,
+          dead_webhooks: 0,
+          low_fee_wallets: 0,
+          unhealthy_networks: 0,
+        },
+      },
+    }),
+  );
+  await page.route("**/api/admin/v1/rpc-nodes", (route) =>
+    route.fulfill({
+      json: {
+        networks: [
+          {
+            chain: 8453,
+            accepting: true,
+            disabled: false,
+            starting: false,
+            display_name: null,
+            poll_interval_ms: null,
+            default_poll_interval_ms: 4000,
+            monitoring: false,
+            mode: "confirmations",
+            depth: 1,
+            default_confirmation_mode: "confirmations",
+            default_confirmations: 1,
+            discovered_at: null,
+            live_roles: true,
+          },
+        ],
+        nodes: [],
+        blocked_hosts: [],
+        local: [],
+      },
+    }),
+  );
+  await page.route("**/api/admin/v1/wallets", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.goto("/");
+  await expect(page).toHaveTitle("Dashboard - RillPay");
+  await page.goto("/?page=orders");
+  await expect(page).toHaveTitle("Orders - RillPay");
+  await page.goto("/?page=sweeps&tab=fees");
+  await expect(page).toHaveTitle("Fee Wallets - Sweeps - RillPay");
+  await page.goto("/?page=networks&chain=8453&tab=assets");
+  await expect(page).toHaveTitle("Assets - Base - Networks - RillPay");
+
+  const expiresAt = new Date(Date.now() + 900000).toISOString();
+  await page.route("**/api/checkout/v1/open-order*", (route) =>
+    route.fulfill({
+      json: {
+        live: true,
+        pending_transactions: [],
+        recent_transactions: [],
+        order: {
+          id: "ord_open",
+          token: "open-order",
+          name: "Acme Shop",
+          reference: "ref-open",
+          kind: "payment",
+          fiat: "USD",
+          amount: "25",
+          paid: "0",
+          remaining: "25",
+          credited: "0",
+          deposit_precision: null,
+          status: "open",
+          mixed: false,
+          tolerance: "0",
+          created: new Date().toISOString(),
+          expires_at: expiresAt,
+          expired: false,
+          pending: "0",
+        },
+        assets: [],
+        address_limit: 5,
+        next_address_at: null,
+        slots: [],
+      },
+    }),
+  );
+  await page.goto("/pay/open-order");
+  await expect(page).toHaveTitle("25 USD - Acme Shop");
+
+  await page.route("**/api/checkout/v1/paid-order*", (route) =>
+    route.fulfill({
+      json: {
+        live: true,
+        pending_transactions: [],
+        recent_transactions: [],
+        order: {
+          id: "ord_paid",
+          token: "paid-order",
+          name: "Acme Shop",
+          reference: "ref-paid",
+          kind: "payment",
+          fiat: "USD",
+          amount: "25",
+          paid: "25",
+          remaining: "0",
+          credited: "25",
+          deposit_precision: null,
+          status: "paid",
+          mixed: false,
+          tolerance: "0",
+          created: new Date().toISOString(),
+          expires_at: expiresAt,
+          expired: false,
+          pending: "0",
+        },
+        assets: [],
+        address_limit: 5,
+        next_address_at: null,
+        slots: [],
+      },
+    }),
+  );
+  await page.goto("/pay/paid-order");
+  await expect(page).toHaveTitle("Payment Received - Acme Shop");
+});

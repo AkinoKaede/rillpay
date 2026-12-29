@@ -4,8 +4,10 @@ import { Logo } from "@/components/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
+import { useTitle } from "@/lib/use-title";
 
 export function NotFound({ onHome }: { onHome: () => void }) {
+  useTitle([t("Page Not Found")]);
   return (
     <div className="not-found">
       <header>
