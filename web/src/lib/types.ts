@@ -168,7 +168,11 @@ export type Dashboard = {
   config: {
     mode: "auto" | "fixed";
     ttl: number;
-    threshold: string;
+    sweep_currency: string;
+    threshold: string | null;
+    large_threshold: string | null;
+    batch_trigger: number | null;
+    max_wait_hours: number | null;
     fee_bps: number;
     auto_sweep: boolean;
   };
@@ -182,6 +186,8 @@ export type Dashboard = {
   chains: { chain: number; height: number }[];
   /** Networks this gateway is connected to. */
   networks: number[];
+  /** Connected networks whose RPC is currently enabled. */
+  active_networks: number[];
   network_settings: {
     chain: number;
     display_name: string | null;

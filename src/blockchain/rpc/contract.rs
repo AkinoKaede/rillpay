@@ -97,19 +97,37 @@ pub async fn check_destinations(app: &App, chain: i32) -> Result<()> {
     Ok(())
 }
 
+const DESTINATIONS_TTL_SECS: u64 = 60;
+
 pub async fn wallets(app: &App, chain: i32) -> Result<Vec<Address>> {
     let registry = field(&app.networks.get(chain)?.deployment, "registry")?;
     call(app, chain, registry, walletsCall {}).await
 }
 
-pub async fn destinations(app: &App, chain: i32) -> Result<Value> {
-    Ok(Value::Array(
+pub async fn destinations(app: &App, chain: i32, refresh: bool) -> Result<Value> {
+    use redis::AsyncCommands;
+    let registry = field(&app.networks.get(chain)?.deployment, "registry")?;
+    let key = format!("destinations:{chain}:{registry}");
+    let mut cache = app.cache.clone();
+    if !refresh
+        && let Ok(Some(cached)) = cache.get::<_, Option<String>>(&key).await
+        && let Ok(value @ Value::Array(_)) = serde_json::from_str::<Value>(&cached)
+    {
+        return Ok(value);
+    }
+    let list = Value::Array(
         wallets(app, chain)
             .await?
             .into_iter()
             .map(|wallet| json!(wallet.to_checksum(None)))
             .collect(),
-    ))
+    );
+    if let Ok(encoded) = serde_json::to_string(&list) {
+        let _ = cache
+            .set_ex::<_, _, ()>(key, encoded, DESTINATIONS_TTL_SECS)
+            .await;
+    }
+    Ok(list)
 }
 
 pub async fn require_allowed_asset(app: &App, chain: i32, token: Address) -> Result<()> {

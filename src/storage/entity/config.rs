@@ -12,7 +12,12 @@ pub struct Model {
     pub mode: String,
     pub ttl: i32,
     pub auto_sweep: bool,
-    pub threshold: BigDecimal,
+    #[sea_orm(column_type = "Text")]
+    pub sweep_currency: String,
+    pub threshold: Option<BigDecimal>,
+    pub large_threshold: Option<BigDecimal>,
+    pub batch_trigger: Option<i32>,
+    pub max_wait_hours: Option<i32>,
     pub fee_bps: i32,
 }
 

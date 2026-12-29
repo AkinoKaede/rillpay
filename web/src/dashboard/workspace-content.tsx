@@ -190,7 +190,7 @@ export function WorkspaceContent({
       )}
       {page === "Sweeps" && (
         <Sweeps
-          {...{ data, owner, act, openOrder }}
+          {...{ data, owner, act }}
           canWrite={canAct}
           tab={tab}
           setTab={(nextTab) => navigate({ page, tab: nextTab })}

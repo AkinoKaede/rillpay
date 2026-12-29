@@ -158,6 +158,29 @@ export function Dashboard({
       } else if (answer?.deferred) {
         // Accepted, but nothing was sent.
         toast.error(explain(new Error(answer.reason)));
+      } else if (op === "sweep" && typeof answer?.swept === "number") {
+        const swept: number = answer.swept;
+        const failedList: { ids?: string[] }[] = Array.isArray(answer?.failed)
+          ? answer.failed
+          : [];
+        if (failedList.length > 0) {
+          const failed = failedList.reduce(
+            (sum, item) => sum + (item.ids?.length ?? 1),
+            0,
+          );
+          toast.warning(
+            t("Swept {swept} balances ({failed} failed).", { swept, failed }),
+          );
+        } else {
+          toast.success(
+            t(
+              swept === 1
+                ? "Swept {swept} balance."
+                : "Swept {swept} balances.",
+              { swept },
+            ),
+          );
+        }
       } else toast.success(t(outcome(op, payload)));
       await refetch();
     } catch (e) {

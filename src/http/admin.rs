@@ -23,8 +23,23 @@ struct ChainPayload {
 }
 
 #[derive(Deserialize)]
+struct DestinationsPayload {
+    chain: i32,
+    #[serde(default)]
+    refresh: bool,
+}
+
+#[derive(Deserialize)]
 struct IdPayload {
     id: String,
+}
+
+#[derive(Deserialize)]
+struct SweepPayload {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    ids: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -49,10 +64,27 @@ struct KeysPayload {
     replace: Option<KeyScope>,
 }
 
+fn present<'de, T, D>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
 #[derive(Deserialize)]
 struct SweepSettingsPayload {
     auto_sweep: bool,
-    threshold: String,
+    #[serde(default)]
+    sweep_currency: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    threshold: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    large_threshold: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    batch_trigger: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "present")]
+    max_wait_hours: Option<Option<i64>>,
     fee_bps: i64,
 }
 
@@ -212,12 +244,9 @@ pub async fn admin(app: &App, user: &AuthUser, action: &str, d: &Value) -> Resul
         }
         "addresses" => return super::addresses::list(app, application_id, d).await,
         "destinations" => {
-            let payload: ChainPayload = parse(d, ErrorCode::InvalidChain)?;
-            ensure!(
-                app.networks.contains(payload.chain),
-                ErrorCode::InvalidChain
-            );
-            return chain::destinations(app, payload.chain).await;
+            let payload: DestinationsPayload = parse(d, ErrorCode::InvalidChain)?;
+            ensure!(app.networks.running(payload.chain), ErrorCode::InvalidChain);
+            return chain::destinations(app, payload.chain, payload.refresh).await;
         }
         "gas-wallets" => return sweeps::wallets::balances(app, d).await,
         op if op.starts_with("rpc-") => {
@@ -233,8 +262,34 @@ pub async fn admin(app: &App, user: &AuthUser, action: &str, d: &Value) -> Resul
         "webhooks" => return crate::webhooks::history(&app.db, application_id, d).await,
         "simulate" => return crate::payments::simulate::simulate(app, application_id, d).await,
         "sweep" => {
-            let payload: IdPayload = parse(d, ErrorCode::InvalidInput)?;
-            return sweeps::manual(app, application_id, &payload.id).await;
+            let payload: SweepPayload = parse(d, ErrorCode::InvalidInput)?;
+            return match (payload.id, payload.ids) {
+                (Some(id), None) => {
+                    let id = id.trim();
+                    ensure!(!id.is_empty(), ErrorCode::InvalidInput);
+                    sweeps::manual(app, application_id, id).await
+                }
+                (None, Some(ids)) => {
+                    let mut seen = std::collections::HashSet::with_capacity(ids.len());
+                    let mut unique = Vec::with_capacity(ids.len());
+                    for raw in ids {
+                        let trimmed = raw.trim();
+                        ensure!(
+                            crate::shared::valid_id(trimmed, &["qte"]),
+                            ErrorCode::InvalidInput
+                        );
+                        if seen.insert(trimmed.to_owned()) {
+                            unique.push(trimmed.to_owned());
+                        }
+                    }
+                    ensure!(
+                        !unique.is_empty() && unique.len() <= 100,
+                        ErrorCode::InvalidInput
+                    );
+                    sweeps::manual_batch(app, application_id, &unique).await
+                }
+                _ => bail!(ErrorCode::InvalidInput),
+            };
         }
         "invite" => {
             let payload: InvitePayload = parse(d, ErrorCode::InvalidRole)?;
@@ -311,11 +366,59 @@ pub async fn admin(app: &App, user: &AuthUser, action: &str, d: &Value) -> Resul
             let fee = d["fee_bps"].as_i64().context(ErrorCode::InvalidAmount)?;
             ensure!((1..=10000).contains(&fee), ErrorCode::InvalidAmount);
             let payload: SweepSettingsPayload = parse(d, ErrorCode::InvalidInput)?;
+            let sweep_currency = payload
+                .sweep_currency
+                .as_deref()
+                .map(|value| code(value.trim()))
+                .transpose()?;
+            let parse_amount = |value: Option<String>| -> Result<Option<bigdecimal::BigDecimal>> {
+                value
+                    .map(|raw| Ok(decimal(raw.trim(), false)?.parse()?))
+                    .transpose()
+            };
+            let parse_range = |value: Option<i64>, max: i32| -> Result<Option<i32>> {
+                value
+                    .map(|n| {
+                        ensure!((1..=i64::from(max)).contains(&n), ErrorCode::InvalidAmount);
+                        Ok(n as i32)
+                    })
+                    .transpose()
+            };
+            let next_threshold = payload.threshold.map(parse_amount).transpose()?;
+            let next_large = payload.large_threshold.map(parse_amount).transpose()?;
+            let next_batch = payload
+                .batch_trigger
+                .map(|value| parse_range(value, sweeps::candidates::MAX_BATCH_TRIGGER))
+                .transpose()?;
+            let next_wait = payload
+                .max_wait_hours
+                .map(|value| parse_range(value, sweeps::candidates::MAX_WAIT_HOURS))
+                .transpose()?;
             tx = app.db.begin().await?;
+            let current = config::Entity::find_by_id(true)
+                .one(&tx)
+                .await?
+                .context("NO_CONFIG")?;
+            let threshold = next_threshold.unwrap_or(current.threshold);
+            let large_threshold = next_large.unwrap_or(current.large_threshold);
+            let batch_trigger = next_batch.unwrap_or(current.batch_trigger);
+            let max_wait_hours = next_wait.unwrap_or(current.max_wait_hours);
+            ensure!(
+                !payload.auto_sweep
+                    || threshold.is_some()
+                    || large_threshold.is_some()
+                    || batch_trigger.is_some()
+                    || max_wait_hours.is_some(),
+                ErrorCode::InvalidInput
+            );
             config::ActiveModel {
                 id: Set(true),
                 auto_sweep: Set(payload.auto_sweep),
-                threshold: Set(decimal(payload.threshold.trim(), false)?.parse()?),
+                sweep_currency: Set(sweep_currency.unwrap_or(current.sweep_currency)),
+                threshold: Set(threshold),
+                large_threshold: Set(large_threshold),
+                batch_trigger: Set(batch_trigger),
+                max_wait_hours: Set(max_wait_hours),
                 fee_bps: Set(payload.fee_bps as i32),
                 ..Default::default()
             }

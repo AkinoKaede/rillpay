@@ -123,15 +123,15 @@ Operators can trigger manual sweeps at any time. When automatic sweeps are enabl
 
 ### Trigger Conditions
 
-A sweep is triggered when any of the following conditions is met:
+All four trigger rules and the valuation currency (default: **USD**) are configurable under **Treasury → Sweeps → Settings**, and individual rules can be toggled on or off (at least one rule must remain enabled while automatic sweeps are on). A sweep is triggered when any enabled condition is met:
 
-1. Combined eligible USD value on the network reaches **Batch Threshold (USD)** and the oldest eligible balance has waited at least `RILLPAY_SWEEP_WAIT_SECS` (default: 5 minutes).
-2. At least **16 balances** are eligible on the network.
-3. Any single balance is worth at least **$1,000 USD**.
-4. Any eligible balance has waited **24 hours**.
-5. An unpriced balance has waited the default quiet period (`RILLPAY_SWEEP_WAIT_SECS`).
+1. Combined eligible value on the network reaches **Batch value** (default: **50**) and the oldest eligible balance has waited at least `RILLPAY_SWEEP_WAIT_SECS` (default: 5 minutes).
+2. Eligible balances on the network reach **Balance count** (default: **16**, range `1–64`).
+3. Any single balance reaches **Single balance** (default: **1,000**).
+4. Any eligible balance has waited **Max wait** (default: **24 hours**, range `1–720`).
+5. When **Batch value** is enabled, an unpriced balance has waited the default quiet period (`RILLPAY_SWEEP_WAIT_SECS`).
 
-A balance's wait timer starts on its first transfer after being zero. Deposit account balances also observe a quiet window (default **5 minutes** quiet, capped at **15 minutes** of continuous deposits), bypassed by large ($1,000+) or 24-hour-aged balances.
+A balance's wait timer starts on its first transfer after being zero. Deposit account balances also observe a quiet window (default **5 minutes** quiet, capped at **15 minutes** of continuous deposits), bypassed by enabled **Single balance** or **Max wait** triggers.
 
 ### Batching, Gas Limits, and Fee Cap
 

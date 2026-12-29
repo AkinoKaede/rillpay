@@ -9,6 +9,7 @@ pub mod confirmation_policies;
 pub mod cursor_state;
 pub mod deposit_credits;
 pub mod domain_events;
+pub mod effective_rates;
 pub mod event_outbox;
 pub mod jobs;
 pub mod market;

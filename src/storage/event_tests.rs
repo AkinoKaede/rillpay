@@ -656,10 +656,18 @@ async fn recovery() -> Result<()> {
 }
 
 async fn check_sweep_batches(db: &DatabaseConnection) -> Result<()> {
-    use crate::sweeps::candidates::due;
+    use crate::sweeps::candidates::{Policy, due};
+
+    let policy = |threshold: i32| Policy {
+        currency: "USD".into(),
+        threshold: Some(threshold.into()),
+        large_threshold: Some(1000.into()),
+        batch_trigger: Some(16),
+        max_wait_hours: Some(24),
+    };
 
     let tx = db.begin().await?;
-    let threshold = 50.into();
+    let default_policy = policy(50);
     tx.execute_unprepared(
         "INSERT INTO receivers(address,salt,order_id,slot)
             SELECT decode(lpad(to_hex(n),40,'0'),'hex'),decode(lpad(to_hex(n),64,'0'),'hex'),'order',n
@@ -670,35 +678,101 @@ async fn check_sweep_batches(db: &DatabaseConnection) -> Result<()> {
             WHERE id LIKE 'quote-%' OR id IN ('extra-2','extra-3','extra-4');",
     ).await?;
     // $40 on chain 1 plus $10 on chain 2 cannot trigger a sweep together.
-    assert!(due(&tx, 300, &threshold).await?.is_empty());
+    assert!(due(&tx, 300, &default_policy).await?.is_empty());
     tx.execute_unprepared("UPDATE quotes SET balance=10,pending_since=now() WHERE id='extra-5'")
         .await?;
-    let batch = due(&tx, 300, &threshold).await?;
+    let batch = due(&tx, 300, &default_policy).await?;
     assert_eq!(batch.len(), 5);
     assert!(batch.iter().all(|row| row.item.chain == 1));
     tx.execute_unprepared("UPDATE quotes SET pending_since=now()")
         .await?;
-    assert!(due(&tx, 300, &threshold).await?.is_empty());
+    assert!(due(&tx, 300, &default_policy).await?.is_empty());
     tx.execute_unprepared("UPDATE quotes SET balance=1 WHERE asset='asset-1'")
         .await?;
-    assert_eq!(due(&tx, 300, &threshold).await?.len(), 16);
+    assert_eq!(due(&tx, 300, &default_policy).await?.len(), 16);
+    // Disabling the count trigger prevents 16 small balances from firing.
+    let no_count = Policy {
+        batch_trigger: None,
+        ..default_policy.clone()
+    };
+    assert!(due(&tx, 300, &no_count).await?.is_empty());
+    // A lower custom count trigger fires before 16 balances accumulate.
     tx.execute_unprepared(
         "UPDATE quotes SET sweep_retry_at=now()+interval '1 minute' WHERE id='extra-2'",
     )
     .await?;
-    assert!(due(&tx, 300, &threshold).await?.is_empty());
+    assert!(due(&tx, 300, &default_policy).await?.is_empty());
+    let small_count = Policy {
+        batch_trigger: Some(15),
+        ..default_policy.clone()
+    };
+    assert_eq!(due(&tx, 300, &small_count).await?.len(), 15);
     tx.execute_unprepared(
         "UPDATE quotes SET pending_since=now()-interval '24 hours' WHERE id='quote-2'",
     )
     .await?;
-    let aged = due(&tx, 300, &threshold).await?;
+    let aged = due(&tx, 300, &default_policy).await?;
     assert_eq!(aged.len(), 1);
     assert_eq!(aged[0].item.chain, 2);
+    // Disabling max wait stops the aged balance from sweeping; a shorter custom window still fires.
+    let no_wait = Policy {
+        max_wait_hours: None,
+        ..default_policy.clone()
+    };
+    assert!(due(&tx, 300, &no_wait).await?.is_empty());
+    tx.execute_unprepared(
+        "UPDATE quotes SET pending_since=now()-interval '7 hours' WHERE id='quote-2'",
+    )
+    .await?;
+    let short_wait = Policy {
+        max_wait_hours: Some(6),
+        ..default_policy.clone()
+    };
+    assert_eq!(due(&tx, 300, &short_wait).await?.len(), 1);
     tx.execute_unprepared("UPDATE quotes SET balance=1000,pending_since=now() WHERE id='quote-2'")
         .await?;
-    assert_eq!(due(&tx, 300, &2000.into()).await?.len(), 1);
+    assert_eq!(due(&tx, 300, &policy(2000)).await?.len(), 1);
+    // Disabling single-balance trigger keeps a $1000 balance below a $2000 batch threshold.
+    let no_large = Policy {
+        large_threshold: None,
+        ..policy(2000)
+    };
+    assert!(due(&tx, 300, &no_large).await?.is_empty());
+    // Custom valuation currency (EUR) uses effective_rates for that currency.
+    tx.execute_unprepared(
+        "INSERT INTO market(fiat,prices,updated) VALUES ('EUR','{\"TEST\":\"2\"}',now())
+            ON CONFLICT (fiat) DO UPDATE SET prices=EXCLUDED.prices, updated=EXCLUDED.updated;
+         UPDATE quotes SET balance=100,pending_since=now()-interval '6 minutes' WHERE id='quote-2';",
+    )
+    .await?;
+    let eur_policy = Policy {
+        currency: "EUR".into(),
+        threshold: Some(50.into()),
+        large_threshold: None,
+        batch_trigger: None,
+        max_wait_hours: None,
+    };
+    let eur = due(&tx, 300, &eur_policy).await?;
+    assert_eq!(eur.len(), 1);
+    assert_eq!(eur[0].value, Some(50.into()));
+    let eur_high = Policy {
+        threshold: Some(51.into()),
+        ..eur_policy
+    };
+    assert!(due(&tx, 300, &eur_high).await?.is_empty());
+    // Same-symbol valuation currency prices 1:1 without needing a self-pair rate row.
+    let self_symbol = Policy {
+        currency: "TEST".into(),
+        threshold: Some(100.into()),
+        large_threshold: None,
+        batch_trigger: None,
+        max_wait_hours: None,
+    };
+    let direct = due(&tx, 300, &self_symbol).await?;
+    assert_eq!(direct.len(), 1);
+    assert_eq!(direct[0].value, Some(100.into()));
 
-    // A priced token still observes its USD threshold when gas has no rate.
+    // A priced token still observes its value threshold when gas has no rate.
     tx.execute_unprepared(
         "UPDATE quotes SET balance=0;
          UPDATE assets SET contract=decode(repeat('11',20),'hex') WHERE id='asset-2';
@@ -707,26 +781,35 @@ async fn check_sweep_batches(db: &DatabaseConnection) -> Result<()> {
          UPDATE quotes SET balance=50,pending_since=now()-interval '6 minutes' WHERE id='quote-2';",
     )
     .await?;
-    assert!(due(&tx, 300, &51.into()).await?.is_empty());
-    let priced = due(&tx, 300, &threshold).await?;
+    assert!(due(&tx, 300, &policy(51)).await?.is_empty());
+    let priced = due(&tx, 300, &default_policy).await?;
     assert_eq!(priced.len(), 1);
-    assert_eq!(priced[0].usd, Some(50.into()));
+    assert_eq!(priced[0].value, Some(50.into()));
     assert!(priced[0].gas_rate.is_none());
 
-    // Expired quotes cannot price a batch. Wait normally, then allow the sweep.
+    // Expired quotes cannot price a batch. Wait normally, then allow the sweep when threshold is on.
     tx.execute_unprepared(
         "UPDATE market SET updated=now()-interval '1 day' WHERE fiat='USD';
          UPDATE quotes SET balance=1,pending_since=now() WHERE id='quote-2';",
     )
     .await?;
-    assert!(due(&tx, 300, &threshold).await?.is_empty());
+    assert!(due(&tx, 300, &default_policy).await?.is_empty());
     tx.execute_unprepared(
         "UPDATE quotes SET pending_since=now()-interval '6 minutes' WHERE id='quote-2'",
     )
     .await?;
-    let unpriced = due(&tx, 300, &threshold).await?;
+    let unpriced = due(&tx, 300, &default_policy).await?;
     assert_eq!(unpriced.len(), 1);
-    assert!(unpriced[0].usd.is_none() && unpriced[0].gas_rate.is_none());
+    assert!(unpriced[0].value.is_none() && unpriced[0].gas_rate.is_none());
+    // When the value threshold is disabled, unpriced tokens still wait for enabled triggers.
+    let count_only = Policy {
+        currency: "USD".into(),
+        threshold: None,
+        large_threshold: None,
+        batch_trigger: Some(16),
+        max_wait_hours: None,
+    };
+    assert!(due(&tx, 300, &count_only).await?.is_empty());
     tx.rollback().await?;
     Ok(())
 }

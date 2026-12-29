@@ -19,6 +19,7 @@ type OverviewPayload = Pick<
   Partial<
     Pick<
       Dashboard,
+      | "active_networks"
       | "orders"
       | "transfers"
       | "next"
@@ -101,6 +102,7 @@ export function useDashboardData({
       renameNetworks(raw.network_settings);
       const data: Dashboard = {
         ...raw,
+        active_networks: raw.active_networks ?? raw.networks,
         orders: raw.orders ?? [],
         transfers: raw.transfers ?? [],
         next: raw.next ?? null,

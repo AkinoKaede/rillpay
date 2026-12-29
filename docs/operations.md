@@ -124,8 +124,9 @@ Use **Treasury → Networks → Assets** to toggle built-in presets or add/remov
 
 Configure global sweep policies under **Treasury → Sweeps → Settings**:
 
-- **Batch Threshold (USD):** Combined eligible balance across a network required to trigger a pooled sweep (for example, five $10 balances satisfy a $50 threshold).
-- **Fee Cap (%):** Maximum estimated gas cost as a percentage of total sweep transaction USD value (default: **1%**). Skipped for transactions containing an unpriced native coin or asset; set fixed USD rates to enforce caps on unpriced coins.
+- **Valuation Currency:** Currency used to value balances, thresholds, and gas fees (default: **USD**; uses your Exchange Rates feed).
+- **Triggers:** Enable or tune **Batch value** (default **50**), **Single balance** (default **1,000**, immediate), **Balance count** (default **16**, range `1–64`), and **Max wait** (default **24 hours**, immediate). Any enabled rule starts a batch on that network.
+- **Fee Cap (%):** Maximum estimated gas cost as a percentage of total sweep transaction value in the valuation currency (default: **1%**). Skipped for transactions containing an unpriced native coin or asset; set fixed rates to enforce caps on unpriced coins.
 - **Fee Wallet Monitoring:** Each network sweeps from one executor wallet. RillPay estimates remaining sweep capacity and alerts below **20 sweeps** (configurable under **Treasury → Sweeps**; optionally mirrored to Telegram via `RILLPAY_TELEGRAM_BOT_TOKEN` / `RILLPAY_TELEGRAM_CHAT_ID`).
 
 See [Automatic Sweep Engine](architecture.md#automatic-sweep-engine) for detailed batching, 5,000,000-gas splitting, and backoff mechanics.

@@ -6,20 +6,25 @@ import { Badge, Table } from "@/components/table";
 import { date, labeled, locale, t } from "@/i18n";
 import type { Dashboard } from "@/lib/types";
 
-function currencies(data: Dashboard) {
+export function currencies(
+  data: Pick<Dashboard, "rates" | "market" | "config">,
+) {
   return Array.from(
-    new Set([
-      "USD",
-      "EUR",
-      "CNY",
-      "GBP",
-      "JPY",
-      "TWD",
-      "KRW",
-      "RUB",
-      ...data.rates.map((r) => r.fiat),
-      ...data.market.map((r) => r.fiat),
-    ]),
+    new Set(
+      [
+        "USD",
+        "EUR",
+        "CNY",
+        "GBP",
+        "JPY",
+        "TWD",
+        "KRW",
+        "RUB",
+        data.config.sweep_currency,
+        ...data.rates.map((r) => r.fiat),
+        ...data.market.map((r) => r.fiat),
+      ].filter(Boolean),
+    ),
   );
 }
 

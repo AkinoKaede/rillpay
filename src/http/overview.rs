@@ -418,6 +418,16 @@ async fn load_workspace(
         "networks".into(),
         json!(app.networks.iter().map(|n| n.id).collect::<Vec<_>>()),
     );
+    out.insert(
+        "active_networks".into(),
+        json!(
+            app.networks
+                .iter()
+                .filter(|n| n.runtime.running())
+                .map(|n| n.id)
+                .collect::<Vec<_>>()
+        ),
+    );
     out.insert("network_settings".into(), Value::Array(settings));
     out.insert(
         "network".into(),

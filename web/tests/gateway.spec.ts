@@ -428,8 +428,21 @@ test("A shared receiver credits each transfer once across network and address ch
     });
     await expect(walletPanel.locator("code.full-address")).toHaveCount(2);
     await page.getByRole("tab", { name: "Settings" }).click();
-    await expect(page.getByLabel("Batch Threshold (USD)")).toHaveValue("50");
-    await expect(page.getByLabel("Fee Cap (%)")).toHaveValue("1");
+    await expect(page.getByLabel("Batch value", { exact: true })).toHaveValue(
+      "50",
+    );
+    await expect(
+      page.getByLabel("Single balance", { exact: true }),
+    ).toHaveValue("1000");
+    await expect(page.getByLabel("Balance count", { exact: true })).toHaveValue(
+      "16",
+    );
+    await expect(page.getByLabel("Max wait", { exact: true })).toHaveValue(
+      "24",
+    );
+    await expect(page.getByLabel("Fee Cap (%)", { exact: true })).toHaveValue(
+      "1",
+    );
   });
   const dashboard = await post("/api/admin/v1/overview");
   expect(
@@ -459,11 +472,58 @@ test("A shared receiver credits each transfer once across network and address ch
       await post("/api/admin/v1/sweep-settings", settings);
       const { config, applications } = await post("/api/admin/v1/overview");
       expect(config.fee_bps).toBe(125);
+      expect(config.sweep_currency).toBe("USD");
+      expect(config.large_threshold).toBe("1000");
+      expect(config.batch_trigger).toBe(16);
+      expect(config.max_wait_hours).toBe(24);
       expect(config).not.toHaveProperty("gas_cap");
       expect(applications[0].ip_allowlist).toEqual([
         "192.0.2.0/24",
         "2001:db8::1/128",
       ]);
+
+      const noTriggers = await page.request.post(
+        "/api/admin/v1/sweep-settings",
+        {
+          headers: { origin },
+          data: {
+            auto_sweep: true,
+            sweep_currency: "EUR",
+            threshold: null,
+            large_threshold: null,
+            batch_trigger: null,
+            max_wait_hours: null,
+            fee_bps: 100,
+          },
+        },
+      );
+      expect(await noTriggers.json()).toEqual({ error: "INVALID_INPUT" });
+
+      await post("/api/admin/v1/sweep-settings", {
+        auto_sweep: true,
+        sweep_currency: "EUR",
+        threshold: "40",
+        large_threshold: null,
+        batch_trigger: 12,
+        max_wait_hours: 18,
+        fee_bps: 150,
+      });
+      const updatedSweep = await post("/api/admin/v1/overview");
+      expect(updatedSweep.config.sweep_currency).toBe("EUR");
+      expect(updatedSweep.config.threshold).toBe("40");
+      expect(updatedSweep.config.large_threshold).toBeNull();
+      expect(updatedSweep.config.batch_trigger).toBe(12);
+      expect(updatedSweep.config.max_wait_hours).toBe(18);
+      expect(updatedSweep.config.fee_bps).toBe(150);
+      await post("/api/admin/v1/sweep-settings", {
+        auto_sweep: false,
+        sweep_currency: "USD",
+        threshold: "20",
+        large_threshold: "1000",
+        batch_trigger: 16,
+        max_wait_hours: 24,
+        fee_bps: 125,
+      });
 
       const { keyid, secret } = await post("/api/admin/v1/keys");
       expect(keyid).toBe("default");
@@ -1476,6 +1536,58 @@ test("A shared receiver credits each transfer once across network and address ch
     expect((await details({ asset: "8453-ETH" })).quote.remaining).toBe(
       "0.004",
     );
+
+    // Hot wallets refresh bypasses the Redis cache and returns the same wallets.
+    expect(
+      await post("/api/admin/v1/destinations", { chain: 1, refresh: true }),
+    ).toEqual(destinations);
+
+    // Batch manual sweep validates payloads and sweeps multiple balances across chains.
+    const batchQuotes = [
+      (await details({ asset: "1-ETH" })).quote,
+      (await details({ asset: "8453-ETH" })).quote,
+    ];
+    for (const invalid of [
+      {},
+      { ids: [] },
+      { ids: ["invalid"] },
+      { id: batchQuotes[0].id, ids: [batchQuotes[0].id] },
+    ]) {
+      await expect(post("/api/admin/v1/sweep", invalid)).rejects.toThrow(
+        "INVALID_INPUT",
+      );
+    }
+    for (const quote of batchQuotes) {
+      await post("/api/admin/v1/simulate", { id: quote.id, amount: "0.001" });
+    }
+    await expect
+      .poll(async () => {
+        const balances = (await post("/api/admin/v1/overview")).balances;
+        return batchQuotes.every((q) =>
+          balances.some((item: { id: string }) => item.id === q.id),
+        );
+      })
+      .toBe(true);
+
+    await page.getByRole("button", { name: "Sweeps" }).click();
+    await expect(
+      page.getByRole("button", { name: "Refresh", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("columnheader", { name: "Order", exact: true }),
+    ).toHaveCount(0);
+    await page
+      .getByRole("checkbox", { name: "Select all visible balances" })
+      .check();
+    await page.getByRole("button", { name: /^Sweep \(\d+\)$/ }).click();
+    await expect
+      .poll(async () => {
+        const balances = (await post("/api/admin/v1/overview")).balances;
+        return batchQuotes.every(
+          (q) => !balances.some((item: { id: string }) => item.id === q.id),
+        );
+      })
+      .toBe(true);
   });
 
   await test.step("Shared CREATE2 address and per-chain balances for every preset", async () => {
@@ -1818,9 +1930,11 @@ test("A shared receiver credits each transfer once across network and address ch
         (n: { chain: number }) => n.chain === 56,
       );
     const offered = async () =>
-      (await (await request.get(backend + "/api/v1/assets")).json()).some(
-        (a: { chain_id: number }) => a.chain_id === 56,
-      );
+      (
+        await (
+          await request.get(backend + "/api/v1/assets", { headers })
+        ).json()
+      ).some((a: { chain_id: number }) => a.chain_id === 56);
     expect(await offered()).toBe(true);
     await page.goto("/?page=networks&chain=56&tab=settings");
     await page.getByLabel("Display Name").fill("Main BSC");
@@ -1880,11 +1994,21 @@ test("A shared receiver credits each transfer once across network and address ch
       page.getByRole("switch", { name: "Monitoring", exact: true }),
     ).toBeDisabled();
     expect(await offered()).toBe(false);
+    const disabledOverview = await post("/api/admin/v1/overview");
+    expect(disabledOverview.active_networks).not.toContain(56);
+    await expect(
+      post("/api/admin/v1/destinations", { chain: 56 }),
+    ).rejects.toThrow("INVALID_CHAIN");
     await page.reload();
     await expect(status).toHaveText("Disabled");
     await accept.click();
     await expect(accept).toBeChecked();
     expect(await offered()).toBe(true);
+    await expect
+      .poll(async () =>
+        (await post("/api/admin/v1/overview")).active_networks.includes(56),
+      )
+      .toBe(true);
     await page.request.patch(path, {
       headers,
       data: { display_name: null, poll_interval_ms: null },

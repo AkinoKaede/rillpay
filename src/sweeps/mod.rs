@@ -7,7 +7,7 @@ use alloy::{
     sol,
     sol_types::SolCall,
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use bigdecimal::BigDecimal;
 use candidates::{Candidate, Item};
 use serde_json::{Value, json};
@@ -66,7 +66,7 @@ fn gas_limit(estimate: U256, live: bool) -> U256 {
 
 // Candidates are ordered by asset. Keep the minimum transaction count, prefer
 // a token boundary, and otherwise balance the remaining work across batches.
-fn batch_len(rows: &[Candidate]) -> usize {
+fn batch_len_by<T>(rows: &[T], contract: impl Fn(&T) -> storage::bytes::Address) -> usize {
     let batches = rows.len().div_ceil(MAX_BATCH_SIZE);
     if batches <= 1 {
         return rows.len();
@@ -74,9 +74,25 @@ fn batch_len(rows: &[Candidate]) -> usize {
     let target = rows.len().div_ceil(batches);
     let minimum = rows.len() - (batches - 1) * MAX_BATCH_SIZE;
     (minimum..=MAX_BATCH_SIZE)
-        .filter(|&i| rows[i - 1].item.contract != rows[i].item.contract)
+        .filter(|&i| contract(&rows[i - 1]) != contract(&rows[i]))
         .min_by_key(|i| i.abs_diff(target))
         .unwrap_or(target)
+}
+
+fn batch_len(rows: &[Candidate]) -> usize {
+    batch_len_by(rows, |row| row.item.contract)
+}
+
+fn plan_item_batches(mut rows: Vec<Item>) -> Vec<Vec<Item>> {
+    rows.sort_by(|a, b| a.contract.cmp(&b.contract).then_with(|| a.id.cmp(&b.id)));
+    let mut batches = Vec::new();
+    let mut start = 0;
+    while start < rows.len() {
+        let len = batch_len_by(&rows[start..], |row| row.contract);
+        batches.push(rows[start..start + len].to_vec());
+        start += len;
+    }
+    batches
 }
 
 fn plan_batches(rows: &mut [Candidate]) -> Vec<Vec<&Candidate>> {
@@ -84,7 +100,7 @@ fn plan_batches(rows: &mut [Candidate]) -> Vec<Vec<&Candidate>> {
         a.item
             .contract
             .cmp(&b.item.contract)
-            .then_with(|| b.usd.cmp(&a.usd))
+            .then_with(|| b.value.cmp(&a.value))
     });
     // Reserve contiguous slots for each asset, then deal its largest balances
     // across the batches that hold it before filling their second slots.
@@ -115,25 +131,25 @@ fn trim_for_fee(group: &mut Vec<&Candidate>, native_fee: &BigDecimal, fee_bps: i
     let Some(rate) = &group[0].gas_rate else {
         return;
     };
-    let Some(usd) = group
+    let Some(value) = group
         .iter()
-        .map(|entry| entry.usd.as_ref())
+        .map(|entry| entry.value.as_ref())
         .sum::<Option<BigDecimal>>()
     else {
         return;
     };
     let scaled_cost = native_fee / rate * 10_000;
-    if scaled_cost <= usd * fee_bps {
+    if scaled_cost <= value * fee_bps {
         return;
     }
 
     let count = group.len();
-    group.sort_by(|a, b| b.usd.cmp(&a.usd));
+    group.sort_by(|a, b| b.value.cmp(&a.value));
     let mut total = BigDecimal::from(0);
     let mut keep = 0;
     for (index, entry) in group.iter().take(count - 1).enumerate() {
-        let Some(usd) = &entry.usd else { break };
-        total += usd;
+        let Some(value) = &entry.value else { break };
+        total += value;
         if &total * fee_bps * count as u32 >= &scaled_cost * (index + 1) as u32 {
             keep = index + 1;
         }
@@ -161,11 +177,174 @@ pub async fn manual(app: &App, m: &str, id: &str) -> Result<Value> {
         .await?
         .context("NO_BALANCE")?;
     let chain = item.chain;
+    ensure!(app.networks.running(chain), "NETWORK_UNAVAILABLE");
     chain::check_destinations(app, chain).await?;
     let fees = reconciliation::Fees::load(app, chain).await?;
     let items = [item];
     let tx = transaction(&app.networks.get(chain)?.deployment, &items)?;
     submit(app, &items, tx, &fees, false).await
+}
+
+struct ManualChainOutcome {
+    swept: usize,
+    batches: Vec<Value>,
+    failed: Vec<Value>,
+    first_error: Option<String>,
+}
+
+impl ManualChainOutcome {
+    fn fail(&mut self, chain: i32, ids: Vec<String>, error: String) {
+        if self.first_error.is_none() {
+            self.first_error = Some(error.clone());
+        }
+        self.failed.push(json!({
+            "chain": chain,
+            "ids": ids,
+            "error": error,
+        }));
+    }
+}
+
+async fn manual_sweep_chain(
+    app: &App,
+    chain: i32,
+    mut group: Vec<Item>,
+    outcome: &mut ManualChainOutcome,
+) {
+    let all_ids = |rows: &[Item]| -> Vec<String> { rows.iter().map(|r| r.id.clone()).collect() };
+    if !app.networks.running(chain) {
+        outcome.fail(chain, all_ids(&group), "NETWORK_UNAVAILABLE".into());
+        return;
+    }
+    let network = match app.networks.get(chain) {
+        Ok(net) => &net.deployment,
+        Err(error) => {
+            outcome.fail(chain, all_ids(&group), error.to_string());
+            return;
+        }
+    };
+    if let Err(error) = chain::check_destinations(app, chain).await {
+        outcome.fail(chain, all_ids(&group), error.to_string());
+        return;
+    }
+    let fees = match reconciliation::Fees::load(app, chain).await {
+        Ok(fees) => fees,
+        Err(error) => {
+            outcome.fail(chain, all_ids(&group), error.to_string());
+            return;
+        }
+    };
+    let assets = group.iter().map(|item| item.contract.0).collect();
+    let flags = match chain::registry_availability(app, chain, assets).await {
+        Ok(flags) => flags,
+        Err(error) => {
+            outcome.fail(chain, all_ids(&group), error.to_string());
+            return;
+        }
+    };
+    let disabled_ids: Vec<_> = group
+        .iter()
+        .zip(&flags)
+        .filter(|(_, enabled)| !**enabled)
+        .map(|(item, _)| item.id.clone())
+        .collect();
+    if !disabled_ids.is_empty() {
+        outcome.fail(chain, disabled_ids, "ASSET_UNAVAILABLE".into());
+        let mut enabled = flags.into_iter();
+        group.retain(|_| enabled.next() == Some(true));
+    }
+    for chunk in plan_item_batches(group) {
+        let mut pending = vec![chunk];
+        while let Some(mut items) = pending.pop() {
+            let mut tx = match transaction(network, &items) {
+                Ok(tx) => tx,
+                Err(error) => {
+                    outcome.fail(chain, all_ids(&items), error.to_string());
+                    continue;
+                }
+            };
+            let estimate = match chain::rpc(app, chain, "eth_estimateGas", json!([tx])).await {
+                Ok(gas) => match gas
+                    .as_str()
+                    .context("RPC_ERROR")
+                    .and_then(|s| Ok(s.parse::<U256>()?))
+                {
+                    Ok(units) => Ok(Some(units)),
+                    Err(error) => Err(error),
+                },
+                Err(error) if error.is::<chain::EstimateReverted>() => Ok(None),
+                Err(error) => Err(error),
+            };
+            let estimate = match estimate {
+                Ok(value) => value,
+                Err(error) => {
+                    outcome.fail(chain, all_ids(&items), error.to_string());
+                    continue;
+                }
+            };
+            let Some(units) = estimate
+                .filter(|&units| gas_limit(units, app.networks.live) <= U256::from(MAX_BATCH_GAS))
+            else {
+                if items.len() > 1 {
+                    let right = items.split_off(items.len() / 2);
+                    pending.push(right);
+                    pending.push(items);
+                } else {
+                    let reason = if estimate.is_none() {
+                        "REVERTED"
+                    } else {
+                        "GAS_LIMIT_EXCEEDED"
+                    };
+                    outcome.fail(chain, all_ids(&items), reason.into());
+                }
+                continue;
+            };
+            tx["gas"] = json!(units);
+            let ids = all_ids(&items);
+            match submit(app, &items, tx, &fees, false).await {
+                Ok(result) => {
+                    outcome.swept += items.len();
+                    outcome.batches.push(json!({
+                        "chain": chain,
+                        "count": items.len(),
+                        "ids": ids,
+                        "tx": result["tx"],
+                        "pending": result["pending"] == true,
+                    }));
+                }
+                Err(error) => outcome.fail(chain, ids, error.to_string()),
+            }
+        }
+    }
+}
+
+pub async fn manual_batch(app: &App, m: &str, ids: &[String]) -> Result<Value> {
+    let items = candidates::find_many(&app.db, m, ids).await?;
+    ensure!(!items.is_empty(), "NO_BALANCE");
+    let mut by_chain = std::collections::BTreeMap::<i32, Vec<Item>>::new();
+    for item in items {
+        by_chain.entry(item.chain).or_default().push(item);
+    }
+    let mut outcome = ManualChainOutcome {
+        swept: 0,
+        batches: Vec::new(),
+        failed: Vec::new(),
+        first_error: None,
+    };
+    for (chain, group) in by_chain {
+        manual_sweep_chain(app, chain, group, &mut outcome).await;
+    }
+    if outcome.swept == 0
+        && let Some(error) = outcome.first_error
+    {
+        bail!("{error}");
+    }
+    Ok(json!({
+        "swept": outcome.swept,
+        "requested": ids.len(),
+        "batches": outcome.batches,
+        "failed": outcome.failed,
+    }))
 }
 
 async fn sweep_chain(
@@ -244,13 +423,21 @@ pub async fn automatic(app: &App, wait_secs: u32) -> Result<()> {
     if !config.auto_sweep {
         return Ok(());
     }
+    let policy = candidates::Policy::from_config(&config);
+    if !policy.has_trigger() {
+        return Ok(());
+    }
     if config.mode == "auto"
-        && let Err(error) = rates::refresh(app, "USD", config.ttl).await
+        && let Err(error) = rates::refresh(app, &config.sweep_currency, config.ttl).await
     {
-        tracing::warn!(%error, "USD feed refresh failed");
+        tracing::warn!(
+            currency = %config.sweep_currency,
+            %error,
+            "Sweep rate feed refresh failed"
+        );
     }
     let mut batches = std::collections::BTreeMap::<_, Vec<Candidate>>::new();
-    for entry in candidates::due(&app.db, wait_secs, &config.threshold).await? {
+    for entry in candidates::due(&app.db, wait_secs, &policy).await? {
         batches.entry(entry.item.chain).or_default().push(entry);
     }
     for (chain, batch) in batches {
@@ -291,7 +478,7 @@ mod tests {
     use alloy::primitives::{Address, B256};
     use storage::bytes::Bytes32;
 
-    fn candidate(i: usize, asset: u8, usd: i32) -> Candidate {
+    fn candidate(i: usize, asset: u8, value: i32) -> Candidate {
         Candidate {
             item: Item {
                 id: i.to_string(),
@@ -299,7 +486,7 @@ mod tests {
                 salt: Bytes32(B256::ZERO),
                 contract: storage::bytes::Address(Address::repeat_byte(asset)),
             },
-            usd: Some(usd.into()),
+            value: Some(value.into()),
             gas_rate: Some(1.into()),
         }
     }
@@ -346,7 +533,7 @@ mod tests {
             assert_eq!(
                 group
                     .iter()
-                    .filter_map(|row| row.usd.as_ref())
+                    .filter_map(|row| row.value.as_ref())
                     .sum::<BigDecimal>(),
                 324
             );
@@ -364,7 +551,7 @@ mod tests {
         assert!(group.is_empty());
 
         let mut unpriced = candidate(2, 2, 1);
-        unpriced.usd = None;
+        unpriced.value = None;
         let mut mixed = vec![&row, &unpriced];
         trim_for_fee(&mut mixed, &3.into(), 100);
         assert_eq!(mixed.len(), 2);
@@ -386,7 +573,7 @@ mod tests {
         // $1.20 over three balances projects $0.80 for two and $0.40 for one.
         trim_for_fee(&mut group, &BigDecimal::new(120.into(), 2), 50);
         assert_eq!(group.len(), 1);
-        assert_eq!(group[0].usd, Some(100.into()));
+        assert_eq!(group[0].value, Some(100.into()));
         trim_for_fee(&mut group, &1.into(), 50);
         assert!(group.is_empty());
     }
@@ -418,5 +605,31 @@ mod tests {
         let items = batchSweepCall::abi_decode(&data(&mixed)?)?.items;
         assert_eq!(items[1].asset, Address::repeat_byte(4));
         Ok(())
+    }
+
+    #[test]
+    fn plan_item_batches_groups_assets_and_respects_boundaries() {
+        let items: Vec<_> = (0..72)
+            .map(|i| Item {
+                id: format!("q_{i}"),
+                chain: 1,
+                salt: Bytes32(B256::ZERO),
+                contract: storage::bytes::Address(Address::repeat_byte(u8::from(i >= 8))),
+            })
+            .collect();
+        let batches = plan_item_batches(items);
+        assert_eq!(batches.len(), 2);
+        assert_eq!(batches[0].len(), 8);
+        assert_eq!(batches[1].len(), 64);
+        assert!(
+            batches[0]
+                .iter()
+                .all(|row| row.contract.0 == Address::repeat_byte(0))
+        );
+        assert!(
+            batches[1]
+                .iter()
+                .all(|row| row.contract.0 == Address::repeat_byte(1))
+        );
     }
 }
