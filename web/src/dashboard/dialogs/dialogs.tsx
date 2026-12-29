@@ -12,7 +12,6 @@ import {
 } from "@/lib/validation";
 import type { Act } from "../act";
 import { AssetForm } from "./asset-form";
-import { InviteForm } from "./invite-form";
 
 const credentials: Record<string, string> = {
   keyid: "Application ID",
@@ -261,24 +260,16 @@ export function AdminDialog({
       {modal === "Credentials" && (
         <p>{t("Copy these now. They will not be shown again.")}</p>
       )}
-      {modal === "Invite Link" && (
-        <p>{t("Anyone with this link can join. It expires in 24 hours.")}</p>
-      )}
-      {["Credentials", "Invite Link"].includes(modal) &&
+      {modal === "Credentials" &&
         Object.entries(result).map(([key, value]) => (
           <div key={key}>
-            {modal === "Credentials" && (
-              <small>{t(credentials[key] ?? key)}</small>
-            )}
+            <small>{t(credentials[key] ?? key)}</small>
             <div className="address">
               <code>{value}</code>
               <Copy text={value} />
             </div>
           </div>
         ))}
-      {modal === "Invite" && (
-        <InviteForm act={act} application={application} close={close} />
-      )}
     </Modal>
   );
 }

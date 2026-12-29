@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod access_tests;
+#[cfg(test)]
 mod address_tests;
 pub mod bytes;
 pub mod entity;

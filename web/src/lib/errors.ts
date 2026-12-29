@@ -18,6 +18,8 @@ const explanations: Record<string, string> = {
   LOGIN_FAILED: "Sign-in failed. Check your username, password and code.",
   INCORRECT_PASSWORD: "The current password is incorrect.",
   PASSWORD_MISMATCH: "The new passwords do not match.",
+  SHORT_PASSWORD: "Use at least 12 characters.",
+  NO_APPLICATION_SELECTED: "Select at least one application.",
   INVALID_CODE:
     "That code is incorrect or was already used. Enter the next code your app shows.",
   SETUP_EXPIRED: "This setup has expired. Cancel and start again.",
@@ -72,6 +74,19 @@ const explanations: Record<string, string> = {
   INSUFFICIENT_GAS: "The fee wallet does not have enough native tokens.",
   ADDRESS_LIMIT: "This order has reached its address limit.",
   TOO_MANY_ADDRESSES: "Please wait before adding another address.",
+  INVALID_ROLE: "Select a valid role.",
+  INVALID_ROLE_NAME: "Enter a role name of up to 100 characters.",
+  INVALID_PERMISSION: "Select valid permissions.",
+  INVALID_SCOPE: "Select at least one valid scope.",
+  INVALID_KEY_EXPIRY: "Choose a future expiration date.",
+  CANNOT_CHANGE_OWN_ROLE: "You cannot change your own role.",
+  LAST_PASSWORD_OWNER_REQUIRED:
+    "Keep at least one enabled independent owner with password login.",
+  SUBUSER_OWNER_FORBIDDEN: "Subusers cannot hold the Owner role.",
+  ROLE_ARCHIVED: "This role is archived and cannot be modified or assigned.",
+  BUILTIN_ROLE_IMMUTABLE: "Built-in roles cannot be edited or archived.",
+  API_KEY_DISABLED:
+    "Enable API key access for this user before issuing an API key.",
 };
 export function explain(error: unknown) {
   if (!(error instanceof Error)) return t("Request Failed");

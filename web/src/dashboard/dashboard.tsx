@@ -17,6 +17,7 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { defaultApplication, savedApplication } from "@/lib/application";
 import { explain, report } from "@/lib/errors";
+import { can, canReadPage, firstPermittedPage } from "@/lib/permissions";
 import { supportedStatus } from "./list-status";
 import { outcome } from "./outcome";
 import { StatusTabs } from "./status-tabs";
@@ -47,15 +48,26 @@ export function Dashboard({
   onSignOut: () => Promise<void>;
   openCheckout: (token: string) => void;
 }) {
-  const owner = user.role === "owner";
-  const canWrite = user.role !== "viewer";
-  const home = user.application_id || defaultApplication;
-  const [applicationId, setApplicationId] = useState(
-    user.application_id || savedApplication(),
-  );
+  const canRatesWrite = can(user, "rates", "write");
+  const canAppsWrite = can(user, "applications", "write");
+  const canWebhooksRead = can(user, "webhooks", "read");
+  const canWebhooksWrite = can(user, "webhooks", "write");
+  const canSweepSettings = can(user, "sweeps", "settings");
+  const appIds = user.application_ids ?? [];
+  const home = user.all_applications
+    ? defaultApplication
+    : (appIds[0] ?? defaultApplication);
+  const [applicationId, setApplicationId] = useState(() => {
+    const saved = savedApplication();
+    if (user.all_applications) return saved;
+    if (appIds.includes(saved)) return saved;
+    return appIds[0] ?? defaultApplication;
+  });
   const [route, setRoute] = useRoute();
   const { cursor, pageNumber, tab, chain } = route;
-  const page = route.page === "Networks" && !owner ? "Dashboard" : route.page;
+  const page = canReadPage(user, route.page)
+    ? route.page
+    : firstPermittedPage(user);
   const [animatePage, setAnimatePage] = useState(false);
   const navigate: typeof setRoute = (target) => {
     if (target.page !== page) setAnimatePage(true);
@@ -76,7 +88,7 @@ export function Dashboard({
   const currentPage = addresses ? 1 : pageNumber;
 
   const sectionTab =
-    page === "Sweeps" && owner
+    page === "Sweeps" && canSweepSettings
       ? { fees: "Fee Wallets", policy: "Settings" }[tab]
       : page === "Networks"
         ? { assets: "Assets", settings: "Settings" }[tab]
@@ -129,7 +141,7 @@ export function Dashboard({
   const openOrder = (id: string) =>
     go(id.startsWith("dep") ? "Deposits" : "Orders", { id });
   const openPayments = (id: string) => go("Payments", { id });
-  const openWebhooks = owner
+  const openWebhooks = canWebhooksRead
     ? (target: string) => setWebhooks({ search: target })
     : undefined;
 
@@ -154,7 +166,7 @@ export function Dashboard({
       if (op === "rate") setFiat(String(payload.fiat).toUpperCase());
       if (display) {
         setResult(answer);
-        show(op === "invite" ? "Invite Link" : "Credentials");
+        show("Credentials");
       } else if (answer?.deferred) {
         // Accepted, but nothing was sent.
         toast.error(explain(new Error(answer.reason)));
@@ -210,7 +222,7 @@ export function Dashboard({
     data.applications.find((application) => application.id === applicationId) ??
     data.applications[0];
   // The server rejects these actions while the application is disabled.
-  const canAct = canWrite && current.enabled;
+  const activeApp = !!current?.enabled;
   const signOut = async () => {
     if (signingOut) return;
     setSigningOut(true);
@@ -238,7 +250,7 @@ export function Dashboard({
           drawer,
           page,
           user,
-          applicationId: current.id,
+          applicationId: current?.id ?? applicationId,
           data,
           select,
           go,
@@ -275,7 +287,7 @@ export function Dashboard({
           <div key={page} className={animatePage ? "page-enter" : undefined}>
             <div className="heading">
               <h1>{t(page)}</h1>
-              {page === "Exchange Rates" && owner && (
+              {page === "Exchange Rates" && canRatesWrite && (
                 <Button
                   onClick={() => {
                     setResult({ fiat, mode: data.config.mode });
@@ -292,14 +304,14 @@ export function Dashboard({
                 {explain(error)}
               </div>
             )}
-            {!current.enabled && scoped.includes(page) && (
+            {current && !current.enabled && scoped.includes(page) && (
               <div className="notice mb-4" role="status">
                 <span>
                   {t(
                     "This application is disabled. Its API, payment pages and the actions here are stopped.",
                   )}
                 </span>
-                {owner && (
+                {canAppsWrite && (
                   <Button
                     variant="outline"
                     size="sm"
@@ -371,9 +383,8 @@ export function Dashboard({
               {...{
                 page,
                 user,
-                owner,
-                canAct,
-                applicationId,
+                activeApp,
+                applicationId: current?.id ?? applicationId,
                 data,
                 current,
                 cursor,
@@ -407,9 +418,9 @@ export function Dashboard({
       </section>
       {webhooks && (
         <WebhookDeliveries
-          {...{ applicationId, openOrder }}
+          {...{ applicationId: current?.id ?? applicationId, openOrder }}
           scope={webhooks}
-          canWrite={canAct}
+          canWrite={canWebhooksWrite && activeApp}
           close={() => setWebhooks(undefined)}
         />
       )}
@@ -418,7 +429,7 @@ export function Dashboard({
           key={modal}
           {...{ modal, result, act, show }}
           networks={data.networks}
-          application={current.name}
+          application={current?.name ?? ""}
         />
       )}
     </main>

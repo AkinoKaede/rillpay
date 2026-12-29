@@ -12,8 +12,6 @@ pub struct Model {
     pub uid: Uuid,
     #[sea_orm(column_type = "Text")]
     pub role: String,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub application_id: Option<String>,
     #[sea_orm(column_type = "Text")]
     pub record: String,
     #[sea_orm(column_type = "JsonBinary")]
@@ -21,23 +19,36 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub totp: Option<String>,
     pub last_step: Option<i64>,
+    pub enabled: bool,
+    pub password_enabled: bool,
+    pub api_key_enabled: bool,
+    #[sea_orm(column_type = "Text")]
+    pub credential_id: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub parent_name: Option<String>,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub permission_ceiling: Json,
+    pub all_applications: bool,
+    pub created_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
-    #[sea_orm(
-        belongs_to = "super::applications::Entity",
-        from = "Column::ApplicationId",
-        to = "super::applications::Column::Id",
-        on_update = "NoAction",
-        on_delete = "NoAction"
-    )]
-    Applications,
+    #[sea_orm(has_many = "super::user_applications::Entity")]
+    UserApplications,
+    #[sea_orm(has_many = "super::admin_api_keys::Entity")]
+    AdminApiKeys,
 }
 
-impl Related<super::applications::Entity> for Entity {
+impl Related<super::user_applications::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::Applications.def()
+        Relation::UserApplications.def()
+    }
+}
+
+impl Related<super::admin_api_keys::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AdminApiKeys.def()
     }
 }
 

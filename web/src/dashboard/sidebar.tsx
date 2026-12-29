@@ -3,6 +3,7 @@ import {
   Building2,
   ChevronDown,
   CreditCard,
+  History,
   Landmark,
   LayoutDashboard,
   LogOut,
@@ -10,7 +11,9 @@ import {
   QrCode,
   Receipt,
   Settings,
+  Shield,
   ShieldCheck,
+  Users,
   Wallet,
   type LucideIcon,
 } from "lucide-react";
@@ -18,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/logo";
 import { Menu } from "@/components/menu";
 import { t } from "@/i18n";
+import { can, canReadPage, formatRoleName } from "@/lib/permissions";
 import type { Dashboard, User } from "@/lib/types";
 
 type Item = [page: string, icon: LucideIcon];
@@ -39,8 +43,15 @@ const groups: { title: string; items: Item[] }[] = [
       ["Exchange Rates", ArrowLeftRight],
     ],
   },
+  {
+    title: "Access",
+    items: [
+      ["Users", Users],
+      ["Roles", Shield],
+      ["Audit Events", History],
+    ],
+  },
 ];
-const ownerOnly = ["Networks"];
 
 type Props = {
   drawer: boolean;
@@ -69,7 +80,10 @@ export function Sidebar({
   const current =
     data.applications.find((application) => application.id === applicationId) ??
     data.applications[0];
-  const owner = user.role === "owner";
+  const canAddApplication =
+    user.all_applications && can(user, "applications", "write");
+  const showDashboard = canReadPage(user, "Dashboard");
+  const showSettings = canReadPage(user, "Settings");
   const link = ([title, Icon]: Item) => (
     <button
       key={title}
@@ -83,58 +97,64 @@ export function Sidebar({
   return (
     <aside className={drawer ? "shown" : ""}>
       <Logo />
-      <Menu
-        trigger={
-          <Button variant="outline" className="application-switcher">
-            <Building2 />
-            <span>{current.name}</span>
-            <ChevronDown />
-          </Button>
-        }
-        items={[
-          ...data.applications.map((application) => ({
-            label: application.enabled ? (
-              application.name
-            ) : (
-              <>
-                {application.name}
-                <small>{t("Disabled")}</small>
-              </>
-            ),
-            active: application.id === applicationId,
-            action: () => select(application.id),
-          })),
-          ...(owner
-            ? [
-                {
-                  label: t("Add Application"),
-                  active: false,
-                  action: () => show("Add Application"),
-                },
-              ]
-            : []),
-        ]}
-      />
+      {current && (
+        <Menu
+          trigger={
+            <Button variant="outline" className="application-switcher">
+              <Building2 />
+              <span>{current.name}</span>
+              <ChevronDown />
+            </Button>
+          }
+          items={[
+            ...data.applications.map((application) => ({
+              label: application.enabled ? (
+                application.name
+              ) : (
+                <>
+                  {application.name}
+                  <small>{t("Disabled")}</small>
+                </>
+              ),
+              active: application.id === applicationId,
+              action: () => select(application.id),
+            })),
+            ...(canAddApplication
+              ? [
+                  {
+                    label: t("Add Application"),
+                    active: false,
+                    action: () => show("Add Application"),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      )}
       <nav>
         <div className="nav-pages">
-          {link(["Dashboard", LayoutDashboard])}
-          {groups.map(({ title, items }) => (
-            <div key={title} role="group" aria-label={t(title)}>
-              <small aria-hidden="true">{t(title)}</small>
-              {items
-                .filter(([page]) => owner || !ownerOnly.includes(page))
-                .map(link)}
-            </div>
-          ))}
+          {showDashboard && link(["Dashboard", LayoutDashboard])}
+          {groups.map(({ title, items }) => {
+            const visible = items.filter(([name]) => canReadPage(user, name));
+            if (!visible.length) return null;
+            return (
+              <div key={title} role="group" aria-label={t(title)}>
+                <small aria-hidden="true">{t(title)}</small>
+                {visible.map(link)}
+              </div>
+            );
+          })}
         </div>
         {/* Outside the scrolling list, so a short window cannot hide it. */}
-        <div className="nav-pinned">{link(["Settings", Settings])}</div>
+        {showSettings && (
+          <div className="nav-pinned">{link(["Settings", Settings])}</div>
+        )}
       </nav>
       <div className="profile">
         <i>{user.name[0].toUpperCase()}</i>
         <div title={user.name}>
           {user.name}
-          <small>{t(user.role[0].toUpperCase() + user.role.slice(1))}</small>
+          <small>{formatRoleName(user.role, user.role_display_name, t)}</small>
         </div>
         <Button
           aria-label={t("Security")}

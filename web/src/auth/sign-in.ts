@@ -117,3 +117,26 @@ export async function passwordLogin(
     code,
   });
 }
+
+export async function opaqueAdminRegister(
+  payload: Record<string, unknown>,
+  password: string,
+) {
+  const { client, ready } = await import("@serenity-kit/opaque");
+  await ready;
+  const { registrationRequest, clientRegistrationState } =
+    client.startRegistration({ password });
+  const reply = await api<Challenge<string>>("user-register", {
+    ...payload,
+    message: registrationRequest,
+  });
+  const { registrationRecord } = client.finishRegistration({
+    password,
+    registrationResponse: reply.options,
+    clientRegistrationState,
+  });
+  await api("user-register-finish", {
+    nonce: reply.nonce,
+    message: registrationRecord,
+  });
+}

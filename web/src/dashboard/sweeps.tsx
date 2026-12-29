@@ -346,7 +346,7 @@ function Pending({ data, canWrite, act }: Props) {
               disabled={busy}
               onClick={selectAllEligible}
             >
-              {t("Select all eligible")}
+              {t("Select All")}
             </Button>
           )}
         </div>
@@ -382,7 +382,7 @@ function Pending({ data, canWrite, act }: Props) {
             ) : (
               <>
                 <span className="sweep-batch-title">
-                  {t("Select balances to batch sweep")}
+                  {t("Select Balances to Batch Sweep")}
                 </span>
                 <span className="sweep-batch-sub">
                   {t("Same-network balances combine into one contract call.")}
@@ -430,7 +430,7 @@ function Pending({ data, canWrite, act }: Props) {
                     type="checkbox"
                     checked={allVisibleSelected}
                     disabled={busy || eligibleVisible.length === 0}
-                    aria-label={t("Select all visible balances")}
+                    aria-label={t("Select All Visible Balances")}
                     onChange={toggleVisible}
                   />
                 </th>
@@ -476,7 +476,7 @@ function Pending({ data, canWrite, act }: Props) {
                     {b.balance}
                     {b.sweep_retry_at && (
                       <small className="block">
-                        {labeled("Next retry", date(b.sweep_retry_at))}
+                        {labeled("Next Retry", date(b.sweep_retry_at))}
                       </small>
                     )}
                   </td>
@@ -520,28 +520,39 @@ function Pending({ data, canWrite, act }: Props) {
 }
 
 export function Sweeps({
-  owner,
+  canRead,
+  canSettings,
   tab,
   setTab,
   ...props
-}: Props & { owner: boolean; tab: string; setTab: (tab: string) => void }) {
-  if (!owner) return <Pending {...props} />;
+}: Props & {
+  canRead: boolean;
+  canSettings: boolean;
+  tab: string;
+  setTab: (tab: string) => void;
+}) {
+  if (!canSettings) return <Pending {...props} />;
   const shared = props.data.applications.length > 1 && (
     <p className="footnote">{t("Shared by all applications.")}</p>
   );
+  const activeTab = !canRead && tab === "pending" ? "fees" : tab;
   return (
-    <Tabs.Root value={tab} onValueChange={setTab}>
+    <Tabs.Root value={activeTab} onValueChange={setTab}>
       <Tabs.List
         className="segments mb-5 w-fit max-w-full flex-wrap"
         aria-label={t("Sweeps")}
       >
-        <Tabs.Trigger value="pending">{t("Pending Sweep")}</Tabs.Trigger>
+        {canRead && (
+          <Tabs.Trigger value="pending">{t("Pending Sweep")}</Tabs.Trigger>
+        )}
         <Tabs.Trigger value="fees">{t("Fee Wallets")}</Tabs.Trigger>
         <Tabs.Trigger value="policy">{t("Settings")}</Tabs.Trigger>
       </Tabs.List>
-      <Tabs.Content value="pending">
-        <Pending {...props} />
-      </Tabs.Content>
+      {canRead && (
+        <Tabs.Content value="pending">
+          <Pending {...props} />
+        </Tabs.Content>
+      )}
       <Tabs.Content value="fees">
         {shared}
         <Wallets />

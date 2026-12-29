@@ -64,14 +64,18 @@ function breakdownIcon(group: string, raw: string) {
 
 export function Overview({
   applicationId,
-  owner,
+  canWebhooks,
+  canNetworks,
+  canSweepSettings,
   openFees,
   openNetwork,
   openWebhooks,
   go,
 }: {
   applicationId: string;
-  owner: boolean;
+  canWebhooks: boolean;
+  canNetworks: boolean;
+  canSweepSettings: boolean;
   openFees: () => void;
   openNetwork: (chain?: number) => void;
   openWebhooks: () => void;
@@ -171,7 +175,7 @@ export function Overview({
           <ChevronRight size={16} />
         </button>
       )}
-      {owner && data.failed_webhooks > 0 && (
+      {canWebhooks && data.failed_webhooks > 0 && (
         <button className="notice attention" onClick={openWebhooks}>
           <TriangleAlert size={18} />
           <b>{labeled("Undelivered Webhooks", data.failed_webhooks)}</b>
@@ -328,9 +332,9 @@ export function Overview({
           <OrderStatistics {...{ data, series, go }} />
           <NetworkHealth
             networks={data.networks}
-            open={owner ? openNetwork : undefined}
+            open={canNetworks ? openNetwork : undefined}
           />
-          {owner && <Wallets open={openFees} />}
+          {canSweepSettings && <Wallets open={openFees} />}
         </div>
       </div>
     </>

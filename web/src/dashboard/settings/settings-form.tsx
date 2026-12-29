@@ -323,11 +323,11 @@ export function SweepSettings({
                   size="sm"
                   checked={thresholdOn}
                   onCheckedChange={setThresholdOn}
-                  aria-label={t("Enable batch value trigger")}
+                  aria-label={t("Enable Batch Value Trigger")}
                 />
                 <div className="sweep-rule-info">
                   <div className="sweep-rule-title">
-                    <label htmlFor="sweep-threshold">{t("Batch value")}</label>
+                    <label htmlFor="sweep-threshold">{t("Batch Value")}</label>
                   </div>
                   <small>
                     {t("Combined network total after the quiet window")}
@@ -357,12 +357,12 @@ export function SweepSettings({
                   size="sm"
                   checked={largeOn}
                   onCheckedChange={setLargeOn}
-                  aria-label={t("Enable single balance trigger")}
+                  aria-label={t("Enable Single Balance Trigger")}
                 />
                 <div className="sweep-rule-info">
                   <div className="sweep-rule-title">
                     <label htmlFor="sweep-large-threshold">
-                      {t("Single balance")}
+                      {t("Single Balance")}
                     </label>
                     <span className="rule-pill">{t("Immediate")}</span>
                   </div>
@@ -394,12 +394,12 @@ export function SweepSettings({
                   size="sm"
                   checked={countOn}
                   onCheckedChange={setCountOn}
-                  aria-label={t("Enable balance count trigger")}
+                  aria-label={t("Enable Balance Count Trigger")}
                 />
                 <div className="sweep-rule-info">
                   <div className="sweep-rule-title">
                     <label htmlFor="sweep-batch-trigger">
-                      {t("Balance count")}
+                      {t("Balance Count")}
                     </label>
                   </div>
                   <small>
@@ -430,11 +430,11 @@ export function SweepSettings({
                   size="sm"
                   checked={waitOn}
                   onCheckedChange={setWaitOn}
-                  aria-label={t("Enable max wait trigger")}
+                  aria-label={t("Enable Max Wait Trigger")}
                 />
                 <div className="sweep-rule-info">
                   <div className="sweep-rule-title">
-                    <label htmlFor="sweep-max-wait">{t("Max wait")}</label>
+                    <label htmlFor="sweep-max-wait">{t("Max Wait")}</label>
                     <span className="rule-pill">{t("Immediate")}</span>
                   </div>
                   <small>
@@ -537,7 +537,7 @@ export function SweepSettings({
           disabled={pending}
           onClick={resetDefaults}
         >
-          {t("Reset defaults")}
+          {t("Reset Defaults")}
         </Button>
         <Button disabled={pending || blocked} type="submit">
           {pending && <LoaderCircle className="animate-spin" />}

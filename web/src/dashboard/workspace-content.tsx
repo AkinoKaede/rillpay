@@ -1,6 +1,10 @@
 import { LoadingRows } from "@/components/loading";
+import { can } from "@/lib/permissions";
 import type { Dashboard, User } from "@/lib/types";
 import type { DetailFilter } from "@/lib/use-route";
+import { AuditEvents } from "./access/audit-events";
+import { Roles } from "./access/roles";
+import { Users } from "./access/users";
 import type { Act } from "./act";
 import { Addresses } from "./addresses";
 import { Assets } from "./assets";
@@ -27,8 +31,7 @@ type Navigate = (target: {
 export function WorkspaceContent({
   page,
   user,
-  owner,
-  canAct,
+  activeApp,
   applicationId,
   data,
   current,
@@ -59,11 +62,10 @@ export function WorkspaceContent({
 }: {
   page: string;
   user: User;
-  owner: boolean;
-  canAct: boolean;
+  activeApp: boolean;
   applicationId: string;
   data: Dashboard;
-  current: Dashboard["applications"][number];
+  current: Dashboard["applications"][number] | undefined;
   cursor: string;
   pageNumber: number;
   tab: string;
@@ -95,6 +97,18 @@ export function WorkspaceContent({
 
   const deposit = page === "Deposits";
   const addresses = page === "Deposit Addresses";
+  const canOrdersWrite = activeApp && can(user, "orders", "write");
+  const canDepositsWrite = activeApp && can(user, "deposits", "write");
+  const canPaymentsReview =
+    activeApp && can(user, "payments", "review") && !isPlaceholderData;
+  const canSweepsRead = can(user, "sweeps", "read");
+  const canSweepsWrite = activeApp && can(user, "sweeps", "write");
+  const canSweepsSettings = can(user, "sweeps", "settings");
+  const canRatesWrite = can(user, "rates", "write");
+  const canAssetsWrite = can(user, "assets", "write");
+  const canNetworksRead = can(user, "networks", "read");
+  const canWebhooksRead = can(user, "webhooks", "read");
+  const canAppsWrite = can(user, "applications", "write");
 
   return (
     <>
@@ -102,7 +116,9 @@ export function WorkspaceContent({
         <Overview
           key={applicationId}
           applicationId={applicationId}
-          owner={owner}
+          canWebhooks={canWebhooksRead}
+          canNetworks={canNetworksRead}
+          canSweepSettings={canSweepsSettings}
           go={go}
           openFees={() => go("Sweeps", {}, "fees")}
           openWebhooks={() => setWebhooks({ status: "dead" })}
@@ -111,7 +127,7 @@ export function WorkspaceContent({
           }
         />
       )}
-      {owner && page === "Networks" && (
+      {canNetworksRead && page === "Networks" && (
         <NetworkManager
           chain={chain}
           tab={tab}
@@ -122,7 +138,14 @@ export function WorkspaceContent({
           assets={(nextChain) => (
             <Assets
               key={nextChain}
-              {...{ data, owner, act, show, setResult, chain: nextChain }}
+              {...{
+                data,
+                owner: canAssetsWrite,
+                act,
+                show,
+                setResult,
+                chain: nextChain,
+              }}
             />
           )}
         />
@@ -133,7 +156,7 @@ export function WorkspaceContent({
             data,
             applicationId,
             deposit,
-            canWrite: canAct,
+            canWrite: deposit ? canDepositsWrite : canOrdersWrite,
             cursor,
             busy: isPlaceholderData,
             filtered: filtered || !!search,
@@ -159,7 +182,7 @@ export function WorkspaceContent({
             openOrder,
             openPayments,
           }}
-          canWrite={canAct}
+          canWrite={canDepositsWrite}
           search={filter.id ?? ""}
           navigate={(id, opts) =>
             navigate({
@@ -184,24 +207,41 @@ export function WorkspaceContent({
             openWebhooks,
             applicationId,
           }}
-          canReview={owner && canAct && !isPlaceholderData}
+          canReview={canPaymentsReview}
           filtered={filtered || !!search}
         />
       )}
       {page === "Sweeps" && (
         <Sweeps
-          {...{ data, owner, act }}
-          canWrite={canAct}
+          {...{ data, act }}
+          canRead={canSweepsRead}
+          canSettings={canSweepsSettings}
+          canWrite={canSweepsWrite}
           tab={tab}
           setTab={(nextTab) => navigate({ page, tab: nextTab })}
         />
       )}
       {page === "Exchange Rates" && (
         <ExchangeRates
-          {...{ data, owner, act, show, setResult, fiat, setFiat }}
+          {...{
+            data,
+            owner: canRatesWrite,
+            act,
+            show,
+            setResult,
+            fiat,
+            setFiat,
+          }}
         />
       )}
-      {page === "Settings" && <Settings {...{ current, owner, act, show }} />}
+      {page === "Users" && (
+        <Users user={user} applications={data.applications} />
+      )}
+      {page === "Roles" && <Roles user={user} />}
+      {page === "Audit Events" && <AuditEvents />}
+      {page === "Settings" && current && (
+        <Settings {...{ current, canWrite: canAppsWrite, act, show }} />
+      )}
       {page === "Security" && <Security user={user} />}
     </>
   );

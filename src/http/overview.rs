@@ -258,19 +258,20 @@ pub async fn overview(
         serde_json::from_value(d.clone()).map_err(|_| anyhow::anyhow!("INVALID_INPUT"))?;
     let filters = req.parse_filters()?;
     let db = &app.db;
-    let owner = user.is_owner();
+    let can_review = user.can("payments", "review");
     let mut out = Map::new();
 
     let want_workspace = req.wants(Section::Workspace);
-    let want_orders = req.wants(Section::Orders);
-    let want_payments = req.wants(Section::Payments);
-    let want_balances = req.wants(Section::Balances);
-    let want_rates = req.wants(Section::Rates);
+    let want_orders =
+        req.wants(Section::Orders) && (user.can("orders", "read") || user.can("deposits", "read"));
+    let want_payments = req.wants(Section::Payments) && user.can("payments", "read");
+    let want_balances = req.wants(Section::Balances) && user.can("sweeps", "read");
+    let want_rates = req.wants(Section::Rates) && user.can("rates", "read");
 
     let mut loaded_config: Option<config::Model> = None;
 
     if want_workspace {
-        let config = load_workspace(app, owner, application_id, &mut out).await?;
+        let config = load_workspace(app, user, application_id, &mut out).await?;
         loaded_config = Some(config);
     } else {
         let exists = applications::Entity::find_by_id(application_id)
@@ -293,7 +294,7 @@ pub async fn overview(
     }
 
     if want_payments {
-        let result = load_payments(db, owner, application_id, &filters).await?;
+        let result = load_payments(db, can_review, application_id, &filters).await?;
         out.insert("transfers".into(), Value::Array(result.rows));
         payment_page = Some((result.next, result.pagination, result.counts));
     }
@@ -337,14 +338,18 @@ pub async fn overview(
 
 async fn load_workspace(
     app: &App,
-    owner: bool,
+    user: &crate::types::AuthUser,
     application_id: &str,
     out: &mut Map<String, Value>,
 ) -> Result<config::Model> {
     let db = &app.db;
+    let can_manage_apps = user.can("applications", "write");
     let mut query = applications::Entity::find();
-    if !owner {
-        query = query.filter(applications::Column::Id.eq(application_id));
+    match &user.app_scope {
+        crate::types::AppScope::All => {}
+        crate::types::AppScope::Selected(ids) => {
+            query = query.filter(applications::Column::Id.is_in(ids.iter().cloned()));
+        }
     }
     let applications = query
         .order_by_desc(applications::Column::Id.eq(crate::shared::DEFAULT_APPLICATION))
@@ -363,7 +368,7 @@ async fn load_workspace(
                 "deposit_convert": entry.deposit_convert,
                 "keyed": entry.api_key.is_some(),
                 "webhook": entry.webhook,
-                "ip_allowlist": owner.then_some(entry.ip_allowlist),
+                "ip_allowlist": can_manage_apps.then_some(entry.ip_allowlist),
             })
         })
         .collect::<Vec<_>>();

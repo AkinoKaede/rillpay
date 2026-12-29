@@ -1,4 +1,4 @@
-import { ArrowUpRight, KeyRound, Power, UserPlus } from "lucide-react";
+import { ArrowUpRight, KeyRound, Power } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Copy } from "@/components/address";
@@ -8,12 +8,12 @@ import { SettingsForm } from "./settings-form";
 
 export function Settings({
   current,
-  owner,
+  canWrite,
   act,
   show,
 }: {
   current: Application;
-  owner: boolean;
+  canWrite: boolean;
   act: (op: string, payload: Record<string, unknown>) => Promise<void>;
   show: (label: string) => void;
 }) {
@@ -32,15 +32,9 @@ export function Settings({
             {t("API Reference")}
             <ArrowUpRight size={14} />
           </a>
-          {owner && (
-            <Button variant="outline" onClick={() => show("Invite")}>
-              <UserPlus />
-              {t("Invite")}
-            </Button>
-          )}
         </div>
       </div>
-      {owner && (
+      {canWrite && (
         <>
           <section className="panel setting-section">
             <h3>

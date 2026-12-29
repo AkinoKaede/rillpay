@@ -6,7 +6,6 @@ use super::{
 use crate::{auth, field, networks, storage as db};
 use alloy::primitives::Address;
 use anyhow::{Result, ensure};
-use casbin::Enforcer;
 use redis::aio::ConnectionManager;
 use sea_orm::DatabaseConnection;
 use std::{path::Path, sync::Arc, time::Duration};
@@ -24,6 +23,7 @@ pub struct Services {
     pub limits: ConnectionManager,
     pub cache: ConnectionManager,
     pub rpc_key: ring::aead::LessSafeKey,
+    pub admin_key_hmac: ring::hmac::Key,
     pub http: reqwest::Client,
     pub networks: networks::Networks,
     pub deployment: Option<crate::contracts::Bundle>,
@@ -31,7 +31,7 @@ pub struct Services {
     pub executor: Option<Executor>,
     pub opaque: opaque_ke::ServerSetup<auth::Suite>,
     pub webauthn: Webauthn,
-    pub policy: Enforcer,
+    pub roles: auth::rbac::RoleCache,
     pub captcha: Option<auth::turnstile::Turnstile>,
 }
 
@@ -96,6 +96,7 @@ pub async fn build_with_config(db: DatabaseConnection, config: &Config) -> Resul
         deployment,
         executor,
         rpc_key: crate::blockchain::pool::key(&config.state_dir.join("rpc.key"))?,
+        admin_key_hmac: auth::api_keys::hmac_key(&config.state_dir.join("admin_key.hmac"))?,
         http: reqwest::Client::builder()
             .timeout(Duration::from_secs(8))
             .redirect(reqwest::redirect::Policy::none())
@@ -105,7 +106,7 @@ pub async fn build_with_config(db: DatabaseConnection, config: &Config) -> Resul
         cache: redis.cache.get_connection_manager().await?,
         opaque: auth::setup(&config.state_dir.join("opaque"))?,
         webauthn,
-        policy: auth::policy().await?,
+        roles: auth::rbac::RoleCache::new(),
         captcha: auth::turnstile::Turnstile::from_env(&config.hostname)?,
     }))
 }

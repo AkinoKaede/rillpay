@@ -1,3 +1,4 @@
+mod access;
 mod addresses;
 pub mod admin;
 pub mod applications;
@@ -36,14 +37,17 @@ async fn guarded(
     Json(data): Json<Value>,
 ) -> Response {
     let result = async {
-        ensure!(
-            headers.get("origin").and_then(|v| v.to_str().ok()) == Some(app.origin.as_str()),
-            "FORBIDDEN"
-        );
+        let bearer = auth::api_keys::bearer_token(&headers).is_some();
+        if !bearer || (action.starts_with("auth-") && action != "auth-revoke-key") {
+            ensure!(
+                headers.get("origin").and_then(|v| v.to_str().ok()) == Some(app.origin.as_str()),
+                "FORBIDDEN"
+            );
+        }
         if action.starts_with("auth-") {
             return auth::handle(&app, &headers, &action, &data, ip.0).await;
         }
-        let user = auth::user(&app, &headers).await?;
+        let user = auth::authenticate(&app, &headers, Some(ip.0)).await?;
         admin::admin(&app, &user, &action, &data).await
     }
     .await;

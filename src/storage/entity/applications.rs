@@ -35,8 +35,8 @@ pub enum Relation {
     Requests,
     #[sea_orm(has_many = "super::transfers::Entity")]
     Transfers,
-    #[sea_orm(has_many = "super::users::Entity")]
-    Users,
+    #[sea_orm(has_many = "super::user_applications::Entity")]
+    UserApplications,
 }
 
 impl Related<super::orders::Entity> for Entity {
@@ -63,9 +63,9 @@ impl Related<super::transfers::Entity> for Entity {
     }
 }
 
-impl Related<super::users::Entity> for Entity {
+impl Related<super::user_applications::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::Users.def()
+        Relation::UserApplications.def()
     }
 }
 

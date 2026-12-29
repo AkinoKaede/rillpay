@@ -1,13 +1,11 @@
 use super::overview::overview;
 use crate::events::{self, Event};
 use crate::payments::orders::create;
-use crate::types::{ApplicationId, AuthUser, Role};
-use crate::{App, ErrorCode, chain, client_ip, field, id, key, rates, storage, sweeps};
+use crate::types::{ApplicationId, AuthUser};
+use crate::{App, ErrorCode, chain, client_ip, field, id, rates, storage, sweeps};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use casbin::CoreApi;
 use rates::{code, decimal};
-use redis::AsyncCommands;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Set,
     TransactionTrait, sea_query::OnConflict,
@@ -40,11 +38,6 @@ struct SweepPayload {
     id: Option<String>,
     #[serde(default)]
     ids: Option<Vec<String>>,
-}
-
-#[derive(Deserialize)]
-struct InvitePayload {
-    role: Role,
 }
 
 #[derive(Deserialize)]
@@ -173,19 +166,38 @@ fn validate_target_id(action: &str, value: &str) -> bool {
     }
 }
 
+fn is_access_action(action: &str) -> bool {
+    matches!(
+        action,
+        "users-list"
+            | "users-roles"
+            | "user-register"
+            | "user-register-finish"
+            | "user-update"
+            | "user-reset-mfa"
+            | "user-keys-list"
+            | "user-key-create"
+            | "user-key-revoke"
+            | "roles-list"
+            | "role-save"
+            | "role-archive"
+            | "audit-events"
+            | "invite"
+    )
+}
+
 pub async fn admin(app: &App, user: &AuthUser, action: &str, d: &Value) -> Result<Value> {
     let application_id = d["application_id"]
         .as_str()
-        .or(user.application_id.as_deref())
+        .or_else(|| user.default_application())
         .unwrap_or(crate::shared::DEFAULT_APPLICATION);
     let application_id = ApplicationId::parse(application_id)?;
     let application_id = application_id.as_str();
     let name = user.name.as_str();
-    ensure!(
-        app.policy
-            .enforce((user.role.as_str(), user.scope(), application_id, action))?,
-        ErrorCode::Forbidden
-    );
+    crate::identity::rbac::authorize_action(user, action, application_id, d)?;
+    if is_access_action(action) {
+        return super::access::handle(app, user, action, d).await;
+    }
     if let Some(value) = d["id"].as_str() {
         ensure!(validate_target_id(action, value), ErrorCode::NotFound);
     }
@@ -290,20 +302,6 @@ pub async fn admin(app: &App, user: &AuthUser, action: &str, d: &Value) -> Resul
                 }
                 _ => bail!(ErrorCode::InvalidInput),
             };
-        }
-        "invite" => {
-            let payload: InvitePayload = parse(d, ErrorCode::InvalidRole)?;
-            ensure!(
-                matches!(payload.role, Role::Operator | Role::Viewer),
-                ErrorCode::InvalidRole
-            );
-            let token = key();
-            let _: () = app
-                .auth
-                .clone()
-                .set_ex(format!("invite:{token}"), d.to_string(), 86400)
-                .await?;
-            return Ok(json!({"url": format!("{}/?invite={token}", app.origin)}));
         }
         _ => {}
     }

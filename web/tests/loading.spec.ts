@@ -945,7 +945,16 @@ test("Pages set hyphen-separated titles across auth, 404, dashboard, and checkou
       json: {
         initial: false,
         live: true,
-        user: { name: "admin", application_id: null, role: "owner" },
+        user: {
+          name: "admin",
+          role: "owner",
+          role_display_name: "Owner",
+          parent_name: null,
+          all_applications: true,
+          application_ids: [],
+          permissions: ["*:*"],
+          can_create_independent_users: true,
+        },
       },
     }),
   );

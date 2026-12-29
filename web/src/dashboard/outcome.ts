@@ -4,6 +4,11 @@ const outcomes: Record<string, string> = {
   "remove-asset": "Deleted",
   "add-asset": "Asset added. Turn it on to accept payments with it.",
   applications: "Application created. Create its API keys to connect it.",
+  "user-register-finish": "Saved",
+  "user-update": "Saved",
+  "user-reset-mfa": "Two-factor authentication reset.",
+  "user-key-revoke": "Revoked",
+  "role-save": "Saved",
 };
 
 /** Says what a finished admin operation did. */

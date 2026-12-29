@@ -31,6 +31,7 @@ function authenticatorCode(secret: string, offset: number) {
 test("A shared receiver credits each transfer once across network and address changes", async ({
   page,
   request,
+  browser,
 }) => {
   test.slow();
   const post = async (path: string, data: unknown = {}) => {
@@ -428,16 +429,16 @@ test("A shared receiver credits each transfer once across network and address ch
     });
     await expect(walletPanel.locator("code.full-address")).toHaveCount(2);
     await page.getByRole("tab", { name: "Settings" }).click();
-    await expect(page.getByLabel("Batch value", { exact: true })).toHaveValue(
+    await expect(page.getByLabel("Batch Value", { exact: true })).toHaveValue(
       "50",
     );
     await expect(
-      page.getByLabel("Single balance", { exact: true }),
+      page.getByLabel("Single Balance", { exact: true }),
     ).toHaveValue("1000");
-    await expect(page.getByLabel("Balance count", { exact: true })).toHaveValue(
+    await expect(page.getByLabel("Balance Count", { exact: true })).toHaveValue(
       "16",
     );
-    await expect(page.getByLabel("Max wait", { exact: true })).toHaveValue(
+    await expect(page.getByLabel("Max Wait", { exact: true })).toHaveValue(
       "24",
     );
     await expect(page.getByLabel("Fee Cap (%)", { exact: true })).toHaveValue(
@@ -1577,7 +1578,7 @@ test("A shared receiver credits each transfer once across network and address ch
       page.getByRole("columnheader", { name: "Order", exact: true }),
     ).toHaveCount(0);
     await page
-      .getByRole("checkbox", { name: "Select all visible balances" })
+      .getByRole("checkbox", { name: "Select All Visible Balances" })
       .check();
     await page.getByRole("button", { name: /^Sweep \(\d+\)$/ }).click();
     await expect
@@ -2764,5 +2765,321 @@ test("A shared receiver credits each transfer once across network and address ch
       status: "paid",
     });
     expect((await post(path)).order).not.toHaveProperty("closes");
+  });
+  await test.step("Access management, dynamic RBAC, subusers, invites, API keys and audit events", async () => {
+    await page.goto("/");
+    // Verify sidebar menu group ordering: Collection -> Treasury -> Access, with pinned Settings.
+    const navGroups = page.locator("aside nav [role=group]");
+    await expect(navGroups).toHaveCount(3);
+    await expect(navGroups.nth(0)).toHaveAttribute("aria-label", "Collection");
+    await expect(navGroups.nth(1)).toHaveAttribute("aria-label", "Treasury");
+    await expect(navGroups.nth(2)).toHaveAttribute("aria-label", "Access");
+    await expect(navGroups.nth(2).locator("button")).toHaveText([
+      "Users",
+      "Roles",
+      "Audit Events",
+    ]);
+
+    // 1. Custom Role: create, edit, archive, restore.
+    await button("Roles").click();
+    await button("Create Role").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Role Name").fill("Orders Auditor");
+    const groupCheckbox = (group: string, action: string) =>
+      dialog
+        .locator(".perm-group")
+        .filter({ hasText: group })
+        .locator(".perm-action")
+        .filter({ hasText: action })
+        .locator("input[type=checkbox]");
+    await groupCheckbox("Dashboard", "Read").check();
+    await groupCheckbox("Orders", "Read").check();
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+
+    const customRoleRow = page
+      .locator("tbody tr")
+      .filter({ hasText: "Orders Auditor" });
+    await expect(customRoleRow).toContainText("2 permissions");
+    await customRoleRow.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
+    await groupCheckbox("Users", "Read").check();
+    await groupCheckbox("Users", "Write").check();
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(customRoleRow).toContainText("4 permissions");
+
+    await customRoleRow.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Archive" }).click();
+    await dialog.getByRole("button", { name: "Archive", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(customRoleRow).toHaveCount(0);
+
+    await button("Archived").click();
+    await expect(customRoleRow).toBeVisible();
+    await customRoleRow.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Restore" }).click();
+    await dialog.getByRole("button", { name: "Restore", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await button("Active").click();
+    await expect(customRoleRow).toBeVisible();
+
+    // 2. Direct OPAQUE User Creation scoped to Second application with custom role.
+    await button("Users").click();
+    await button("Create User").click();
+    const auditorPassword = randomBytes(16).toString("hex");
+    await dialog.getByLabel("Username").fill("auditor");
+    await dialog.getByLabel("Password", { exact: true }).fill(auditorPassword);
+    await dialog.getByLabel("Confirm Password").fill(auditorPassword);
+    // Create as subuser of test-admin (toggle Independent User off).
+    await dialog.getByRole("switch", { name: "Independent User" }).click();
+    await dialog.getByRole("button", { name: /^Role: / }).click();
+    await page
+      .getByRole("menuitem", { name: "Orders Auditor", exact: true })
+      .click();
+    await dialog.getByRole("switch", { name: "All Applications" }).click();
+    await dialog
+      .locator(".access-check-item")
+      .filter({ hasText: "Second application" })
+      .locator("input[type=checkbox]")
+      .check();
+    await dialog.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    const auditorRow = page.locator("tbody tr").filter({
+      has: page.locator(".font-medium", { hasText: /^auditor$/ }),
+    });
+    await expect(auditorRow).toContainText("Orders Auditor");
+    await expect(auditorRow).toContainText("Second application");
+
+    // 3. Log in as auditor in an isolated context and verify RBAC, app scope, and subuser creation.
+    const auditorCtx = await browser.newContext({ baseURL: origin });
+    const auditorPage = await auditorCtx.newPage();
+    await auditorPage.goto("/");
+    await auditorPage.getByLabel("Username").fill("auditor");
+    await auditorPage.getByLabel("Password").fill(auditorPassword);
+    await auditorPage
+      .getByRole("button", { name: "Sign In", exact: true })
+      .click();
+    await expect(
+      auditorPage.getByRole("button", { name: "Orders", exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    await expect(
+      auditorPage.getByRole("button", { name: "Users", exact: true }),
+    ).toBeVisible();
+    await expect(
+      auditorPage.getByRole("button", { name: "Roles", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      auditorPage.getByRole("button", { name: "Audit Events", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      auditorPage.getByRole("button", { name: "Settings", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      auditorPage.getByRole("button", { name: "Networks", exact: true }),
+    ).toHaveCount(0);
+
+    // Auditor cannot access default application via API.
+    const deniedDefault = await auditorPage.request.post(
+      `http://localhost:${apiPort}/api/admin/v1/overview`,
+      {
+        headers: { origin, "X-Forwarded-For": "203.0.113.51" },
+        data: { application_id: "default" },
+      },
+    );
+    expect(deniedDefault.status()).toBe(403);
+
+    // Auditor creates a subuser under themselves and sees only their own subtree.
+    await auditorPage
+      .getByRole("button", { name: "Users", exact: true })
+      .click();
+    await expect(auditorPage.locator("tbody tr")).toHaveCount(1);
+    await auditorPage.getByRole("button", { name: "Create User" }).click();
+    const subDialog = auditorPage.getByRole("dialog");
+    const subPassword = randomBytes(16).toString("hex");
+    await subDialog.getByLabel("Username").fill("auditor-sub");
+    await subDialog.getByLabel("Password", { exact: true }).fill(subPassword);
+    await subDialog.getByLabel("Confirm Password").fill(subPassword);
+    await subDialog
+      .getByRole("button", { name: "Create", exact: true })
+      .click();
+    await expect(subDialog).toHaveCount(0);
+    await expect(auditorPage.locator("tbody tr")).toHaveCount(2);
+    await expect(
+      auditorPage.locator("tbody tr td:first-child .font-medium"),
+    ).toHaveText(["auditor", "auditor-sub"]);
+
+    // 4. Upgraded Invite Link (single-use consumption).
+    await button("Invite").click();
+    await dialog.getByLabel("Username").fill("invited-op");
+    await dialog.getByRole("button", { name: /^Role: / }).click();
+    await page.getByRole("menuitem", { name: "Operator", exact: true }).click();
+    await dialog.getByRole("switch", { name: "All Applications" }).click();
+    await dialog
+      .locator(".access-check-item")
+      .filter({ hasText: "Default Application" })
+      .locator("input[type=checkbox]")
+      .check();
+    await dialog
+      .getByRole("button", { name: "Create Invite", exact: true })
+      .click();
+    const inviteUrl = await dialog.locator(".address code").innerText();
+    expect(inviteUrl).toContain("/?invite=");
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+
+    const inviteCtx = await browser.newContext({ baseURL: origin });
+    const invitePage = await inviteCtx.newPage();
+    await invitePage.goto(inviteUrl);
+    const invitePassword = randomBytes(16).toString("hex");
+    await invitePage.getByLabel("Username").fill("invited-op");
+    await invitePage.getByLabel("Password").fill(invitePassword);
+    await invitePage
+      .getByRole("button", { name: "Create Account", exact: true })
+      .click();
+    await expect(
+      invitePage.getByRole("button", { name: "Orders", exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    // Reusing the invite link must fail now that it was consumed.
+    const reuse = await invitePage.request.post(
+      `http://localhost:${apiPort}/api/admin/v1/auth-register`,
+      {
+        headers: { origin, "X-Forwarded-For": "203.0.113.52" },
+        data: {
+          name: "invited-op",
+          invite: new URL(inviteUrl).searchParams.get("invite"),
+          message: "",
+        },
+      },
+    );
+    expect(reuse.status()).toBe(403);
+    await inviteCtx.close();
+
+    // 5. Per-user Scoped Admin API Key (Bearer auth, scope enforcement, revocation).
+    await auditorRow.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
+    await dialog.getByRole("switch", { name: "API Key Access" }).click();
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+
+    await auditorRow.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "API Keys" }).click();
+    await page.getByRole("button", { name: "Create API Key" }).click();
+    const keyDialog = page.getByRole("dialog", { name: "Create API Key" });
+    await keyDialog.getByLabel("Key Name").fill("Orders Reader");
+    await keyDialog.getByRole("button", { name: "Clear", exact: true }).click();
+    await keyDialog
+      .locator(".perm-group")
+      .filter({ hasText: "Orders" })
+      .locator(".perm-action")
+      .filter({ hasText: "Read" })
+      .locator("input[type=checkbox]")
+      .check();
+    await keyDialog
+      .getByRole("button", { name: "Create", exact: true })
+      .click();
+    const issuedDialog = page.getByRole("dialog", { name: "API Key Created" });
+    const rawKey = await issuedDialog.locator(".address code").innerText();
+    expect(rawKey).toMatch(/^rpk_/);
+    await issuedDialog
+      .getByRole("button", { name: "Done", exact: true })
+      .click();
+
+    // Bearer call works WITHOUT an Origin header for permitted action & app.
+    const bearerHeaders = {
+      Authorization: `Bearer ${rawKey}`,
+      "X-Forwarded-For": "203.0.113.53",
+    };
+    const keyOk = await request.post(backend + "/api/admin/v1/overview", {
+      headers: bearerHeaders,
+      data: {
+        application_id: shared.application_id,
+        sections: ["orders"],
+      },
+    });
+    expect(keyOk.status()).toBe(200);
+    // Denied outside key scopes (users:read was not included in the key).
+    const keyOutOfScope = await request.post(
+      backend + "/api/admin/v1/users-list",
+      { headers: bearerHeaders, data: {} },
+    );
+    expect(keyOutOfScope.status()).toBe(403);
+    // Denied outside user's app scope (default application).
+    const keyWrongApp = await request.post(backend + "/api/admin/v1/overview", {
+      headers: bearerHeaders,
+      data: { application_id: "default", sections: ["orders"] },
+    });
+    expect(keyWrongApp.status()).toBe(403);
+
+    // Revoke the key and confirm immediate rejection.
+    await page.getByRole("button", { name: "Revoke", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Revoke API Key" })
+      .getByRole("button", { name: "Revoke", exact: true })
+      .click();
+    await expect(
+      page.getByRole("dialog", { name: "Revoke API Key" }),
+    ).toHaveCount(0);
+    const keyRevoked = await request.post(backend + "/api/admin/v1/overview", {
+      headers: bearerHeaders,
+      data: { application_id: shared.application_id, sections: ["orders"] },
+    });
+    expect(keyRevoked.status()).toBe(401);
+    await page.keyboard.press("Escape");
+
+    // 6. Disabling auditor immediately invalidates their active session.
+    await auditorRow.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
+    await dialog.getByRole("switch", { name: "Enabled" }).click();
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    const killedSession = await auditorPage.request.post(
+      `http://localhost:${apiPort}/api/admin/v1/auth-status`,
+      { headers: { origin, "X-Forwarded-For": "203.0.113.54" }, data: {} },
+    );
+    expect((await killedSession.json()).user).toBeNull();
+
+    // Re-enable auditor and reset their password via OPAQUE.
+    await auditorRow.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
+    await dialog.getByRole("switch", { name: "Enabled" }).click();
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+
+    const newAuditorPassword = randomBytes(16).toString("hex");
+    await auditorRow.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Reset Password" }).click();
+    await dialog.getByLabel("New Password").fill(newAuditorPassword);
+    await dialog.getByLabel("Confirm Password").fill(newAuditorPassword);
+    await dialog
+      .getByRole("button", { name: "Reset Password", exact: true })
+      .click();
+    await expect(dialog).toHaveCount(0);
+
+    await auditorPage.goto("/");
+    await auditorPage.getByLabel("Username").fill("auditor");
+    await auditorPage.getByLabel("Password").fill(newAuditorPassword);
+    await auditorPage
+      .getByRole("button", { name: "Sign In", exact: true })
+      .click();
+    await expect(
+      auditorPage.getByRole("button", { name: "Orders", exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    await auditorCtx.close();
+
+    // 7. Audit Events page displays and filters all recorded events.
+    await button("Audit Events").click();
+    await expect(page.locator("tbody tr").first()).toBeVisible();
+    await page.getByPlaceholder("Filter by Action").fill("user.api-key.create");
+    await expect(page.locator("tbody tr")).toHaveCount(1);
+    await expect(page.locator("tbody")).toContainText("auditor");
+    await page
+      .locator("tbody tr")
+      .first()
+      .getByRole("button", { name: "Details" })
+      .click();
+    await expect(
+      page.getByRole("dialog", { name: "Audit Event Details" }),
+    ).toContainText("Orders Reader");
+    await page.keyboard.press("Escape");
   });
 });

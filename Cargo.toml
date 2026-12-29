@@ -23,7 +23,6 @@ aws-config = { version = "1.13", optional = true, default-features = false, feat
 axum = "0.8"
 base64 = "0.22"
 bigdecimal = "0.4"
-casbin = "3"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 clap = { version = "4", features = ["derive"] }

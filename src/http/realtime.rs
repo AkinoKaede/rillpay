@@ -1,5 +1,5 @@
 use crate::{App, auth, hosted::payment, response};
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use axum::{
     extract::{Path, State},
     http::HeaderMap,
@@ -8,7 +8,6 @@ use axum::{
         sse::{Event, KeepAlive},
     },
 };
-use casbin::CoreApi;
 use futures_util::stream;
 use sea_orm::sqlx::postgres::PgListener;
 use std::{
@@ -24,18 +23,27 @@ const AUTH_RECHECK_INTERVAL: Duration = Duration::from_secs(15);
 pub struct Change(Option<String>, String);
 
 pub async fn rpc_changed(app: &App) -> Result<()> {
+    notify_global(app, "rpc").await
+}
+
+pub async fn rbac_changed(app: &App) -> Result<()> {
+    notify_global(app, "rbac").await
+}
+
+async fn notify_global(app: &App, aggregate: &str) -> Result<()> {
     use sea_orm::{
         ConnectionTrait,
         sea_query::{Expr, Func, Query},
     };
     let notify = Func::cust("pg_notify")
         .arg(Expr::val("rillpay_changes"))
-        .arg(Expr::val(serde_json::json!([null, "rpc"]).to_string()));
+        .arg(Expr::val(serde_json::json!([null, aggregate]).to_string()));
     app.db
         .query_one(&Query::select().expr(notify).to_owned())
         .await?;
     Ok(())
 }
+
 async fn forward(app: &App, stop: &mut watch::Receiver<bool>) -> Result<()> {
     let mut listener = PgListener::connect_with(app.db.get_postgres_connection_pool()).await?;
     listener.listen("rillpay_changes").await?;
@@ -45,7 +53,11 @@ async fn forward(app: &App, stop: &mut watch::Receiver<bool>) -> Result<()> {
             _ = stop.changed() => return Ok(()),
             msg = listener.recv() => msg?,
         };
-        let (application_id, aggregate) = serde_json::from_str(msg.payload())?;
+        let (application_id, aggregate): (Option<String>, String) =
+            serde_json::from_str(msg.payload())?;
+        if application_id.is_none() && aggregate == "rbac" {
+            app.roles.invalidate().await;
+        }
         let _ = app.changes.send(Change(application_id, aggregate));
     }
 }
@@ -77,15 +89,12 @@ enum Scope {
 async fn authorize(app: &App, headers: &HeaderMap, application_id: &str) -> Result<()> {
     let user = auth::user(app, headers).await?;
     let application_id = crate::types::ApplicationId::parse(application_id)?;
-    ensure!(
-        app.policy.enforce((
-            user.role.as_str(),
-            user.scope(),
-            application_id.as_str(),
-            "overview"
-        ))?,
-        crate::ErrorCode::Forbidden
-    );
+    crate::identity::rbac::authorize_action(
+        &user,
+        "overview",
+        application_id.as_str(),
+        &serde_json::Value::Null,
+    )?;
     Ok(())
 }
 

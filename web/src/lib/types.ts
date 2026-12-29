@@ -1,7 +1,63 @@
 export type User = {
   name: string;
-  application_id: string | null;
-  role: "owner" | "viewer" | "operator";
+  role: string;
+  role_display_name: string;
+  parent_name: string | null;
+  all_applications: boolean;
+  application_ids: string[];
+  permissions: string[];
+  can_create_independent_users: boolean;
+};
+
+export type AccessUser = {
+  name: string;
+  role: string;
+  role_display_name: string;
+  parent_name: string | null;
+  enabled: boolean;
+  password_enabled: boolean;
+  api_key_enabled: boolean;
+  all_applications: boolean;
+  application_ids: string[];
+  totp_enabled: boolean;
+  passkey_count: number;
+  active_key_count: number;
+  created_at: string;
+  can_manage: boolean;
+};
+
+export type PermissionMeta = {
+  id: string;
+  resource: string;
+  action: string;
+};
+
+export type RoleSummary = {
+  id: string;
+  display_name: string;
+  builtin: boolean;
+  archived?: boolean;
+  permissions: string[];
+};
+
+export type AdminApiKey = {
+  id: string;
+  user_name: string;
+  name: string;
+  scopes: string[];
+  ip_allowlist: string[] | null;
+  expires_at: string | null;
+  revoked: boolean;
+  last_used_at: string | null;
+  created_at: string;
+};
+
+export type AuditEvent = {
+  id: number;
+  actor: string;
+  action: string;
+  detail: Record<string, unknown>;
+  created: string;
 };
 export type Asset = {
   id: string;

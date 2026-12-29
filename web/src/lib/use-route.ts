@@ -16,6 +16,9 @@ const pages = [
   "Sweeps",
   "Exchange Rates",
   "Networks",
+  "Users",
+  "Roles",
+  "Audit Events",
   "Settings",
   "Security",
 ];

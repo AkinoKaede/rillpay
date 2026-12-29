@@ -26,5 +26,13 @@
   "Testing {count} endpoints": {
     "one": "Testing {count} endpoint",
     "other": "Testing {count} endpoints"
+  },
+  "{count} permissions": {
+    "one": "{count} permission",
+    "other": "{count} permissions"
+  },
+  "{count} Passkeys": {
+    "one": "{count} Passkey",
+    "other": "{count} Passkeys"
   }
 }

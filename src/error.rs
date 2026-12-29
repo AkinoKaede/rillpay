@@ -32,6 +32,16 @@ pub enum ErrorCode {
     InvalidRange,
     InvalidTimezone,
     InvalidRole,
+    InvalidRoleName,
+    InvalidPermission,
+    InvalidScope,
+    InvalidKeyExpiry,
+    CannotChangeOwnRole,
+    LastPasswordOwnerRequired,
+    SubuserOwnerForbidden,
+    RoleArchived,
+    BuiltinRoleImmutable,
+    ApiKeyDisabled,
     InvalidWebhook,
     InvalidUsername,
     InvalidCode,
@@ -115,6 +125,16 @@ impl ErrorCode {
             Self::InvalidRange => "INVALID_RANGE",
             Self::InvalidTimezone => "INVALID_TIMEZONE",
             Self::InvalidRole => "INVALID_ROLE",
+            Self::InvalidRoleName => "INVALID_ROLE_NAME",
+            Self::InvalidPermission => "INVALID_PERMISSION",
+            Self::InvalidScope => "INVALID_SCOPE",
+            Self::InvalidKeyExpiry => "INVALID_KEY_EXPIRY",
+            Self::CannotChangeOwnRole => "CANNOT_CHANGE_OWN_ROLE",
+            Self::LastPasswordOwnerRequired => "LAST_PASSWORD_OWNER_REQUIRED",
+            Self::SubuserOwnerForbidden => "SUBUSER_OWNER_FORBIDDEN",
+            Self::RoleArchived => "ROLE_ARCHIVED",
+            Self::BuiltinRoleImmutable => "BUILTIN_ROLE_IMMUTABLE",
+            Self::ApiKeyDisabled => "API_KEY_DISABLED",
             Self::InvalidWebhook => "INVALID_WEBHOOK",
             Self::InvalidUsername => "INVALID_USERNAME",
             Self::InvalidCode => "INVALID_CODE",
@@ -187,11 +207,17 @@ impl ErrorCode {
     pub const fn status(self) -> StatusCode {
         match self {
             Self::Unauthorized | Self::LoginFailed | Self::TotpRequired => StatusCode::UNAUTHORIZED,
-            Self::Forbidden | Self::IpNotAllowed | Self::ApplicationDisabled => {
-                StatusCode::FORBIDDEN
-            }
+            Self::Forbidden
+            | Self::IpNotAllowed
+            | Self::ApplicationDisabled
+            | Self::SubuserOwnerForbidden => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::Conflict => StatusCode::CONFLICT,
+            Self::Conflict
+            | Self::CannotChangeOwnRole
+            | Self::LastPasswordOwnerRequired
+            | Self::RoleArchived
+            | Self::BuiltinRoleImmutable
+            | Self::ApiKeyDisabled => StatusCode::CONFLICT,
             Self::RpcDisagreement
             | Self::RateUnavailable
             | Self::NetworkUnavailable
@@ -226,6 +252,16 @@ impl ErrorCode {
             "INVALID_RANGE" => Self::InvalidRange,
             "INVALID_TIMEZONE" => Self::InvalidTimezone,
             "INVALID_ROLE" => Self::InvalidRole,
+            "INVALID_ROLE_NAME" => Self::InvalidRoleName,
+            "INVALID_PERMISSION" => Self::InvalidPermission,
+            "INVALID_SCOPE" => Self::InvalidScope,
+            "INVALID_KEY_EXPIRY" => Self::InvalidKeyExpiry,
+            "CANNOT_CHANGE_OWN_ROLE" => Self::CannotChangeOwnRole,
+            "LAST_PASSWORD_OWNER_REQUIRED" => Self::LastPasswordOwnerRequired,
+            "SUBUSER_OWNER_FORBIDDEN" => Self::SubuserOwnerForbidden,
+            "ROLE_ARCHIVED" => Self::RoleArchived,
+            "BUILTIN_ROLE_IMMUTABLE" => Self::BuiltinRoleImmutable,
+            "API_KEY_DISABLED" => Self::ApiKeyDisabled,
             "INVALID_WEBHOOK" => Self::InvalidWebhook,
             "INVALID_USERNAME" => Self::InvalidUsername,
             "INVALID_CODE" => Self::InvalidCode,

@@ -50,6 +50,7 @@ function App() {
     queryKey: ["session"],
     enabled: !embeddedPayment && knownRoute,
     queryFn: () => api<Session>("auth-status"),
+    refetchInterval: 300_000,
   });
   useEffect(() => {
     const sync = () => {

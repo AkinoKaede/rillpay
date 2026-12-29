@@ -1,64 +1,111 @@
 use crate::{error::ErrorCode, shared};
 use serde::{Deserialize, Deserializer, Serialize};
-use std::{fmt, str::FromStr};
+use std::{collections::BTreeSet, fmt};
 
-/// Dashboard user roles enforced by Casbin policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Role {
-    Owner,
-    Operator,
-    Viewer,
+/// Effective set of applications an authenticated dashboard user may access.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppScope {
+    All,
+    Selected(BTreeSet<String>),
 }
 
-impl Role {
-    pub const fn as_str(self) -> &'static str {
+impl AppScope {
+    pub fn is_all(&self) -> bool {
+        matches!(self, Self::All)
+    }
+
+    pub fn allows(&self, application_id: &str) -> bool {
         match self {
-            Self::Owner => "owner",
-            Self::Operator => "operator",
-            Self::Viewer => "viewer",
+            Self::All => true,
+            Self::Selected(ids) => ids.contains(application_id),
         }
     }
 
-    pub const fn is_owner(self) -> bool {
-        matches!(self, Self::Owner)
+    pub fn ids(&self) -> Vec<String> {
+        match self {
+            Self::All => Vec::new(),
+            Self::Selected(ids) => ids.iter().cloned().collect(),
+        }
     }
-}
 
-impl FromStr for Role {
-    type Err = ErrorCode;
+    pub fn intersect(&self, other: &Self) -> Self {
+        match (self, other) {
+            (Self::All, rhs) => rhs.clone(),
+            (lhs, Self::All) => lhs.clone(),
+            (Self::Selected(a), Self::Selected(b)) => {
+                Self::Selected(a.intersection(b).cloned().collect())
+            }
+        }
+    }
 
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "owner" => Ok(Self::Owner),
-            "operator" => Ok(Self::Operator),
-            "viewer" => Ok(Self::Viewer),
-            _ => Err(ErrorCode::InvalidRole),
+    /// Returns `true` if every application allowed by `other` is also allowed by `self`.
+    pub fn contains_scope(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::All, _) => true,
+            (Self::Selected(_), Self::All) => false,
+            (Self::Selected(a), Self::Selected(b)) => b.is_subset(a),
         }
     }
 }
 
-impl fmt::Display for Role {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
+/// How the current admin request authenticated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthMethod {
+    Session,
+    ApiKey { id: String },
 }
 
-/// Authenticated dashboard user returned by `identity::user`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Authenticated dashboard user returned by `identity::authenticate`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AuthUser {
     pub name: String,
-    pub role: Role,
-    pub application_id: Option<String>,
+    pub role: String,
+    pub role_display_name: String,
+    pub parent_name: Option<String>,
+    pub all_applications: bool,
+    pub application_ids: Vec<String>,
+    pub permissions: Vec<String>,
+    pub can_create_independent_users: bool,
+    #[serde(skip)]
+    pub app_scope: AppScope,
+    #[serde(skip)]
+    pub principal_scopes: Vec<String>,
+    #[serde(skip)]
+    pub auth_method: AuthMethod,
 }
 
 impl AuthUser {
-    pub fn scope(&self) -> &str {
-        self.application_id.as_deref().unwrap_or("")
+    pub fn can(&self, resource: &str, action: &str) -> bool {
+        crate::identity::rbac::grants(&self.permissions, resource, action)
     }
 
-    pub const fn is_owner(&self) -> bool {
-        self.role.is_owner()
+    pub fn can_access_app(&self, application_id: &str) -> bool {
+        self.app_scope.allows(application_id)
+    }
+
+    /// Independent root owner with unrestricted `*:*` authority (not a narrowed API key).
+    pub fn is_full_owner(&self) -> bool {
+        self.can_create_independent_users
+    }
+
+    pub fn default_application(&self) -> Option<&str> {
+        if self.all_applications
+            || self
+                .application_ids
+                .iter()
+                .any(|id| id == shared::DEFAULT_APPLICATION)
+        {
+            Some(shared::DEFAULT_APPLICATION)
+        } else {
+            self.application_ids.first().map(String::as_str)
+        }
+    }
+
+    pub fn api_key_id(&self) -> Option<&str> {
+        match &self.auth_method {
+            AuthMethod::ApiKey { id } => Some(id.as_str()),
+            AuthMethod::Session => None,
+        }
     }
 }
 
@@ -168,12 +215,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validates_ids_and_roles() {
-        assert_eq!("owner".parse::<Role>(), Ok(Role::Owner));
-        assert_eq!("operator".parse::<Role>(), Ok(Role::Operator));
-        assert_eq!("viewer".parse::<Role>(), Ok(Role::Viewer));
-        assert!("admin".parse::<Role>().is_err());
-
+    fn validates_ids_and_app_scopes() {
         assert!(ApplicationId::parse("default").is_ok());
         assert!(ApplicationId::parse(shared::id("app")).is_ok());
         assert!(ApplicationId::parse("bad").is_err());
@@ -181,5 +223,16 @@ mod tests {
         assert!(OrderId::parse(shared::id("pay")).is_ok());
         assert!(OrderId::parse(shared::id("dep")).is_ok());
         assert!(OrderId::parse(shared::id("app")).is_err());
+
+        let all = AppScope::All;
+        let ab = AppScope::Selected(BTreeSet::from(["a".into(), "b".into()]));
+        let bc = AppScope::Selected(BTreeSet::from(["b".into(), "c".into()]));
+        let b = AppScope::Selected(BTreeSet::from(["b".into()]));
+        assert_eq!(all.intersect(&ab), ab);
+        assert_eq!(ab.intersect(&bc), b);
+        assert!(all.contains_scope(&ab));
+        assert!(!ab.contains_scope(&all));
+        assert!(ab.contains_scope(&b));
+        assert!(!b.contains_scope(&ab));
     }
 }

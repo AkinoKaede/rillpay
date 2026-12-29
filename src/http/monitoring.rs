@@ -1,8 +1,8 @@
-use super::{admin, response};
-use crate::{App, auth, storage::entity::rpc_nodes};
+use super::{admin, client_ip, response};
+use crate::{App, ErrorCode, auth, storage::entity::rpc_nodes};
 use anyhow::{Context, bail, ensure};
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{MatchedPath, Path, Query, State},
     http::{HeaderMap, Method},
     response::Response,
@@ -26,6 +26,7 @@ pub fn routes() -> Router<App> {
 async fn dashboard(
     State(app): State<App>,
     headers: HeaderMap,
+    Extension(ip): Extension<client_ip::ClientIp>,
     Path(section): Path<String>,
     Query(params): Query<Value>,
 ) -> Response {
@@ -35,7 +36,7 @@ async fn dashboard(
                 matches!(section.as_str(), "overview" | "trends" | "distribution"),
                 "NOT_FOUND"
             );
-            let user = auth::user(&app, &headers).await?;
+            let user = auth::authenticate(&app, &headers, Some(ip.0)).await?;
             let mut value = admin::admin(&app, &user, "dashboard", &params).await?;
             match section.as_str() {
                 "overview" => Ok(value),
@@ -48,20 +49,29 @@ async fn dashboard(
     )
 }
 
-async fn wallets(State(app): State<App>, headers: HeaderMap) -> Response {
+async fn wallets(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Extension(ip): Extension<client_ip::ClientIp>,
+) -> Response {
     response(
         async {
-            let user = auth::user(&app, &headers).await?;
+            let user = auth::authenticate(&app, &headers, Some(ip.0)).await?;
             admin::admin(&app, &user, "gas-wallets", &json!({})).await
         }
         .await,
     )
 }
 
-async fn balance(State(app): State<App>, headers: HeaderMap, Path(chain): Path<i32>) -> Response {
+async fn balance(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Extension(ip): Extension<client_ip::ClientIp>,
+    Path(chain): Path<i32>,
+) -> Response {
     response(
         async {
-            let user = auth::user(&app, &headers).await?;
+            let user = auth::authenticate(&app, &headers, Some(ip.0)).await?;
             let rows = admin::admin(&app, &user, "gas-wallets", &json!({})).await?;
             rows.as_array()
                 .and_then(|rows| rows.iter().find(|n| n["chain"] == chain))
@@ -72,20 +82,28 @@ async fn balance(State(app): State<App>, headers: HeaderMap, Path(chain): Path<i
     )
 }
 
-async fn nodes(State(app): State<App>, headers: HeaderMap) -> Response {
+async fn nodes(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Extension(ip): Extension<client_ip::ClientIp>,
+) -> Response {
     response(
         async {
-            let user = auth::user(&app, &headers).await?;
+            let user = auth::authenticate(&app, &headers, Some(ip.0)).await?;
             admin::admin(&app, &user, "rpc-nodes", &json!({})).await
         }
         .await,
     )
 }
 
-async fn networks(State(app): State<App>, headers: HeaderMap) -> Response {
+async fn networks(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Extension(ip): Extension<client_ip::ClientIp>,
+) -> Response {
     response(
         async {
-            let user = auth::user(&app, &headers).await?;
+            let user = auth::authenticate(&app, &headers, Some(ip.0)).await?;
             admin::admin(&app, &user, "rpc-networks", &json!({})).await
         }
         .await,
@@ -95,6 +113,7 @@ async fn networks(State(app): State<App>, headers: HeaderMap) -> Response {
 async fn network(
     State(app): State<App>,
     headers: HeaderMap,
+    Extension(ip): Extension<client_ip::ClientIp>,
     Path(chain): Path<i32>,
     Json(mut data): Json<Value>,
 ) -> Response {
@@ -110,7 +129,7 @@ async fn network(
                 "INVALID_INPUT"
             );
             fields.insert("chain".into(), json!(chain));
-            let user = auth::user(&app, &headers).await?;
+            let user = auth::authenticate(&app, &headers, Some(ip.0)).await?;
             admin::admin(&app, &user, "rpc-network", &data).await
         }
         .await,
@@ -118,6 +137,9 @@ async fn network(
 }
 
 fn trusted(app: &App, headers: &HeaderMap) -> anyhow::Result<()> {
+    if auth::api_keys::bearer_token(headers).is_some() {
+        return Ok(());
+    }
     ensure!(
         headers.get("origin").and_then(|h| h.to_str().ok()) == Some(app.origin.as_str()),
         "FORBIDDEN"
@@ -128,6 +150,7 @@ fn trusted(app: &App, headers: &HeaderMap) -> anyhow::Result<()> {
 async fn create(
     State(app): State<App>,
     headers: HeaderMap,
+    Extension(ip): Extension<client_ip::ClientIp>,
     Json(mut data): Json<Value>,
 ) -> Response {
     response(
@@ -137,7 +160,7 @@ async fn create(
                 data.is_object() && data.get("id").is_none(),
                 "INVALID_INPUT"
             );
-            let user = auth::user(&app, &headers).await?;
+            let user = auth::authenticate(&app, &headers, Some(ip.0)).await?;
             if data.get("urls").is_none() {
                 data["urls"] = data["url"].take();
             }
@@ -150,6 +173,7 @@ async fn create(
 async fn change(
     State(app): State<App>,
     headers: HeaderMap,
+    Extension(ip): Extension<client_ip::ClientIp>,
     Path(id): Path<i32>,
     method: Method,
     path: MatchedPath,
@@ -158,8 +182,8 @@ async fn change(
     response(
         async {
             trusted(&app, &headers)?;
-            let user = auth::user(&app, &headers).await?;
-            ensure!(user.is_owner(), crate::ErrorCode::Forbidden);
+            let user = auth::authenticate(&app, &headers, Some(ip.0)).await?;
+            ensure!(user.can("networks", "write"), ErrorCode::Forbidden);
             let node = rpc_nodes::Entity::find_by_id(id)
                 .one(&app.db)
                 .await?
