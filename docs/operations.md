@@ -18,9 +18,11 @@ This guide covers day-to-day administration, configuration, RPC management, back
 | `REDIS_DB_LIMITS` | `2` | Rate limit counters |
 | `REDIS_DB_CACHE` | `3` | Exchange-rate refresh locks and cached chain heads |
 | `RILLPAY_MODE` | `live` | `live` for real networks; `local` for local Anvil devnets |
-| `RILLPAY_STATE_DIR` | *Required* (`.local/devnet` in local mode) | Private (`0700`) directory holding `opaque`, `rpc.key`, and default `executor.key` |
-| `RILLPAY_EXECUTOR_KEY_FILE` | `$RILLPAY_STATE_DIR/executor.key` | Hex private key (`0600`) paying sweep gas; omit to run read-only/settlement-only without sending sweeps |
-| `RILLPAY_EXECUTOR_KMS` | Off | Cloud KMS/HSM executor key (`aws:<id>`, `azure:<url>`, or `gcp:<resource>`); mutually exclusive with `RILLPAY_EXECUTOR_KEY_FILE` |
+| `RILLPAY_STATE_DIR` | *Required* (`.local/devnet` in local mode) | Private (`0700`) directory holding `opaque`, `rpc.key`, and optional `executor.json` |
+| `RILLPAY_EXECUTOR_KEYSTORE_FILE` | `$RILLPAY_STATE_DIR/executor.json` | Ethereum V3 keystore (`0600`) for the sweep signer |
+| `RILLPAY_EXECUTOR_KEYSTORE_PASSWORD_FILE` | Unset | Private password file (`0400` or `0600`). One trailing LF or CRLF is removed |
+| `RILLPAY_EXECUTOR_KEYSTORE_PASSWORD` | Unset | Alternative to the password file for direct secret injection. Prefer the file and never put passwords in command arguments |
+| `RILLPAY_EXECUTOR_KMS` | Off | Cloud KMS/HSM executor key (`aws:<id>`, `azure:<url>`, or `gcp:<resource>`); mutually exclusive with explicit keystore and password settings |
 | `RILLPAY_ORIGIN` | *Required* (`http://localhost:5173` in local mode) | Public HTTPS origin (`scheme://host[:port]`, no path) for links, RFC 9421 signatures, WebAuthn passkeys, and Turnstile |
 | `RILLPAY_HTTP_HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | HTTP bind address |
 | `RILLPAY_HTTP_PORT` | `5173` (`17890` without `embed-web`) | HTTP listening port |
@@ -31,9 +33,24 @@ This guide covers day-to-day administration, configuration, RPC management, back
 | `RILLPAY_TELEGRAM_BOT_TOKEN`, `RILLPAY_TELEGRAM_CHAT_ID` | Off | Telegram bot notifications for low fee-wallet balances |
 | `RUST_LOG` | `rillpay=info` | Tracing filter (e.g., `rillpay=info,tower_http=warn`) |
 
+### Executor keystore and migration
+
+The gateway and `rillpay contracts` use the same signer configuration. Without a keystore, password settings or KMS, the gateway can settle payments but cannot send sweeps. A configured keystore requires exactly one nonempty password source. Only the offline `keystore` commands prompt for hidden input.
+
+**Existing executors** — RillPay reads only encrypted Ethereum V3 keystores for local signing. If you need to keep the same address, use Foundry on a trusted offline machine to import the key interactively into a new private directory. Keep the password in a separate secret store.
+
+```sh
+umask 077
+mkdir -m 700 ./keystores
+cast wallet import executor.json --keystore-dir ./keystores --interactive
+rillpay keystore address --path ./keystores/executor.json
+```
+
+Compare the returned address with the executor in the deployment. Install the encrypted file as `$RILLPAY_STATE_DIR/executor.json` with mode `0600` and provision its password separately. For Docker, see [deployment](deployment.md#docker-compose). Verify the signer with `rillpay contracts status --all` before resuming sweeps. Retire plaintext copies and review old backups. Encryption cannot undo previous exposure.
+
 ### Cloud KMS / HSM Executor Signers
 
-Instead of storing a raw private key in `executor.key`, you can sign sweeps with AWS KMS, Azure Key Vault / Managed HSM, or GCP Cloud KMS by building with the matching Cargo feature (`kms-aws`, `kms-azure`, `kms-gcp`, or `kms` for all three; for Docker pass `--build-arg CARGO_FEATURES=embed-web,kms`):
+You can sign sweeps with AWS KMS, Azure Key Vault / Managed HSM, or GCP Cloud KMS by building with the matching Cargo feature (`kms-aws`, `kms-azure`, `kms-gcp`, or `kms` for all three; for Docker pass `--build-arg CARGO_FEATURES=embed-web,kms`):
 
 - **AWS (`--features kms-aws`)**: `RILLPAY_EXECUTOR_KMS="aws:<key-id-or-arn-or-alias>"` using an asymmetric `ECC_SECG_P256K1` (`SIGN_VERIFY`) key and standard AWS credentials (`kms:GetPublicKey` + `kms:Sign`).
 - **Azure (`--features kms-azure`)**: `RILLPAY_EXECUTOR_KMS="azure:https://<vault>.vault.azure.net/keys/<name>[/<version>]"` (or `managedhsm.azure.net`) using an `EC` / `EC-HSM` `P-256K` key (`keys/get` + `keys/sign`). Authenticates via Workload Identity (`AZURE_FEDERATED_TOKEN_FILE`), Service Principal (`AZURE_TENANT_ID` + `AZURE_CLIENT_ID` + `AZURE_CLIENT_SECRET`), or Managed Identity (optionally scoped with `AZURE_CLIENT_ID`).
@@ -164,9 +181,11 @@ Always back up **PostgreSQL** and **`RILLPAY_STATE_DIR`** (Docker volumes `postg
 | Artifact | Contains | Impact if Lost |
 | --- | --- | --- |
 | **PostgreSQL** | Orders, deposit accounts, receiver salts, ledger, migrations, encrypted RPC configs | Loss of receiver salt mappings and payment ledger |
-| **`RILLPAY_STATE_DIR`** | `opaque` (auth server secret), `rpc.key` (RPC encryption key), `executor.key` (gas wallet) | Cannot decrypt stored RPC URLs or validate existing password verifiers |
+| **`RILLPAY_STATE_DIR`** | `opaque` (auth server secret), `rpc.key` (RPC encryption key), optional `executor.json` (encrypted gas wallet) | Cannot decrypt stored RPC URLs or validate existing password verifiers |
 | **Valkey (`valkey-data`)** | AOF persistence for active sessions, rate limits, widget tokens | Transient only; safe to recreate (users sign in again) |
 | **`handoff.rillpay`** | Public `CREATE2` init codes & chain manifests | Required to expand onto new chains with identical addresses |
+
+Back up any external executor keystore as well. Store its password separately and test recovery with `rillpay keystore address --path <file>`.
 
 ### Safe Server Upgrade Procedure
 

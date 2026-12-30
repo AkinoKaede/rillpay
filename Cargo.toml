@@ -39,6 +39,7 @@ rand = "0.8"
 redis = { version = "1", features = ["connection-manager", "tokio-rustls-comp"] }
 reqwest = { version = "0.13", features = ["brotli", "gzip", "json", "rustls"] }
 ring = "0.17"
+rpassword = "7"
 rustls = { version = "0.23", features = ["aws_lc_rs"] }
 sea-orm = { version = "2", default-features = false, features = ["macros", "runtime-tokio-rustls", "sqlx-postgres", "stream", "with-bigdecimal", "with-chrono", "with-json", "with-uuid"] }
 sea-orm-migration = { version = "2", default-features = false, features = ["runtime-tokio-rustls", "sqlx-postgres"] }
@@ -48,6 +49,7 @@ sha2 = "0.11"
 sha2-opaque = { package = "sha2", version = "0.10" }
 sonic-rs = "0.5.12"
 standardwebhooks = "1"
+tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
@@ -61,6 +63,8 @@ utoipa = "5"
 utoipa-scalar = "0.3"
 uuid = { version = "1", features = ["serde", "v4", "v7"] }
 webauthn-rs = { version = "0.6", features = ["conditional-ui", "danger-allow-state-serialisation"] }
+web3-keystore = "0.5.2"
+zeroize = "1"
 
 [profile.dev]
 debug = 0

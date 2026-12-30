@@ -1,5 +1,6 @@
 mod config;
 pub mod context;
+mod keystore;
 mod redis_config;
 pub(crate) mod signer;
 
@@ -40,6 +41,7 @@ pub async fn run() -> Result<()> {
             serde_json::to_writer(std::io::stdout().lock(), &http::documents::document())?;
             return Ok(());
         }
+        Some(Command::Keystore(command)) => return keystore::run(command),
         Some(Command::Contracts) => return crate::contracts::run().await,
     };
     tracing_subscriber::fmt()

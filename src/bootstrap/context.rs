@@ -1,14 +1,14 @@
 use super::{
     config::Config,
     redis_config::RedisClients,
-    signer::{Executor, KmsSpec},
+    signer::{Executor, ExecutorConfig},
 };
 use crate::{auth, field, networks, storage as db};
 use alloy::primitives::Address;
 use anyhow::{Result, ensure};
 use redis::aio::ConnectionManager;
 use sea_orm::DatabaseConnection;
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use webauthn_rs::prelude::{Webauthn, WebauthnBuilder};
 pub type App = Arc<Services>;
 pub struct Services {
@@ -35,14 +35,11 @@ pub struct Services {
     pub captcha: Option<auth::turnstile::Turnstile>,
 }
 
-// Only roles that submit sweeps need the key, so a missing default file is allowed.
 async fn executor(
-    state_dir: &Path,
-    configured: Option<&Path>,
-    kms: Option<&KmsSpec>,
+    config: &ExecutorConfig,
     networks: &networks::Networks,
 ) -> Result<Option<Executor>> {
-    let Some(key) = Executor::load(Some(state_dir), configured, kms).await? else {
+    let Some(key) = config.load().await? else {
         return Ok(None);
     };
     let expected: Address = field(networks.shared()?, "executor")?.parse()?;
@@ -68,17 +65,7 @@ pub async fn build_with_config(db: DatabaseConnection, config: &Config) -> Resul
     } else {
         (None, networks::load_local(&config.state_dir)?)
     };
-    let executor = if config.live {
-        executor(
-            &config.state_dir,
-            config.executor_key_file.as_deref(),
-            config.executor_kms.as_ref(),
-            &networks,
-        )
-        .await?
-    } else {
-        None
-    };
+    let executor = executor(&config.executor, &networks).await?;
     let redis = RedisClients::load(|key| std::env::var(key))?;
     let webauthn = WebauthnBuilder::new(&config.hostname, &config.origin)?
         .rp_name("RillPay")

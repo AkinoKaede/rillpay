@@ -4,7 +4,6 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    os::unix::fs::PermissionsExt,
     path::Path as FsPath,
     sync::{
         Arc, LazyLock, PoisonError, RwLock,
@@ -284,20 +283,6 @@ impl Networks {
 fn manifest(path: &FsPath) -> Result<Value> {
     let bytes = std::fs::read(path).with_context(|| format!("Cannot read {}", path.display()))?;
     serde_json::from_slice(&bytes).with_context(|| format!("Invalid JSON in {}", path.display()))
-}
-
-/// Read a file that holds credentials. Refuse one that other users can open.
-pub fn private_file(path: &FsPath) -> Result<Vec<u8>> {
-    let shown = path.display();
-    let mode = std::fs::metadata(path)
-        .with_context(|| format!("Cannot read {shown}"))?
-        .permissions()
-        .mode();
-    ensure!(
-        mode & 0o077 == 0,
-        "{shown} must not be accessible to other users (chmod 600)"
-    );
-    std::fs::read(path).with_context(|| format!("Cannot read {shown}"))
 }
 
 // Balances and receipts decide whether an order is paid, so the transport must

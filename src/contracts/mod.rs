@@ -5,10 +5,7 @@ pub(crate) mod reserves;
 mod rpc;
 mod verify;
 
-use crate::{
-    bootstrap::signer::{Executor, KmsSpec},
-    networks,
-};
+use crate::{bootstrap::signer::ExecutorConfig, networks};
 use alloy::primitives::Address;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
@@ -71,16 +68,7 @@ impl Args {
 
     async fn state(&self, dir: Option<&Path>, stored: Option<Bundle>) -> Result<Bundle> {
         let mut executor = self.executor;
-        let key = env::var_os("RILLPAY_EXECUTOR_KEY_FILE")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from);
-        let kms = env::var("RILLPAY_EXECUTOR_KMS")
-            .ok()
-            .filter(|value| !value.is_empty())
-            .as_deref()
-            .map(KmsSpec::parse)
-            .transpose()?;
-        if let Some(signer) = Executor::load(dir, key.as_deref(), kms.as_ref()).await? {
+        if let Some(signer) = ExecutorConfig::from_env(dir)?.load().await? {
             let address = signer.address();
             ensure!(
                 executor.is_none_or(|e| e == address),

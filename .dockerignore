@@ -21,6 +21,8 @@
 !web/tests/**
 **/.env*
 **/*.key
+**/executor.json
+**/executor.password
 **/*.pem
 **/*.rillpay
 **/.DS_Store

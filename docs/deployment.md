@@ -3,7 +3,7 @@
 RillPay separates **on-chain contract administration** from the **online payment gateway**:
 
 - **Operator Workstation** — Uses Foundry (`forge` / `cast`) with hardware wallets (`--ledger`, `--trezor`), encrypted keystores (`--account`), or Safe multisig transaction batches to deploy, configure, govern, and upgrade contracts.
-- **Gateway Server** — Runs the `rillpay` Rust binary (or Docker container) alongside PostgreSQL 19 and Valkey 9 / Redis. It never holds deployer or contract owner keys; it only imports a public `handoff.rillpay` manifest and holds an optional gas-only `executor.key`.
+- **Gateway Server** — Runs the `rillpay` Rust binary (or Docker container) alongside PostgreSQL 19 and Valkey 9 / Redis. It never holds deployer or contract owner keys; it only imports a public `handoff.rillpay` manifest and can use an Ethereum V3 keystore or KMS for its gas-only executor.
 
 > [!WARNING]
 > `rillpay` defaults to `RILLPAY_MODE=live`. Never use Anvil test accounts or private keys on real networks. Review the [security model and limits](architecture.md#security-model-and-limits) before going live.
@@ -16,8 +16,18 @@ Before deploying contracts:
 
 1. **Registry Owner (`SAFE`)** — Deploy or designate a **Safe multisig** at the **exact same address** on every target chain. Using one owner address across chains ensures identical `CREATE2` proxy and receiver addresses everywhere. *(If deploying with a plain EOA owner instead of a contract wallet, you must explicitly pass `RILLPAY_EOA_OWNER=true`.)*
 2. **Treasury Destinations (`TREASURY`)** — Choose 1 to 32 distinct destination addresses per chain where swept funds will land.
-3. **Online Sweep Executor (`EXECUTOR`)** — Generate a dedicated hot wallet on the sweep server (`0600` file). Only its **public address** is needed on the workstation; fund it with a small amount of native gas on each chain.
+3. **Online Sweep Executor (`EXECUTOR`)** — Create a dedicated Ethereum V3 keystore on the sweep server or configure a KMS signer. Only its **public address** is needed on the workstation; fund it with a small amount of native gas on each chain.
 4. **Deployer Account** — Fund a workstation signer (hardware wallet or `cast wallet import deployer --interactive`) with native gas on each chain to pay contract deployment fees. It retains no permissions after deployment.
+
+For a new local executor, provision a random password in a private file outside the state directory. Run these commands as the gateway user. Without a password source the offline CLI prompts on a terminal.
+
+```sh
+export RILLPAY_EXECUTOR_KEYSTORE_PASSWORD_FILE=/run/secrets/executor.password
+rillpay keystore new --output /var/lib/rillpay/executor.json
+rillpay keystore address --path /var/lib/rillpay/executor.json
+```
+
+Use the returned address as `EXECUTOR`. For Docker, follow steps 1–3 of [Docker Compose](#docker-compose) below to create the wallet in the persistent volume. For an existing wallet, [import the same executor](operations.md#executor-keystore-and-migration) before upgrading.
 
 ---
 
@@ -200,11 +210,20 @@ The included [`compose.yaml`](../compose.yaml) runs PostgreSQL 19, Valkey 9, and
    docker compose up -d --wait postgres valkey
    ```
 
-3. **Install the online executor key** (if this host will send sweeps):
+3. **Configure a local sweep signer** if this host will send sweeps using a keystore. Provision `/secure/executor.password` on the host with a unique random password, owned by UID `10001` and mode `0400`. Set `RILLPAY_EXECUTOR_KEYSTORE_PASSWORD_FILE=/run/secrets/executor.password` in `.env` and mount the file separately in `compose.override.yaml`:
+
+   ```yaml
+   services:
+     rillpay:
+       volumes:
+         - /secure/executor.password:/run/secrets/executor.password:ro
+   ```
+
+   For a new deployment, create the wallet once. For an existing deployment use the [migration procedure](operations.md#executor-keystore-and-migration) or install the previously created encrypted file in the volume with mode `0600`.
 
    ```sh
-   docker compose run --rm -T --entrypoint sh rillpay -ec \
-     'umask 077; set -C; cat > "$RILLPAY_STATE_DIR/executor.key"' < /secure/executor.key
+   docker compose run --rm rillpay keystore new --output /var/lib/rillpay/executor.json
+   docker compose run --rm rillpay keystore address --path /var/lib/rillpay/executor.json
    ```
 
 4. **Import and verify `handoff.rillpay`:**
@@ -238,7 +257,9 @@ Download a release archive from [GitHub Releases](https://github.com/AkinoKaede/
    ```sh
    export DATABASE_URL="postgresql://rillpay:<password>@127.0.0.1:5432/rillpay"
    export RILLPAY_STATE_DIR="/var/lib/rillpay"
-   export RILLPAY_EXECUTOR_KEY_FILE="/secure/executor.key"
+   # Only for hosts using a local executor:
+   export RILLPAY_EXECUTOR_KEYSTORE_FILE="$RILLPAY_STATE_DIR/executor.json"
+   export RILLPAY_EXECUTOR_KEYSTORE_PASSWORD_FILE=/run/secrets/executor.password
 
    rillpay contracts import handoff.rillpay --owner "$SAFE"
    rillpay contracts status --all

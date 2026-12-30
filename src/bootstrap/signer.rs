@@ -1,14 +1,16 @@
-use crate::networks;
+use super::keystore;
 use alloy::{
     network::TxSigner,
     primitives::{Address, Signature},
-    signers::local::PrivateKeySigner,
 };
 use anyhow::{Context, Result, bail, ensure};
-use std::{fmt, path::Path};
+use std::{
+    env, fmt,
+    path::{Path, PathBuf},
+};
 use url::Url;
 
-/// Live sweep executor backed by any Alloy `TxSigner` (local key file or cloud KMS/HSM).
+/// Live sweep executor backed by any Alloy `TxSigner` (Ethereum V3 keystore or cloud KMS/HSM).
 pub struct Executor {
     source: String,
     signer: Box<dyn TxSigner<Signature> + Send + Sync>,
@@ -45,37 +47,56 @@ impl Executor {
     pub fn signer(&self) -> &(dyn TxSigner<Signature> + Send + Sync) {
         self.signer.as_ref()
     }
+}
 
-    pub fn read_local(path: &Path) -> Result<Self> {
-        let signer = String::from_utf8(networks::private_file(path)?)
-            .ok()
-            .and_then(|raw| raw.trim().parse::<PrivateKeySigner>().ok())
-            .with_context(|| format!("{} must hold one hex private key", path.display()))?;
-        Ok(Self::new(path.display().to_string(), signer))
+#[derive(Debug, Clone)]
+pub enum ExecutorConfig {
+    Disabled,
+    Keystore(PathBuf),
+    Kms(KmsSpec),
+}
+
+impl ExecutorConfig {
+    pub fn from_env(dir: Option<&Path>) -> Result<Self> {
+        let setting = |name: &str| env::var_os(name).filter(|s| !s.is_empty());
+        let path = setting("RILLPAY_EXECUTOR_KEYSTORE_FILE").map(PathBuf::from);
+        let password = keystore::password_configured();
+        if let Some(kms) = setting("RILLPAY_EXECUTOR_KMS") {
+            ensure!(
+                path.is_none() && !password,
+                "Set either RILLPAY_EXECUTOR_KMS or executor keystore settings, not both"
+            );
+            let spec = kms.to_str().context("Invalid RILLPAY_EXECUTOR_KMS")?;
+            return Ok(Self::Kms(KmsSpec::parse(spec)?));
+        }
+        if let Some(path) = path {
+            return Ok(Self::Keystore(path));
+        }
+        if let Some(path) = dir.map(|d| d.join("executor.json"))
+            && path.try_exists()?
+        {
+            return Ok(Self::Keystore(path));
+        }
+        ensure!(
+            !password,
+            "Executor password configured without an executor keystore"
+        );
+        Ok(Self::Disabled)
     }
 
-    pub async fn load(
-        state_dir: Option<&Path>,
-        key_file: Option<&Path>,
-        kms: Option<&KmsSpec>,
-    ) -> Result<Option<Self>> {
-        ensure!(
-            key_file.is_none() || kms.is_none(),
-            "Set either RILLPAY_EXECUTOR_KEY_FILE or RILLPAY_EXECUTOR_KMS, not both"
-        );
-        if let Some(spec) = kms {
-            return load_kms(spec).await.map(Some);
-        }
-        if let Some(path) = key_file {
-            return Self::read_local(path).map(Some);
-        }
-        if let Some(dir) = state_dir {
-            let default = dir.join("executor.key");
-            if default.try_exists()? {
-                return Self::read_local(&default).map(Some);
+    pub async fn load(&self) -> Result<Option<Executor>> {
+        match self {
+            Self::Disabled => Ok(None),
+            Self::Kms(spec) => load_kms(spec).await.map(Some),
+            Self::Keystore(path) => {
+                let path = path.clone();
+                tokio::task::spawn_blocking(move || {
+                    let signer = keystore::unlock(&path)?;
+                    Ok(Some(Executor::new(path.display().to_string(), signer)))
+                })
+                .await?
             }
         }
-        Ok(None)
     }
 }
 
@@ -362,16 +383,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_conflicting_executor_sources() -> Result<()> {
-        let spec = KmsSpec::parse("aws:alias/rillpay")?;
-        let err = Executor::load(None, Some(Path::new("/tmp/executor.key")), Some(&spec))
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("not both"));
-        Ok(())
-    }
-
-    #[tokio::test]
     async fn reports_missing_kms_feature() -> Result<()> {
         let cases = [
             (
@@ -393,7 +404,7 @@ mod tests {
         for (missing, raw, flag) in cases {
             if missing {
                 let spec = KmsSpec::parse(raw)?;
-                let err = Executor::load(None, None, Some(&spec)).await.unwrap_err();
+                let err = ExecutorConfig::Kms(spec).load().await.unwrap_err();
                 assert!(err.to_string().contains(flag));
             }
         }
