@@ -220,7 +220,7 @@
         "wss://bnb.api.onfinality.io/public-ws",
         "https://public-bsc-mainnet.rpcnode.dev",
         "https://rpc.sentio.xyz/bsc",
-        "https://rpc.solidrpc.io/public/evm/56",
+        "https://public.solidrpc.io/evm/56",
         "https://bsc.web3cdn.rest",
         "https://api.willow.tech/v1/rpc/56/public"
       ]
